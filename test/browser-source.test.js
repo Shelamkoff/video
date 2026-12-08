@@ -189,3 +189,21 @@ test('session teardown immediately rejects new controller commands and preserves
   const reopened=await openVideoSource(source,options);
   await reopened.destroy();
 });
+
+test('session teardown refused during plugin setup keeps the controller, engine and reservation intact',async()=>{
+  const video={},source={kind:'custom',src:'initial'},calls=[];
+  const options={video,factories:{custom:()=>fixture(()=>{},calls)}};
+  const session=await openVideoSource(source,options);
+  let blocked;
+  session.player.use({id:'invalid-close',setup(){blocked=session.destroy()}});
+  await assert.rejects(blocked,/during plugin setup/);
+  assert.equal(session.player.destroyed,false);
+  assert.deepEqual(calls,[]);
+  await assert.rejects(openVideoSource(source,options),VideoSourceInUseError);
+  const accepted=session.destroy();
+  assert.notEqual(accepted,blocked);
+  await accepted;
+  assert.equal(session.player.destroyed,true);
+  assert.deepEqual(calls,['player','engine']);
+  const reopened=await openVideoSource(source,options);await reopened.destroy();
+});

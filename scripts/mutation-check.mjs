@@ -493,8 +493,15 @@ const mutants=[
   [
     "session synchronous destruction",
     "src/browser.js",
-    "        try{player.destroy()}catch(error){failures.push(error)}\n        void (async()=>{",
+    "        try{player.destroy()}catch(error){\n          if(!player.destroyed){\n            // The core can refuse destruction during plugin setup. Do not\n            // detach the engine underneath a still-active controller.\n            closing=undefined;\n            reject(error);\n            return attempt;\n          }\n          failures.push(error);\n        }\n        void (async()=>{",
     "        void (async()=>{\n          await Promise.resolve();\n          try{player.destroy()}catch(error){failures.push(error)}",
+    "test/browser-source.test.js"
+  ],
+  [
+    "session teardown refused by active controller",
+    "src/browser.js",
+    "          if(!player.destroyed){",
+    "          if(false){",
     "test/browser-source.test.js"
   ]
 ];

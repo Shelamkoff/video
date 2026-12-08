@@ -109,9 +109,19 @@ export async function openVideoSource(input, { video, fullscreenTarget, baseURL,
         // controller. Reentrant cleanup sees the same promise; callers
         // cannot issue another command in the intervening microtask.
         let resolve,reject;
-        closing=new Promise((a,b)=>{resolve=a;reject=b});
+        const attempt=new Promise((a,b)=>{resolve=a;reject=b});
+        closing=attempt;
         const failures=[];
-        try{player.destroy()}catch(error){failures.push(error)}
+        try{player.destroy()}catch(error){
+          if(!player.destroyed){
+            // The core can refuse destruction during plugin setup. Do not
+            // detach the engine underneath a still-active controller.
+            closing=undefined;
+            reject(error);
+            return attempt;
+          }
+          failures.push(error);
+        }
         void (async()=>{
           try{await owned.dispose?.()}catch(error){failures.push(error)}
           finally{release()}
