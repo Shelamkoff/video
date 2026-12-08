@@ -48,3 +48,60 @@ test('chapter observation clears on media load and reports malformed cues withou
   video.emit('load');assert.equal(errors.length,1);assert.equal(snapshots.at(-1).items.length,0);
   off();assert.equal(chapters.mode,'showing');assert.equal(caption.mode,'showing');
 });
+
+
+test('chapter observation validates callbacks and gracefully reports absent native track support',()=>{
+  assert.throws(()=>observeNativeChapters(null,null),TypeError);
+  assert.throws(()=>observeNativeChapters(null,()=>{},{onError:null}),TypeError);
+  assert.throws(()=>observeNativeChapters(null,()=>{},{language:3}),TypeError);
+  for(const video of [null,{}, {textTracks:[]}]){
+    const snapshots=[];
+    const off=observeNativeChapters(video,index=>snapshots.push(index));
+    assert.equal(snapshots.length,1);
+    assert.deepEqual(snapshots[0].items,[]);
+    off();
+  }
+});
+
+test('native chapters prefer an enabled track, preserve external mode changes and suppress duplicate snapshots',()=>{
+  const first=track('en'),second=track('fr');
+  second.mode='hidden';
+  first.cues=[{startTime:0,endTime:5,text:'First'}];
+  second.cues=[{startTime:0,endTime:5,text:'Second'}];
+  const list=Object.assign([first,second],boundary()),video={...boundary(),textTracks:list};
+  const snapshots=[];
+  const off=observeNativeChapters(video,index=>snapshots.push(index));
+  assert.equal(snapshots[0].at(0).title,'Second');
+  assert.equal(first.mode,'disabled');
+  list.emit('change');second.emit('cuechange');
+  assert.equal(snapshots.length,1);
+  list.splice(1,1);list.emit('removetrack');
+  assert.equal(first.mode,'hidden');
+  assert.equal(second.mode,'hidden');
+  assert.equal(snapshots[1].at(0).title,'First');
+  first.mode='showing';
+  off();
+  assert.equal(first.mode,'showing');
+  assert.equal(list.count()+video.count()+first.count()+second.count(),0);
+});
+
+test('native chapter listeners cannot prevent cleanup when an observer or its reporter throws',()=>{
+  const chapters=track('en');
+  chapters.cues=[{startTime:0,endTime:5,text:'First'}];
+  const video={...boundary(),textTracks:Object.assign([chapters],boundary())};
+  const failure=new Error('listener failure'),errors=[];
+  const off=observeNativeChapters(video,()=>{throw failure},{onError(error){errors.push(error);throw Error('report failure')}});
+  assert.deepEqual(errors,[failure]);
+  assert.equal(chapters.mode,'hidden');
+  off();
+  assert.equal(chapters.mode,'disabled');
+  assert.equal(video.count()+video.textTracks.count()+chapters.count(),0);
+});
+
+test('chapter observation rolls back earlier listeners on registration failure',()=>{
+  const list=Object.assign([],boundary()),video={...boundary(),textTracks:list};
+  const failure=new Error('registration failed');
+  video.addEventListener=()=>{throw failure};
+  assert.throws(()=>observeNativeChapters(video,()=>{}),error=>error===failure);
+  assert.equal(list.count()+video.count(),0);
+});
