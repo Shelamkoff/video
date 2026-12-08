@@ -169,3 +169,10 @@ const appliedSettings:PreferenceApplyResult=await viewerPreferences.apply(source
 viewerPreferences.clear();
 
 const persistentView:VideoViewOptions={video,async onPreferenceChanged(field){await viewerPreferences.capture(sourcePlayer,{fields:[field]})}};
+
+import {createVideoSessionManager,createBrowserSessionOpener} from '@shelamkoff/video/session';
+const switchingManager=createVideoSessionManager({openSource:createBrowserSessionOpener(root)});
+await switchingManager.open('/movie.mp4');
+const stablePlayer:import('@shelamkoff/video').VideoPlayer=switchingManager.player;
+const mixedPlaylist=createVideoPlaylist(stablePlayer,[{id:'one',source:{kind:'native',src:'/movie.mp4'}},{id:'two',source:{kind:'hls',src:'/stream.m3u8'}}]);
+mixedPlaylist.destroy();await switchingManager.destroy();

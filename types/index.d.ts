@@ -148,5 +148,7 @@ export class SourceCommandInProgressError extends Error {
 export interface VideoPlayerOptions {
   /** Receives synchronous or asynchronous observer failures; defaults to console.error. */
   readonly onListenerError?: (error: unknown) => void | Promise<void>;
+  /** Opt in to fresh immutable snapshots of optional provider method availability. */
+  readonly dynamicCapabilities?: boolean;
 }
 export function createVideoPlayer(provider: VideoProvider, options?: VideoPlayerOptions): VideoPlayer;

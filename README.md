@@ -94,7 +94,27 @@ await session.player.play();
 
 `resolveVideoSource(input, {baseURL}?)` recognizes YouTube video URLs, Vimeo video URLs, HLS manifests and DASH manifests; other media URLs use the native provider. Explicit descriptors override guessing. No network request or SDK download is performed during resolution. You can provide source factories by kind to `openVideoSource`; `createHlsSourceFactory` and `createShakaSourceFactory` own and initialize the supplied SDK constructors. Native playback works without a factory, including native HLS where advertised. The native HLS fallback continues accepting HLS source descriptors for subsequent loads. For YouTube/Vimeo, use the built-in embed factories below or register a custom factory that returns `{provider, dispose?, initialSourceAccepted?}`. Set `initialSourceAccepted: true` only if the factory has already accepted the exact initial `context.source`; the controller adopts it with source revision zero. Otherwise opening invokes `loadSource()` once. `session.source` is the immutable initial descriptor, not a live source observation. The opening promise resolves after the provider accepts the load (not necessarily after buffering); the session owns its controller and factory cleanup. `session.destroy()` is idempotent, destroys its controller synchronously before returning, and awaits engine cleanup. The media element remains reserved until asynchronous cleanup settles. Cleanup callbacks must not await the closing promise of their own session. Destruction refused by the controller during plugin setup leaves the session and its reservation intact; retry after setup. Optional abort signals are cooperative for custom factories and application configuration callbacks. The owned Shaka factory interrupts its initial attach/load wait on abort and performs terminal SDK disposal before releasing the media element. A late SDK rejection is observed; an engine whose destruction never settles still retains its reservation. An opening signal does not cancel later source commands after a session is opened. Factories must release any resources they allocate before rejecting. When `video` is supplied, opening reserves that element until session destruction finishes (or opening cleanup completes); overlapping opens reject with `VideoSourceInUseError`. After a failed cleanup the reservation is released, but the caller must ensure the media element is safe to reuse. Manually created providers and embed containers without `video` are outside this reservation.
 
-### YouTube and Vimeo embeds
+### Switch providers without replacing the public player
+
+```js
+import { createVideoSessionManager, createBrowserSessionOpener } from '@shelamkoff/video/session';
+import { createHlsSourceFactory } from '@shelamkoff/video/browser';
+
+const manager = createVideoSessionManager({
+  openSource: createBrowserSessionOpener(container, {
+    createFactories: () => ({ hls: createHlsSourceFactory(Hls) })
+  })
+});
+const player = manager.player;
+await manager.open('/film.mp4');
+await player.loadSource({kind: 'hls', src: '/stream.m3u8'});
+// Plugins and subscriptions installed on player survive the switch.
+await manager.destroy();
+```
+
+The manager owns replaceable sessions and one stable controller. It waits for old session disposal before opening a replacement, including when the kind is unchanged. Current capabilities reflect the active provider; read them again after switching. Pending source commands are rejected by the normal controller barriers; outstanding routed mutations also prevent a switch. Failed initialization leaves no committed source; failed old-session disposal requires a new manager. No automatic rollback or playback transfer is implied. The browser opener creates and removes its own surface/video, and uses the existing factories. For embeds, create the official YouTube/Vimeo factory with the callback's `surface` as its container; never obscure embed controls. A custom opener must return an exclusively owned session whose destruction stops playback. A native custom view must be remounted for each new media surface; it is not automatically moved between engines. Use the async manager destruction API to await SDK release.
+
+## YouTube and Vimeo embeds
 
 ```js
 import { openVideoSource } from '@shelamkoff/video/browser';

@@ -1,0 +1,209 @@
+import {createVideoPlayer,SourceCommandInProgressError,UnsupportedOperationError} from './index.js';
+import {resolveVideoSource,openVideoSource} from './browser.js';
+
+const reads={
+  getState:()=>({}),
+  getPlaybackRates:()=>[],getAudioTracks:()=>[],getTextTracks:()=>[],getQualities:()=>[],
+  getTimeline:()=>({buffered:[],seekable:[]}),
+  getDisplayState:()=>({fullscreen:null,pictureInPicture:null})
+};
+const optional={
+  seek:'seek',goLive:'goLive',setVolume:'volume',setMuted:'mute',
+  setPlaybackRate:'playbackRate',getPlaybackRates:'playbackRates',
+  getAudioTracks:'audioTracks',setAudioTrack:'audioTrackSelection',
+  getTextTracks:'textTracks',setTextTrack:'textTrackSelection',
+  getQualities:'qualities',setQuality:'qualitySelection',getTimeline:'timeline',
+  getDisplayState:'displayState',requestFullscreen:'fullscreen',exitFullscreen:'fullscreen',
+  requestPictureInPicture:'pictureInPicture',exitPictureInPicture:'pictureInPicture'
+};
+function aborted(){const error=new Error('Video source session cancelled');error.name='AbortError';return error}
+export class NoVideoSourceError extends Error {
+  constructor(){super('No video source is committed');this.name='NoVideoSourceError'}
+}
+
+/** Own replaceable sessions while preserving one public controller and its plugins. */
+export function createVideoSessionManager({openSource,onError=error=>console.error(error),baseURL}={}){
+  if(typeof openSource!=='function'||typeof onError!=='function')throw new TypeError('Expected a source opener and error callback');
+  const listeners=new Set(),errorListeners=new Set(),commands=new Map();
+  let active=null,opening=null,closed=false,poisoned=null,closing=null;
+  let player;
+  function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Error observers do not own resources. */}}
+  function emit(set,value){
+    for(const listener of [...set]){
+      if(closed)break;
+      if(set.has(listener)){try{Promise.resolve(listener(value)).catch(report)}catch(error){report(error)}}
+    }
+  }
+  function subscribe(set,listener){
+    set.add(listener);return()=>set.delete(listener);
+  }
+  async function dispose(entry){
+    const failures=[];
+    for(const off of entry.removers.splice(0).reverse()){
+      try{off()}catch(error){failures.push(error)}
+    }
+    try{await entry.session.destroy()}catch(error){failures.push(error)}
+    if(failures.length)throw new AggregateError(failures,'Video session disposal failed');
+  }
+  async function load(source){
+    if(closed)throw aborted();
+    if(poisoned)throw new Error('Video session manager requires replacement after failed disposal',{cause:poisoned});
+    if(commands.size)throw new SourceCommandInProgressError([...commands.keys()]);
+    const controller=new AbortController();
+    const op={controller,promise:null};
+    opening=op;
+    const valid=()=>!closed&&opening===op&&!controller.signal.aborted;
+    // Defer external callbacks until the opening promise has been published.
+    op.promise=Promise.resolve().then(async()=>{
+      if(!valid())throw aborted();
+      const previous=active;active=null;
+      if(previous){
+        try{await dispose(previous)}catch(error){poisoned=error;throw error}
+      }
+      if(!valid())throw aborted();
+      let entry;
+      try{
+        const session=await openSource(source,controller.signal);
+        if(session&&typeof session.destroy==='function')entry={session,removers:[]};
+        if(!entry||!session.player||session.player===player||session.player.destroyed||
+          session.source?.kind!==source.kind||session.source?.src!==source.src||
+          typeof session.player.subscribe!=='function'||typeof session.player.getState!=='function')throw new TypeError('Invalid owned video source session');
+        if(!valid())throw aborted();
+        entry.removers.push(session.player.subscribe(()=>{
+          if(active===entry&&!closed)emit(listeners);
+        }));
+        if(session.player.capabilities.errors)entry.removers.push(session.player.subscribeErrors(error=>{
+          if(active===entry&&!closed)emit(errorListeners,error);
+        }));
+        if(!valid())throw aborted();
+        active=entry;
+      }catch(error){
+        if(entry){
+          try{await dispose(entry)}catch(cleanup){poisoned=cleanup;throw new AggregateError([error,cleanup],'Video session opening and cleanup failed')}
+        }
+        throw error;
+      }
+    });
+    try{await op.promise}finally{if(opening===op)opening=null}
+  }
+  async function read(name){
+    const entry=active,revision=player.sourceRevision;
+    const current=()=>!closed&&active===entry&&player.sourceRevision===revision;
+    if(!entry)return reads[name]();
+    try{
+      const value=await entry.session.player[name]();
+      return current()?value:reads[name]();
+    }catch(error){
+      if(!current())return reads[name]();
+      throw error;
+    }
+  }
+  async function command(name,...args){
+    if(closed)throw aborted();
+    const entry=active;
+    if(!entry)throw new NoVideoSourceError();
+    if(opening)throw new Error('Video source session is switching');
+    if(optional[name]&&!entry.session.player.capabilities[optional[name]])throw new UnsupportedOperationError(name);
+    commands.set(name,(commands.get(name)??0)+1);
+    try{return await entry.session.player[name](...args)}
+    finally{
+      const count=commands.get(name)-1;
+      if(count)commands.set(name,count);else commands.delete(name);
+    }
+  }
+  function shutdown(){
+    if(closing)return closing;
+    closed=true;
+    const pending=opening?.promise;
+    opening?.controller.abort(aborted());
+    const previous=active;active=null;
+    listeners.clear();errorListeners.clear();
+    closing=Promise.resolve().then(async()=>{
+      const failures=[];
+      if(pending){
+        try{await pending}catch(error){if(poisoned)failures.push(poisoned)}
+      }
+      if(previous){
+        try{await dispose(previous)}catch(error){failures.push(error)}
+      }
+      if(failures.length)throw new AggregateError(failures,'Video session manager cleanup failed');
+    });
+    closing.catch(report);
+    return closing;
+  }
+  const provider={
+    loadSource:load,getState:()=>read('getState'),
+    subscribe:listener=>subscribe(listeners,listener),
+    subscribeErrors:listener=>subscribe(errorListeners,listener),
+    play:()=>command('play'),pause:()=>command('pause'),
+    destroy(){shutdown()}
+  };
+  for(const [name,capability] of Object.entries(optional)){
+    const method=Object.hasOwn(reads,name)?()=>read(name):(...args)=>command(name,...args);
+    Object.defineProperty(provider,name,{get(){
+      return !closed&&active?.session.player.capabilities[capability]?method:undefined;
+    }});
+  }
+  player=createVideoPlayer(provider,{dynamicCapabilities:true,onListenerError:report});
+  return Object.freeze({
+    player,
+    get source(){return active?.session.source??null},
+    open(input){return player.loadSource(resolveVideoSource(input,{baseURL}))},
+    destroy(){
+      if(closing)return closing;
+      try{player.destroy()}catch(error){
+        if(!player.destroyed)return Promise.reject(error);
+        const cleanup=shutdown();
+        return cleanup.then(()=>{throw error},failure=>{throw new AggregateError([error,failure],'Video manager destruction failed')});
+      }
+      return shutdown();
+    }
+  });
+}
+
+/** Create a fresh owned browser surface per source, without obscuring embed controls. */
+export function createBrowserSessionOpener(container,{
+  createFactories=()=>({}),configureVideo=()=>{},fullscreenTarget
+}={}){
+  if(!container?.ownerDocument||typeof container.append!=='function')throw new TypeError('Expected a browser session container');
+  if(typeof createFactories!=='function'||typeof configureVideo!=='function')throw new TypeError('Expected browser session callbacks');
+  return async (source,signal)=>{
+    if(signal?.aborted)throw signal.reason??aborted();
+    const document=container.ownerDocument,surface=document.createElement('div');
+    surface.className='vp-session-surface';
+    const video=source.kind==='youtube'||source.kind==='vimeo'?undefined:document.createElement('video');
+    let session,closing;
+    async function release(){
+      const failures=[];
+      if(video){try{video.pause()}catch(error){failures.push(error)}}
+      try{await session?.destroy()}catch(error){failures.push(error)}
+      if(video){
+        for(const clear of [()=>{video.srcObject=null},()=>video.removeAttribute('src'),()=>video.load()]){
+          try{clear()}catch(error){failures.push(error)}
+        }
+      }
+      try{surface.remove()}catch(error){failures.push(error)}
+      if(failures.length)throw new AggregateError(failures,'Browser session surface cleanup failed');
+    }
+    try{
+      if(video){
+        video.controls=true;video.playsInline=true;video.preload='metadata';
+        configureVideo(video,source);
+        video.autoplay=false;
+        surface.append(video);
+      }
+      container.append(surface);
+      const factories=createFactories(Object.freeze({source,surface,video}));
+      session=await openVideoSource(source,{
+        ...(video===undefined?{}:{video}),fullscreenTarget:fullscreenTarget??surface,factories,signal
+      });
+      return Object.freeze({
+        player:session.player,source:session.source,surface,video,
+        destroy(){return closing??=(Promise.resolve().then(release))}
+      });
+    }catch(error){
+      try{await release()}catch(cleanup){throw new AggregateError([error,cleanup],'Browser session initialization failed')}
+      throw error;
+    }
+  };
+}

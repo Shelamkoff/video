@@ -1,0 +1,153 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer,SourceCommandInProgressError} from '../src/index.js';
+import {createVideoSessionManager,NoVideoSourceError} from '../src/session.js';
+import {createVideoPlaylist} from '../src/playlist.js';
+
+const source=(kind,src=kind)=>({kind,src});
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+async function flush(){for(let i=0;i<60;i++)await Promise.resolve()}
+function resources(source,log,{seek=true,dispose,read,volume}={}){
+  const states=new Set(),errors=new Set(),saved=[];
+  const provider={
+    getState:read??(()=>({currentTime:source.src.length,duration:100,paused:true,ended:false})),
+    subscribe(fn){states.add(fn);saved.push(fn);return()=>states.delete(fn)},
+    subscribeErrors(fn){errors.add(fn);saved.push(fn);return()=>errors.delete(fn)},
+    play(){log.push('play:'+source.src)},pause(){log.push('pause:'+source.src)},
+    ...(seek?{seek(value){log.push('seek:'+value)},getTimeline:()=>({buffered:[],seekable:[[0,100]]})}:{}),
+    ...(volume?{setVolume:volume}:{})
+  };
+  const player=createVideoPlayer(provider);
+  let closing;
+  const session={source,player,destroy(){
+    if(!closing){player.destroy();log.push('close:'+source.src);closing=Promise.resolve().then(()=>dispose?.())}
+    return closing;
+  }};
+  return {session,states,errors,saved,emit(){for(const fn of states)fn()},error(){for(const fn of errors)fn({provider:'test',code:'x',message:source.src,fatal:true})}};
+}
+
+test('stable public controller retains plugins and subscriptions across a mixed playlist',async()=>{
+  const log=[],entries=[];
+  const manager=createVideoSessionManager({openSource(request){log.push('open:'+request.src);const entry=resources(request,log,{seek:request.kind==='native'});entries.push(entry);return entry.session}});
+  const player=manager.player,seen=[],errors=[];
+  player.subscribe(()=>seen.push(player.sourceRevision));player.subscribeErrors(error=>errors.push(error.message));
+  let installed=0,removed=0;
+  player.use({id:'test',setup({player:owner,onCleanup}){assert.equal(owner,player);installed++;onCleanup(()=>{removed++})}});
+  assert.equal(player.capabilities.source,true);assert.equal(player.capabilities.seek,false);
+  assert.equal((await player.getState()).duration,null);
+  await assert.rejects(player.play(),NoVideoSourceError);
+  const list=createVideoPlaylist(player,[{id:'one',source:source('native','first')},{id:'two',source:source('embed','second')}]);
+  await list.next({play:true});assert.equal(manager.player,player);assert.equal(manager.source.src,'first');
+  assert.equal(player.capabilities.seek,true);await player.seek(10);
+  entries[0].error();entries[0].emit();assert.deepEqual(errors,['first']);
+  const initialNotifications=seen.length;
+  await list.next({play:true});assert.equal(manager.source.src,'second');assert.equal(player.sourceRevision,2);
+  assert.equal(player.capabilities.seek,false);await assert.rejects(player.seek(2),{name:'UnsupportedOperationError'});
+  for(const callback of entries[0].saved)callback({provider:'stale',message:'obsolete'});
+  entries[1].error();assert.deepEqual(errors,['first','second']);
+  assert.ok(seen.length>initialNotifications);assert.equal(installed,1);assert.equal(removed,0);
+  assert.deepEqual(log,['open:first','play:first','seek:10','close:first','open:second','play:second']);
+  list.destroy();
+  const closing=manager.destroy();assert.equal(manager.destroy(),closing);await closing;
+  assert.equal(removed,1);assert.equal(player.destroyed,true);assert.equal(manager.source,null);
+  assert.equal(entries[1].states.size+entries[1].errors.size,0);
+  assert.equal(log.at(-1),'close:second');
+});
+
+test('switch awaits disposal before opening and detaches old reads and callbacks',async()=>{
+  const log=[],gate=deferred(),held=deferred();
+  let first;
+  const manager=createVideoSessionManager({openSource(request){
+    log.push('open:'+request.src);
+    if(request.src==='a'){first=resources(request,log,{read:()=>held.promise,dispose:()=>gate.promise});return first.session}
+    return resources(request,log).session;
+  }});
+  const player=manager.player;
+  await manager.open(source('native','a'));
+  const reading=player.getState(),switching=manager.open(source('custom','bb'));
+  await flush();assert.deepEqual(log,['open:a','close:a']);
+  assert.equal(manager.source,null);assert.equal((await player.getState()).loading,true);
+  await assert.rejects(manager.open(source('custom','c')),{name:'SourceLoadInProgressError'});
+  gate.resolve();await switching;
+  held.resolve({duration:999,currentTime:900});assert.equal((await reading).duration,null);
+  assert.equal((await player.getState()).currentTime,2);
+  assert.deepEqual(log,['open:a','close:a','open:bb']);
+  await manager.destroy();
+});
+
+test('opening failure leaves no selected source; another valid open can recover',async()=>{
+  const log=[];
+  const manager=createVideoSessionManager({openSource(request){
+    log.push('open:'+request.src);if(request.src==='bad')throw Error('opening failed');
+    return resources(request,log).session;
+  }});
+  await manager.open(source('native','a'));
+  await assert.rejects(manager.open(source('native','bad')),/opening failed/);
+  assert.equal(manager.source,null);assert.equal((await manager.player.getState()).duration,null);
+  await manager.open(source('native','c'));
+  assert.equal(manager.source.src,'c');assert.equal(manager.player.sourceRevision,3);
+  assert.deepEqual(log,['open:a','close:a','open:bad','open:c']);
+  await manager.destroy();
+});
+
+test('failed old-session disposal prevents any new session from opening',async()=>{
+  const log=[];
+  const manager=createVideoSessionManager({openSource(request){
+    log.push('open:'+request.src);return resources(request,log,{dispose:()=>{throw Error('cleanup failed')}}).session;
+  }});
+  await manager.open(source('native','a'));
+  await assert.rejects(manager.open(source('native','b')),AggregateError);
+  await assert.rejects(manager.open(source('native','c')),/requires replacement/);
+  assert.deepEqual(log,['open:a','close:a']);assert.equal(manager.source,null);
+  await manager.destroy();
+});
+
+test('destroy during opening aborts and disposes a late result without publishing it',async()=>{
+  const gate=deferred(),log=[];let signal;
+  const manager=createVideoSessionManager({async openSource(request,openingSignal){
+    signal=openingSignal;await gate.promise;return resources(request,log).session;
+  }});
+  const pending=manager.open(source('native','a')),failure=assert.rejects(pending,{name:'AbortError'});
+  await flush();const closing=manager.destroy();assert.equal(signal.aborted,true);
+  assert.equal(manager.player.destroyed,true);assert.equal(manager.destroy(),closing);
+  gate.resolve();await failure;await closing;
+  assert.deepEqual(log,['close:a']);assert.equal(manager.source,null);
+});
+
+test('pending non-source mutation cannot cross a switch; fixed providers retain capability snapshots',async()=>{
+  const log=[],held=deferred();
+  const manager=createVideoSessionManager({openSource(request){return resources(request,log,{volume:()=>held.promise}).session}});
+  await manager.open(source('native','a'));
+  const volume=manager.player.setVolume(.5);
+  await assert.rejects(manager.open(source('native','b')),SourceCommandInProgressError);
+  assert.equal(manager.source.src,'a');held.resolve();await volume;
+  await manager.open(source('native','b'));await manager.destroy();
+  const provider={getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){}};
+  const fixed=createVideoPlayer(provider),dynamic=createVideoPlayer(provider,{dynamicCapabilities:true});
+  const snapshot=fixed.capabilities;
+  provider.seek=()=>{};
+  assert.equal(fixed.capabilities,snapshot);assert.equal(fixed.capabilities.seek,false);
+  assert.equal(dynamic.capabilities.seek,true);assert.equal(Object.isFrozen(dynamic.capabilities),true);
+  fixed.destroy();dynamic.destroy();
+  assert.throws(()=>createVideoPlayer(provider,{dynamicCapabilities:1}),TypeError);
+});
+
+test('invalid opener results are disposed and destruction refused during setup is nonterminal',async()=>{
+  const log=[];
+  const manager=createVideoSessionManager({openSource(request){return resources({...request,src:'other'},log).session}});
+  let refused;
+  const off=manager.player.use({id:'setup',setup(){refused=manager.destroy()}});
+  await assert.rejects(refused,/during plugin setup/);assert.equal(manager.player.destroyed,false);off();
+  await assert.rejects(manager.open(source('native','a')),TypeError);
+  assert.deepEqual(log,['close:other']);await manager.destroy();
+});
+
+test('outer player destruction initiates asynchronous session cleanup',async()=>{
+  const log=[],gate=deferred();
+  const manager=createVideoSessionManager({openSource(request){return resources(request,log,{dispose:()=>gate.promise}).session}});
+  await manager.open(source('native','a'));
+  manager.player.destroy();assert.equal(manager.source,null);
+  const closing=manager.destroy();let settled=false;closing.then(()=>{settled=true});
+  await flush();assert.equal(settled,false);gate.resolve();await closing;
+  assert.deepEqual(log,['close:a']);
+});

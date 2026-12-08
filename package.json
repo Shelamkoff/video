@@ -123,6 +123,10 @@
     "./preferences": {
       "types": "./types/preferences.d.ts",
       "import": "./src/preferences.js"
+    },
+    "./session": {
+      "types": "./types/session.d.ts",
+      "import": "./src/session.js"
     }
   },
   "files": [

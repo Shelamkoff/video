@@ -95,8 +95,9 @@ function ensureSyncCleanup(result, name){
   }
 }
 
-export function createVideoPlayer(provider, {onListenerError=error=>console.error(error)} = {}) {
+export function createVideoPlayer(provider, {onListenerError=error=>console.error(error),dynamicCapabilities=false} = {}) {
   if(typeof onListenerError!=="function")throw new TypeError("Listener error callback must be a function");
+  if(typeof dynamicCapabilities!=="boolean")throw new TypeError("dynamicCapabilities must be boolean");
   let destroyed=false;
   let loadingSource=false;
   let sourceRevision=0;
@@ -108,7 +109,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
   for(const name of ["getState","subscribe","play","pause"]){
     if(typeof provider?.[name]!=="function")throw new TypeError(`Provider must implement ${name}()`);
   }
-  const capabilities=Object.freeze({
+  const detectCapabilities=()=>Object.freeze({
     source:typeof provider.loadSource==="function",
     errors:typeof provider.subscribeErrors==="function",
     seek:typeof provider.seek==="function",
@@ -128,6 +129,8 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     fullscreen:typeof provider.requestFullscreen==="function"&&typeof provider.exitFullscreen==="function",
     pictureInPicture:typeof provider.requestPictureInPicture==="function"&&typeof provider.exitPictureInPicture==="function"
   });
+  const capabilities=detectCapabilities();
+  const getCapabilities=()=>dynamicCapabilities?detectCapabilities():capabilities;
   const assertActive=()=>{if(destroyed)throw new Error("Video player has been destroyed")};
   const invoke=async(name,...args)=>{
     assertActive();
@@ -197,7 +200,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     return unsubscribe;
   };
   const player={
-    capabilities,
+    get capabilities(){return getCapabilities()},
     get sourceRevision(){return sourceRevision},
     get sourceLoading(){return loadingSource&&!destroyed},
     get destroyed(){return destroyed},
@@ -323,7 +326,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
       assertActive();
       const request=normalizeVideoSource(source);
       if(loadingSource)throw new SourceLoadInProgressError();
-      if(!capabilities.source)throw new UnsupportedOperationError("loadSource");
+      if(!getCapabilities().source)throw new UnsupportedOperationError("loadSource");
       if(sourceCommands.size)throw new SourceCommandInProgressError([...sourceCommands.keys()]);
       loadingSource=true;
       sourceRevision++;
