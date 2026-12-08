@@ -29,3 +29,28 @@ test('rejects invalid headers, unsafe URLs, unsupported fragments and invalid ti
   assert.throws(()=>parse('00:00.000 --> 00:02.000\na.jpg\n\n00:01.000 --> 00:03.000\nb.jpg'),RangeError);
   assert.throws(()=>parse('00:00.000 --> 00:01.000\na.jpg\nb.jpg'),TypeError);
 });
+
+
+test('thumbnail parser rejects invalid input, base URLs and unsafe numeric boundaries',()=>{
+  assert.throws(()=>parseVideoThumbnails(null,options),TypeError);
+  assert.throws(()=>parseVideoThumbnails('WEBVTT'),TypeError);
+  assert.throws(()=>parseVideoThumbnails('WEBVTT',{baseURL:'relative.vtt'}),TypeError);
+  for(const baseURL of ['ftp://cdn.example/a.vtt','https://user@cdn.example/a.vtt','https://:secret@cdn.example/a.vtt']){
+    assert.throws(()=>parseVideoThumbnails('WEBVTT',{baseURL}),TypeError);
+  }
+  assert.throws(()=>parseVideoThumbnails('x'.repeat(8*1024*1024+1),options),RangeError);
+  assert.throws(()=>parseVideoThumbnails('WEBVTT --> bad',options),TypeError);
+  assert.throws(()=>parse('9999999999999:00:00.000 --> 9999999999999:00:01.000\nframe.png'),RangeError);
+  assert.throws(()=>parse('00:00.000 --> 00:01.000\na b.jpg'),TypeError);
+  for(const region of ['9007199254740991,0,1,1','0,9007199254740991,1,1','0,0,1,0']){
+    assert.throws(()=>parse('00:00.000 --> 00:01.000\na.png#xywh='+region),RangeError);
+  }
+});
+
+test('thumbnail parser accepts empty indexes and ignores non-cue blocks',()=>{
+  const index=parse('STYLE\n::cue { color: red }\n\nREGION\nid: thumbnails\n\nNOTE sample\nignored\n\n');
+  assert.deepEqual(index.items,[]);
+  assert.equal(index.at(0),null);
+  assert.equal(index.at(-1),null);
+  assert.equal(index.at(NaN),null);
+});
