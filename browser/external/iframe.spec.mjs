@@ -73,3 +73,68 @@ for(const kind of ['youtube','vimeo']){
     }
   });
 }
+
+
+// A separate positive-control test uses the same content and SDK without
+// loading any library module. A failure here is not evidence that the adapter
+// is correct; it isolates a provider/network/content failure independently.
+for(const kind of ['youtube','vimeo']){
+  test('direct '+kind+' SDK playback baseline without library',async({page})=>{
+    try{
+      await page.goto('/browser/streaming.html');
+      if(kind==='youtube'){
+        await page.addScriptTag({url:'https://www.youtube.com/iframe_api'});
+        await page.waitForFunction(()=>typeof window.YT?.Player==='function',null,{timeout:20000});
+      }else{
+        await page.addScriptTag({url:'/node_modules/@vimeo/player/dist/player.js'});
+        await page.waitForFunction(()=>typeof window.Vimeo?.Player==='function',null,{timeout:15000});
+      }
+      await page.evaluate(async({kind,source})=>{
+        document.body.replaceChildren();
+        const target=document.createElement('div'),button=document.createElement('button');
+        target.style.width='640px';button.textContent='Play direct SDK';
+        document.body.append(target,button);
+        const evidence={errors:[],commands:[],ready:false};
+        window.directSDK={engine:null,evidence};
+        const fail=error=>evidence.errors.push({name:error?.name??'Error',message:error?.message??String(error)});
+        if(kind==='youtube'){
+          const engine=new window.YT.Player(target,{
+            width:640,height:360,videoId:new URL(source).searchParams.get('v'),
+            playerVars:{controls:1,autoplay:0,playsinline:1,origin:location.origin},
+            events:{
+              onReady(event){event.target.mute();evidence.ready=true},
+              onError(event){evidence.errors.push({code:event.data})}
+            }
+          });
+          window.directSDK.engine=engine;
+          button.addEventListener('click',()=>{try{engine.playVideo();evidence.commands.push('play')}catch(error){fail(error)}});
+        }else{
+          const engine=new window.Vimeo.Player(target,{url:source,width:640,autoplay:false,controls:true,responsive:true});
+          window.directSDK.engine=engine;
+          engine.on('error',fail);
+          try{await engine.ready();await engine.setMuted(true);evidence.ready=true}catch(error){fail(error);throw error}
+          button.addEventListener('click',()=>{engine.play().then(()=>evidence.commands.push('play'),fail)});
+        }
+      },{kind,source:sources[kind]});
+      await page.waitForFunction(()=>window.directSDK?.evidence.ready||window.directSDK?.evidence.errors.length,null,{timeout:20000});
+      expect(await page.evaluate(()=>window.directSDK.evidence.errors)).toEqual([]);
+      await expect(page.locator('iframe')).toHaveCount(1);
+      await page.getByRole('button',{name:'Play direct SDK'}).click();
+      // Stop immediately on an explicit provider error instead of obscuring
+      // the real failure behind a generic playback polling timeout.
+      await expect.poll(async()=>page.evaluate(async kind=>{
+        const {engine,evidence}=window.directSDK;
+        if(evidence.errors.length)return 'provider-error';
+        const time=await engine.getCurrentTime();
+        return time>.1?'playing':'waiting';
+      },kind),{timeout:25000}).not.toBe('waiting');
+      const evidence=await page.evaluate(()=>window.directSDK.evidence);
+      expect(evidence.errors).toEqual([]);
+      expect(await page.evaluate(async()=>await window.directSDK.engine.getCurrentTime())).toBeGreaterThan(.1);
+    }finally{
+      const evidence=await page.evaluate(()=>window.directSDK?.evidence??null).catch(()=>null);
+      console.log('Direct SDK baseline evidence',JSON.stringify({kind,evidence}));
+      await page.evaluate(async()=>{await window.directSDK?.engine?.destroy()}).catch(()=>{});
+    }
+  });
+}
