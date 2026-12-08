@@ -20,3 +20,18 @@ button:focus-visible,a:focus-visible { outline: 2px solid #fff; outline-offset: 
 @media(max-width:620px) { main { padding-inline: 12px; } footer { font-size: 10px; gap: 5px 12px; } }
 
 #demo-error { margin: 10px 3px 0; color: #ffe2e2; font-size: 13px; overflow-wrap: anywhere; }
+
+
+.extension-stage { position: relative; }
+.extension-stage:fullscreen { width: 100%; height: 100%; background: black; display: grid; align-items: center; }
+.extension-stage:fullscreen #player { --vp-radius: 0px; max-height: 100%; }
+.extension-ad { position: absolute; inset: 0; z-index: 1; background: #08080b; border-radius: clamp(14px,2.4vw,36px); overflow: hidden; color: white; }
+.extension-ad[hidden] { display: none; }
+.extension-ad:focus { outline: none; }
+.extension-ad > video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.extension-ad-controls { position: absolute; inset-inline: 0; bottom: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px clamp(12px,3vw,32px); background: linear-gradient(transparent,#000b); font-size: 13px; }
+.extension-ad-controls button { border: 0; background: #f5f2fa; color: #242331; border-radius: 8px; padding: 10px 14px; min-height: 40px; font: inherit; white-space: nowrap; cursor: pointer; }
+.extension-ad-controls button:disabled { background: #42414b; color: #e6e3ed; cursor: default; }
+.extension-stage:fullscreen .extension-ad { border-radius: 0; }
+.extension-controls { padding: 16px 3px 0; }
+.extension-note { margin: 10px 3px 0; font-size: 12px; color: #dedbe8; }

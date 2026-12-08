@@ -507,3 +507,33 @@ test('native control view routes play through an optional host command and leave
   await expect.poll(()=>page.evaluate(()=>window.routedTest.calls)).toEqual(['routed-play','raw-play','pause']);
   await page.evaluate(()=>{window.routedTest.view.destroy();window.routedTest.player.destroy()});
 });
+
+
+test('series and ads demo plays actual ad media before content, skips, and changes season',async({page})=>{
+  await page.goto('/extensions.html');
+  const season=page.getByLabel('Season',{exact:true}),episode=page.getByLabel('Episode',{exact:true});
+  await expect(season).toHaveValue('season-1');await expect(episode).toHaveValue('s1e1');
+  const play=page.locator('#player [data-vp=play]'),ad=page.locator('#advertisement'),adVideo=page.locator('#ad-media'),content=page.locator('#media');
+  await expect(play).toBeEnabled();await play.click();
+  await expect(ad).toBeVisible();
+  await expect(season).toBeDisabled();
+  await expect.poll(()=>adVideo.evaluate(el=>el.currentTime),{timeout:10000}).toBeGreaterThan(.1);
+  expect(await content.evaluate(el=>el.paused)).toBe(true);
+  const skip=page.getByRole('button',{name:'Skip ad',exact:true});
+  await expect(skip).toBeEnabled({timeout:10000});await skip.click();
+  await expect(ad).toBeHidden();
+  await expect.poll(()=>content.evaluate(el=>el.paused),{timeout:10000}).toBe(false);
+  await expect.poll(()=>adVideo.evaluate(el=>({paused:el.paused,src:el.getAttribute('src')}))).toEqual({paused:true,src:null});
+  await expect(season).toBeEnabled();await season.selectOption('season-2');
+  await expect(episode).toHaveValue('s2e1');
+  await expect(page.locator('#player [data-vp=title]')).toHaveText('Sintel — reprise');
+  await expect(page.locator('#demo-error')).toBeHidden();
+});
+
+test('extension demonstration fits narrow mobile viewport without horizontal scrolling',async({page})=>{
+  await page.setViewportSize({width:360,height:740});
+  await page.goto('/extensions.html');
+  await expect(page.getByLabel('Season',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('Episode',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Video — Series and advertising</title>
+  <link rel="stylesheet" href="./src/styles.css">
+  <link rel="stylesheet" href="./demo.css">
+  <script type="module" src="./extensions.js"></script>
+</head>
+<body>
+  <main>
+    <section class="demo" aria-label="Series and advertising demonstration">
+      <div class="extension-stage" id="extension-stage">
+        <div id="player" aria-label="Series video player" role="region">
+          <video id="media" controls playsinline muted preload="metadata"
+            src="https://media.w3.org/2010/05/sintel/trailer.mp4"
+            poster="https://media.w3.org/2010/05/sintel/poster.png" aria-label="Episode video"></video>
+        </div>
+        <section class="extension-ad" id="advertisement" aria-label="Advertisement" tabindex="-1" hidden>
+          <video id="ad-media" playsinline muted preload="none" aria-label="Sample advertisement"></video>
+          <div class="extension-ad-controls">
+            <span>Sample advertisement <span id="ad-time"></span></span>
+            <button type="button" id="skip-ad" disabled>Skip ad</button>
+          </div>
+        </section>
+      </div>
+      <div id="series-controls" class="extension-controls"></div>
+      <p class="extension-note">Sample media, pre-roll, mid-roll and post-roll. No ad requests or tracking are sent to an advertising network.</p>
+      <p id="demo-error" role="status" aria-live="polite" hidden></p>
+      <footer>
+        <span><a href="./index.html">Player demo</a> <span class="dot">·</span> <a href="https://github.com/Shelamkoff/video">Video</a></span>
+        <span>Films by <a href="https://studio.blender.org/films/">Blender Foundation</a> · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></span>
+      </footer>
+    </section>
+  </main>
+</body>
+</html>
