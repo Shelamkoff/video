@@ -1,6 +1,6 @@
 import type {VideoSource,VideoProvider,VideoPlayer} from './index.js';
 import type {HlsEngine} from './hls.js';
-import type {ShakaEngine,ShakaVariant,ShakaTextTrack,ShakaAudioTrack} from './shaka.js';
+import type {ShakaEngine} from './shaka.js';
 
 export function resolveVideoSource(input: string | VideoSource, options?: {readonly baseURL?: string | undefined}): VideoSource;
 export interface VideoSourceContext {
@@ -35,7 +35,7 @@ export function createHlsSourceFactory<Config, Event extends string>(Hls: {
   new(config?: Config): HlsSourceEngine<Event>;
   isSupported(): boolean;
 }, config?: Config): VideoSourceFactory;
-export function createShakaSourceFactory<V extends ShakaVariant,T extends ShakaTextTrack,A extends ShakaAudioTrack,E extends ShakaEngine<V,T,A> & {
+export function createShakaSourceFactory<E extends ShakaEngine & {
   attach(video: HTMLVideoElement): Promise<unknown>;
   destroy(): Promise<unknown>;
 }>(Player: new() => E, configure?: (engine:E) => void | Promise<void>): VideoSourceFactory;

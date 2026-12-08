@@ -13,8 +13,8 @@ export interface ShakaTextTrack {
   readonly id: number;
   readonly active: boolean;
   readonly language: string;
-  readonly label: string | null;
-  readonly kind: string | null;
+  readonly label?: string | null | undefined;
+  readonly kind?: string | null | undefined;
 }
 export interface ShakaAudioTrack {
   readonly id?: number | undefined;
@@ -32,13 +32,13 @@ export interface ShakaAudioTrack {
 export interface ShakaEngine<Variant extends ShakaVariant = ShakaVariant, Text extends ShakaTextTrack = ShakaTextTrack, Audio extends ShakaAudioTrack = ShakaAudioTrack> {
   load(url: string): Promise<unknown>;
   getVariantTracks(): readonly Variant[];
-  selectVariantTrack(track: Variant): void;
+  selectVariantTrack(track: NoInfer<Variant>): void;
   getConfiguration(): { abr: { enabled: boolean } };
   configure(path: 'abr.enabled', enabled: boolean): boolean;
   getAudioTracks?(): readonly Audio[];
-  selectAudioTrack?(track: Audio): void;
+  selectAudioTrack?(track: NoInfer<Audio>): void;
   getTextTracks(): readonly Text[];
-  selectTextTrack(track: Text | null): void;
+  selectTextTrack(track: NoInfer<Text> | null): void;
   isTextTrackVisible?(): boolean;
   setTextTrackVisibility?(visible: boolean): void;
   addEventListener(event: string, listener: () => void): void;
