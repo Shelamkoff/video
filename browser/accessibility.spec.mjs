@@ -233,3 +233,42 @@ test('pending timeline and display queries do not block playback, and stale auxi
   });
   expect(result).toEqual({initial:{time:'0:10',play:'Play',seek:true},during:{time:'0:27',play:'Pause',timelineReads:1,displayReads:1},updated:{time:'0:04',segments:1,fullscreen:'Fullscreen'},late:{time:'0:04',segments:1,fullscreen:'Fullscreen'},failure:{time:'0:18',segments:0,enabled:true},subscriptions:0});
 });
+
+test('silent source loading invalidates view and analytics without provider events',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const {createVideoAnalytics}=await import('/src/plugins/analytics.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.style.width='640px';root.append(video);document.body.append(root);
+    let time=70,quality='old',complete,fail;
+    const provider={
+      getState:()=>({paused:true,ended:false,currentTime:time,duration:100,loading:false,volume:1,muted:false,playbackRate:1}),
+      getTimeline:()=>({buffered:[[0,time]],seekable:[[0,100]]}),
+      getQualities:()=>[{id:quality,label:quality,active:true}],setQuality(){},
+      subscribe:()=>()=>{},play(){},pause(){},seek(t){time=t},
+      loadSource(source){return new Promise((resolve,reject)=>{complete=()=>{time=3;quality=source.src;resolve()};fail=reject})}
+    };
+    const player=createVideoPlayer(provider);
+    const analytics=createVideoAnalytics(player);player.use(analytics.plugin);
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0});
+    const frame=()=>new Promise(r=>requestAnimationFrame(r)),settle=async()=>{await frame();await frame();await frame()};
+    await settle();
+    const current=root.querySelector('[data-vp=current]'),seek=root.querySelector('[data-vp=seek]'),spinner=root.querySelector('[data-vp=loading]'),menu=root.querySelector('[data-vp=menu]');
+    const settings=root.querySelector('[data-vp=settings]'),qualities=root.querySelector('[data-vp=quality]');
+    settings.click();await settle();
+    const initial={time:current.textContent,quality:qualities.value};
+    const request=player.loadSource({kind:'custom',src:'new'});
+    await settle();
+    const pending={time:current.textContent,seekDisabled:seek.disabled,spinner:!spinner.hidden,menuClosed:menu.hidden,qualityOptions:qualities.options.length,phase:analytics.getMetrics().phase};
+    complete();await request;await settle();
+    settings.click();await settle();
+    const loaded={time:current.textContent,seekEnabled:!seek.disabled,spinner:!spinner.hidden,quality:qualities.value,phase:analytics.getMetrics().phase,position:analytics.getMetrics().lastPosition};
+    const second=player.loadSource({kind:'custom',src:'broken'});
+    const rejected=second.catch(error=>error.message);
+    await settle();fail(Error('network error'));const error=await rejected;await settle();
+    const failed={error,spinner:!spinner.hidden,time:current.textContent,sourceLoading:player.sourceLoading};
+    view.destroy();player.destroy();root.remove();
+    return {initial,pending,loaded,failed};
+  });
+  expect(result).toEqual({initial:{time:'1:10',quality:'old'},pending:{time:'–:––',seekDisabled:true,spinner:true,menuClosed:true,qualityOptions:0,phase:'loading'},loaded:{time:'0:03',seekEnabled:true,spinner:false,quality:'new',phase:'paused',position:3},failed:{error:'network error',spinner:false,time:'0:03',sourceLoading:false}});
+});
