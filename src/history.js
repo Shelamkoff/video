@@ -84,6 +84,8 @@ export function createVideoHistory(player,playlist,{
     if(player.capabilities.timeline){
       const timeline=await player.getTimeline();
       if(!valid()||!timeline.seekable.some(([start,end])=>record.position>=start&&record.position<end))return null;
+      const fresh=await player.getState();
+      if(!valid()||!usable(fresh)||fresh.paused!==true||fresh.ended===true||record.position>=fresh.duration)return null;
     }
     if(!valid())return null;
     await player.seek(record.position);

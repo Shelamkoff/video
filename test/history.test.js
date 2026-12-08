@@ -158,7 +158,7 @@ test('history options and invalid clock are rejected without persisting malforme
   for(const name of ['now','blocked','onChange','onError'])assert.throws(()=>createVideoHistory(f.player,f.playlist,{...options,[name]:null}),TypeError);
   const history=createVideoHistory(f.player,f.playlist,{...options,now:()=>NaN});
   assert.equal(await history.save(),null);
-  const other=fixture();
+  const other=fixture();other.off();
   assert.throws(()=>other.player.use(history.plugin),/different player/);
   f.off();const off=f.player.use(history.plugin);
   f.update({currentTime:20});
@@ -199,4 +199,16 @@ test('history can restore with a minimal provider, and empty playlists have no c
   const off=player.use(history.plugin);await history.save();
   assert.equal(await history.restore(),20);assert.deepEqual(seeks,[20]);
   off();list.destroy();player.destroy();
+});
+
+
+test('starting playback while restoration awaits the timeline prevents a late seek',async()=>{
+  const f=fixture(),hold=deferred();
+  f.update({currentTime:25});await f.history.save();
+  f.update({currentTime:0});f.timeline(()=>hold.promise);
+  const restoring=f.history.restore();await flush();
+  await f.player.play();
+  hold.resolve({buffered:[],seekable:[[0,100]]});
+  assert.equal(await restoring,null);assert.deepEqual(f.seeks,[]);
+  f.destroy();
 });
