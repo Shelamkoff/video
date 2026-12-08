@@ -212,3 +212,9 @@ const systemMedia=createVideoMediaSession(sourcePlayer,{onPlay:()=>adController.
 systemMedia.setMetadata({title:'Episode',artwork:[{src:'/poster.jpg',sizes:'640x360'}]});
 const removeSystemMedia=sourcePlayer.use(systemMedia.plugin);
 systemMedia.refresh();removeSystemMedia();
+
+import type {VideoPlaybackDiagnostics} from '@shelamkoff/video';
+if(sourcePlayer.capabilities.diagnostics){
+  const diagnostics:VideoPlaybackDiagnostics=await sourcePlayer.getPlaybackDiagnostics();
+  const estimated:number|null=diagnostics.bandwidthEstimateBps;
+}

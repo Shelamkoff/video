@@ -2,7 +2,7 @@ import {createVideoPlayer,SourceCommandInProgressError,UnsupportedOperationError
 import {resolveVideoSource,openVideoSource} from './browser.js';
 
 const reads={
-  getState:()=>({}),
+  getState:()=>({}),getPlaybackDiagnostics:()=>({}),
   getPlaybackRates:()=>[],getAudioTracks:()=>[],getTextTracks:()=>[],getQualities:()=>[],
   getTimeline:()=>({buffered:[],seekable:[]}),
   getDisplayState:()=>({fullscreen:null,pictureInPicture:null})
@@ -13,7 +13,7 @@ const optional={
   getAudioTracks:'audioTracks',setAudioTrack:'audioTrackSelection',
   getTextTracks:'textTracks',setTextTrack:'textTrackSelection',
   getQualities:'qualities',setQuality:'qualitySelection',getTimeline:'timeline',
-  getDisplayState:'displayState',requestFullscreen:'fullscreen',exitFullscreen:'fullscreen',
+  getDisplayState:'displayState',getPlaybackDiagnostics:'diagnostics',requestFullscreen:'fullscreen',exitFullscreen:'fullscreen',
   requestPictureInPicture:'pictureInPicture',exitPictureInPicture:'pictureInPicture'
 };
 function aborted(){const error=new Error('Video source session cancelled');error.name='AbortError';return error}

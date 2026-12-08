@@ -9,6 +9,9 @@ export interface HlsLevel {
 export interface HlsEngine<Event extends string = string> {
   readonly levels: readonly HlsLevel[] | null;
   readonly manualLevel: number;
+  readonly currentLevel?: number;
+  readonly bandwidthEstimate?: number;
+  readonly latency?: number;
   readonly latestLevelDetails?: {readonly live: boolean} | null;
   readonly liveSyncPosition?: number | null;
   nextLevel: number;

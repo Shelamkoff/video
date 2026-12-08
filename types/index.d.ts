@@ -47,6 +47,22 @@ export interface VideoTimeline {
   readonly buffered: readonly TimeRange[];
   readonly seekable: readonly TimeRange[];
 }
+/** Observed telemetry, never inferred from quality selection labels. Null is unknown. */
+export interface VideoPlaybackDiagnostics {
+  readonly width:number|null;
+  readonly height:number|null;
+  /** Provider's observed active stream/variant identity, not its manual quality setting. */
+  readonly renditionId:string|null;
+  /** Advertised stream bitrate, in bits per second. */
+  readonly bitrateBps:number|null;
+  readonly bandwidthEstimateBps:number|null;
+  readonly totalVideoFrames:number|null;
+  readonly droppedVideoFrames:number|null;
+  readonly liveLatencySeconds:number|null;
+  readonly liveLatencyBasis:'live-edge'|'capture-to-display'|null;
+  /** SDK's own load-to-first-frame observation, when available. */
+  readonly sdkTimeToFirstFrameSeconds:number|null;
+}
 export interface VideoDisplayState {
   readonly fullscreen: boolean | null;
   readonly pictureInPicture: boolean | null;
@@ -79,6 +95,7 @@ export interface VideoProvider {
   getQualities?(): Awaitable<readonly VideoQuality[]>;
   setQuality?(id: string): Awaitable<void>;
   getTimeline?(): Awaitable<VideoTimeline>;
+  getPlaybackDiagnostics?(): Awaitable<Partial<VideoPlaybackDiagnostics>>;
   getDisplayState?(): Awaitable<VideoDisplayState>;
   requestFullscreen?(): Awaitable<void>;
   exitFullscreen?(): Awaitable<void>;
@@ -98,7 +115,7 @@ export interface VideoPluginContext {
 export interface VideoPlayer {
   /** Install a unique plugin; returns its idempotent uninstaller. */
   use(plugin: VideoPlugin): () => void;
-  readonly capabilities: Readonly<{source: boolean; errors: boolean; seek: boolean; goLive: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
+  readonly capabilities: Readonly<{source: boolean; errors: boolean; seek: boolean; goLive: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; diagnostics: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
   /** Advances at the start of each accepted source command, even on provider failure. */
   readonly sourceRevision: number;
   /** Logical content generation; unchanged by an explicit same-source reload. */
@@ -130,6 +147,7 @@ export interface VideoPlayer {
   getQualities(): Promise<readonly VideoQuality[]>;
   setQuality(id: string): Promise<void>;
   getTimeline(): Promise<VideoTimeline>;
+  getPlaybackDiagnostics(): Promise<VideoPlaybackDiagnostics>;
   getDisplayState(): Promise<VideoDisplayState>;
   requestFullscreen(): Promise<void>;
   exitFullscreen(): Promise<void>;

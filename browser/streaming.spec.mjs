@@ -16,6 +16,12 @@ async function checkPlayback(page, {hls=false}={}) {
   await page.evaluate(()=>window.session.player.seek(7));
   await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(7,1);
   await expect.poll(()=>video.evaluate(el=>el.seeking),{timeout:10000}).toBe(false);
+  await expect.poll(()=>page.evaluate(async()=> (await window.session.player.getPlaybackDiagnostics()).renditionId),{timeout:10000}).not.toBeNull();
+  const diagnostics=await page.evaluate(()=>window.session.player.getPlaybackDiagnostics());
+  expect(diagnostics.width).toBeGreaterThan(0);
+  expect(diagnostics.height).toBeGreaterThan(0);
+  expect(diagnostics.bitrateBps).toBeGreaterThan(0);
+  expect(diagnostics.bandwidthEstimateBps===null||diagnostics.bandwidthEstimateBps>0).toBe(true);
   const quality=await page.evaluate(()=>window.session.player.getQualities());
   expect(quality.find(item=>item.id==='auto')).toBeTruthy();
   expect(quality.some(item=>item.label.includes('270p'))).toBe(true);

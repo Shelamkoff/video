@@ -1,4 +1,5 @@
 import { normalizeVideoSource } from './source.js';
+import { normalizePlaybackDiagnostics } from './diagnostics.js';
 
 export class UnsupportedOperationError extends Error {
   constructor(operation){super(`Provider does not support ${operation}()`);this.name="UnsupportedOperationError";this.operation=operation;}
@@ -125,6 +126,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     qualities:typeof provider.getQualities==="function",
     qualitySelection:typeof provider.setQuality==="function",
     timeline:typeof provider.getTimeline==="function",
+    diagnostics:typeof provider.getPlaybackDiagnostics==="function",
     displayState:typeof provider.getDisplayState==="function",
     fullscreen:typeof provider.requestFullscreen==="function"&&typeof provider.exitFullscreen==="function",
     pictureInPicture:typeof provider.requestPictureInPicture==="function"&&typeof provider.exitPictureInPicture==="function"
@@ -274,6 +276,11 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
       const timeline=await readSource("getTimeline",{buffered:[],seekable:[]});
       if(!timeline||typeof timeline!=="object")throw new TypeError("Provider must return a timeline object");
       return Object.freeze({buffered:normalizeRanges(timeline.buffered),seekable:normalizeRanges(timeline.seekable)});
+    },
+    async getPlaybackDiagnostics(){
+      const revision=sourceRevision;
+      const value=await readSource("getPlaybackDiagnostics",{});
+      return normalizePlaybackDiagnostics(revision===sourceRevision&&!destroyed&&!loadingSource?value:{});
     },
     async getDisplayState(){
       const state=await invoke("getDisplayState");

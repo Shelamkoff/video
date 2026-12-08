@@ -32,6 +32,7 @@ export interface ShakaAudioTrack {
 export interface ShakaEngine<Variant extends ShakaVariant = ShakaVariant, Text extends ShakaTextTrack = ShakaTextTrack, Audio extends ShakaAudioTrack = ShakaAudioTrack> {
   load(url: string): Promise<unknown>;
   isLive?(): boolean;
+  getStats?(): {readonly estimatedBandwidth?: number;readonly liveLatency?: number;readonly timeToFirstFrame?: number};
   isBuffering?(): boolean;
   seekRange?(): {start: number; end: number};
   goToLive?(): void;

@@ -45,6 +45,17 @@ export function createShakaProvider(video, engine, options) {
   }
   const controls = {
     ...native,
+    getPlaybackDiagnostics(){
+      const observed=native.getPlaybackDiagnostics();
+      const track=engine.getVariantTracks().find(value=>value.active&&value.height>0);
+      const stats=typeof engine.getStats==='function'?engine.getStats():null;
+      const live=typeof engine.isLive==='function'&&engine.isLive();
+      return {...observed,
+        renditionId:track?idFor('quality',track.id):null,bitrateBps:track?.bandwidth,
+        bandwidthEstimateBps:stats?.estimatedBandwidth,
+        liveLatencySeconds:live?stats?.liveLatency:null,liveLatencyBasis:live?'capture-to-display':null,
+        sdkTimeToFirstFrameSeconds:stats?.timeToFirstFrame};
+    },
     getState() {
       const state = native.getState();
       const sdkLive=typeof engine.isLive==='function'?engine.isLive():null;

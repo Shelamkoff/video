@@ -1,0 +1,11 @@
+# Playback diagnostics and QoE
+
+## Provider telemetry
+
+The optional getPlaybackDiagnostics method returns normalized, immutable observations. Fixed providers may omit it; the stable session manager routes it to the currently committed provider. Unknown fields are null. A source load or obsolete resolved read yields unknown diagnostics. Width/height are observed native video dimensions, not CSS size. Total/dropped frames use HTMLVideoElement.getVideoPlaybackQuality when available, with valid nonnegative safe-integer paired counters and dropped <= total. HLS uses currentLevel, not manualLevel, for the current variant's opaque ID and declared bitrate. Shaka exposes the selected active video variant and declared combined bandwidth; the visible buffered frame may still be from the previous variant. SDK bandwidth estimates are not measured throughput. Live latency explicitly records its basis (HLS live-edge estimate, Shaka capture-to-display estimate). SDK timeToFirstFrame is kept distinct from user-command startup latency; Shaka may use a decode-event fallback. No values are inferred by parsing display labels. Unknown, invalid and unavailable measurements remain null. Native/HLS/Shaka support telemetry; other providers may implement the optional method independently.
+
+## QoE aggregation (next slice)
+
+Keep the existing analytics contract unchanged. The optional QoE controller will aggregate bounded sampled playback intervals by logical content revision, reset media-specific baselines on transport reload, and expose explicit host gating for ads and recovery. A user-command start marker measures time to observed forward playback progress, not rendered first-frame time. Diagnostics reads will be throttled independently and stale samples discarded; frame deltas must not cross source or blocked intervals or counter resets. No network reporting or tracking is installed.
+
+References: [HTMLVideoElement.getVideoPlaybackQuality](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/getVideoPlaybackQuality), [HLS.js Hls API](https://hlsjs.video-dev.org/api-docs/hls.js.hls), [Shaka Stats](https://shaka-project.github.io/shaka-player/docs/api/shaka.extern.html#.Stats).

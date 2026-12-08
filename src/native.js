@@ -1,5 +1,6 @@
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { subscribeEvents } from './media-events.js';
+import { nativePlaybackDiagnostics } from './diagnostics.js';
 
 const nativeEvents = ["loadedmetadata","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","ratechange","emptied","loadstart","loadeddata","canplay","canplaythrough","stalled","suspend","waiting","error","progress"];
 
@@ -97,6 +98,7 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
     ...createNativeDisplayFeatures(video,fullscreenTarget),
     ...createNativeTextTrackFeatures(video),
     ...createNativeAudioTrackFeatures(video),
+    getPlaybackDiagnostics(){return transitioning()?{}:nativePlaybackDiagnostics(video)},
     getTimeline(){return transitioning()?{buffered:[],seekable:[]}:{buffered:timeRanges(video.buffered),seekable:timeRanges(video.seekable)}},
     getState(){
       if(transitioning())return {

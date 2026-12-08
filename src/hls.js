@@ -28,6 +28,14 @@ export function createHlsProvider(video,hls,options){
   const {loadSource: _nativeLoad, ...nativeControls}=native;
   return {
     ...nativeControls,
+    getPlaybackDiagnostics(){
+      const observed=native.getPlaybackDiagnostics();
+      const level=Number.isInteger(hls.currentLevel)&&hls.currentLevel>=0?hls.levels?.[hls.currentLevel]:null;
+      const live=hls.latestLevelDetails?.live===true;
+      return {...observed,renditionId:level?getId(level):null,bitrateBps:level?.bitrate,
+        bandwidthEstimateBps:hls.bandwidthEstimate,
+        liveLatencySeconds:live?hls.latency:null,liveLatencyBasis:live?'live-edge':null};
+    },
     getState(){
       const state=native.getState();
       return {...state,live:typeof hls.latestLevelDetails?.live==="boolean"?hls.latestLevelDetails.live:state.live===true?true:null};
