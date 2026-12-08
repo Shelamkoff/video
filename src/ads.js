@@ -178,7 +178,12 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
           if(valid()&&!operation&&onContentEnded&&!completion){
             const controller=new AbortController();completion=controller;
             try{await onContentEnded(Object.freeze({sourceRevision:token.revision,signal:controller.signal}))}
-            catch(error){if(!controller.signal.aborted&&valid())report(error,null)}
+            catch(error){
+              // The handler may legitimately advance the source revision before
+              // its load/play promise rejects. Keep that diagnostic tied to the
+              // completed revision, without acting on the new media.
+              if(installed&&!disposed&&!player.destroyed&&error!==controller.signal.reason&&!(controller.signal.aborted&&error?.name==='AbortError'))report(error,{revision:token.revision,break:null});
+            }
             finally{if(completion===controller)completion=null}
           }
           return;

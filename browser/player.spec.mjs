@@ -537,3 +537,33 @@ test('extension demonstration fits narrow mobile viewport without horizontal scr
   await expect(page.getByLabel('Episode',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
+
+
+test('series advertising demo coordinates post-roll and next-episode pre-roll with actual media',async({page})=>{
+  test.setTimeout(60000);
+  await page.goto('/extensions.html');
+  const ad=page.locator('#advertisement'),content=page.locator('#media');
+  const play=page.locator('#player [data-vp=play]'),episode=page.getByLabel('Episode',{exact:true});
+  const skip=page.getByRole('button',{name:'Skip ad',exact:true});
+  async function skipBreak(){
+    await expect(ad).toBeVisible({timeout:15000});
+    await expect(skip).toBeEnabled({timeout:15000});
+    await skip.click();
+    await expect(ad).toBeHidden({timeout:15000});
+  }
+  await expect(play).toBeEnabled();await play.click();await skipBreak();
+  await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
+  await content.evaluate(el=>{el.currentTime=6.5});
+  await skipBreak();
+  await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
+  await content.evaluate(el=>{el.currentTime=el.duration-.1});
+  await expect(ad).toBeVisible({timeout:15000});
+  await expect(episode).toHaveValue('s1e1');
+  await expect(skip).toBeEnabled({timeout:15000});await skip.click();
+  await expect(episode).toHaveValue('s1e2',{timeout:15000});
+  await expect(ad).toBeVisible({timeout:15000});
+  await expect(skip).toBeEnabled({timeout:15000});await skip.click();
+  await expect(ad).toBeHidden({timeout:15000});
+  await expect.poll(()=>content.evaluate(el=>el.paused),{timeout:15000}).toBe(false);
+  await expect(page.locator('#demo-error')).toBeHidden();
+});

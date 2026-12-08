@@ -114,6 +114,36 @@ test('failed automatic load is not retried and does not request content play',as
   await ads.play();await flush();f.end();f.emit();await flush();
   assert.deepEqual(f.calls,['play','load:b']);
   assert.equal(f.series.getCurrentEpisode(),null);
-  // A load advances source revision even on failure. The old callback is cancelled.
+  assert.equal(errors.length,1);
+  assert.equal(errors[0].message,'source failed');
+  // A load advances source revision even on failure. Report the failure, but never retry.
+  f.player.destroy();f.series.destroy();
+});
+
+
+test('a stale completion callback cannot block observation of a newer source revision',async()=>{
+  const f=fixture(),held=deferred(),completed=[];
+  const {ads}=setup(f,()=> 'no-fill',{
+    schedule:[],
+    async onContentEnded(ctx){completed.push(ctx);if(ctx.sourceRevision===0)await held.promise}
+  });
+  await ads.play();await flush();f.end();await flush();
+  assert.equal(completed.length,1);
+  await f.series.selectEpisode('b');await ads.play();await flush();
+  assert.equal(completed[0].signal.aborted,true);
+  f.end();await flush();
+  assert.deepEqual(completed.map(ctx=>ctx.sourceRevision),[0,1]);
+  held.resolve();await flush();
+  f.player.destroy();f.series.destroy();
+});
+
+test('removing the advertising controller during automatic source loading never restarts content',async()=>{
+  const held=deferred(),f=fixture(()=>held.promise);
+  const {ads,off}=setup(f,()=> 'no-fill');
+  await ads.play();await flush();f.end();await flush();
+  assert.deepEqual(f.calls,['play','load:b']);
+  off();held.resolve();await flush();
+  assert.deepEqual(f.calls,['play','load:b']);
+  assert.equal(f.series.getCurrentEpisode().id,'b');
   f.player.destroy();f.series.destroy();
 });
