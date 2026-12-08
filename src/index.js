@@ -23,6 +23,42 @@ function normalizePlaybackError(error){
   });
 }
 
+function isIdentifier(value){return typeof value==="string"&&value.trim().length>0}
+
+function normalizeRates(values){
+  if(!Array.isArray(values))throw new TypeError("Playback rates must be an array");
+  const rates=new Set();
+  for(const value of values){
+    if(!Number.isFinite(value)||value<=0)throw new RangeError("Invalid playback rate observation");
+    rates.add(value);
+  }
+  return Object.freeze([...rates].sort((a,b)=>a-b));
+}
+
+function normalizeChoices(values,kind){
+  if(!Array.isArray(values))throw new TypeError(kind+" choices must be an array");
+  const ids=new Set();
+  const result=[];
+  for(const value of values){
+    if(!value||typeof value!=="object")throw new TypeError("Invalid "+kind+" choice");
+    const {id,label,active}=value;
+    if(!isIdentifier(id)||typeof label!=="string"||typeof active!=="boolean")throw new TypeError("Invalid "+kind+" choice fields");
+    if(ids.has(id))throw new TypeError("Duplicate "+kind+" choice id");
+    ids.add(id);
+    const choice={id,label,active};
+    if(kind!=="quality"){
+      if(typeof value.language!=="string")throw new TypeError("Invalid "+kind+" language");
+      choice.language=value.language;
+    }
+    if(kind==="text"){
+      if(value.kind!=="subtitles"&&value.kind!=="captions")throw new TypeError("Invalid text track kind");
+      choice.kind=value.kind;
+    }
+    result.push(Object.freeze(choice));
+  }
+  return Object.freeze(result);
+}
+
 function normalizeRanges(ranges){
   if(!Array.isArray(ranges))throw new TypeError("Timeline ranges must be arrays");
   const ordered=[];
@@ -162,30 +198,30 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
       });
     },
     async getPlaybackRates(){
-      return Object.freeze([...(await readSource("getPlaybackRates",[]))]);
+      return normalizeRates(await readSource("getPlaybackRates",[]));
     },
     async getAudioTracks(){
-      return Object.freeze((await readSource("getAudioTracks",[])).map(({id,label,language,active})=>Object.freeze({id,label,language,active})));
+      return normalizeChoices(await readSource("getAudioTracks",[]),"audio");
     },
     async setAudioTrack(id){
       assertActive();
-      if(typeof id!=="string"||!id.length)throw new TypeError("Audio track id must be a nonempty string");
+      if(!isIdentifier(id))throw new TypeError("Audio track id must be a nonblank string");
       await invoke("setAudioTrack",id);
     },
     async getTextTracks(){
-      return Object.freeze((await readSource("getTextTracks",[])).map(({id,label,language,kind,active})=>Object.freeze({id,label,language,kind,active})));
+      return normalizeChoices(await readSource("getTextTracks",[]),"text");
     },
     async setTextTrack(id){
       assertActive();
-      if(id!==null&&(typeof id!=="string"||!id.length))throw new TypeError("Text track id must be a nonempty string or null");
+      if(id!==null&&!isIdentifier(id))throw new TypeError("Text track id must be a nonblank string or null");
       await invoke("setTextTrack",id);
     },
     async getQualities(){
-      return Object.freeze((await readSource("getQualities",[])).map(({id,label,active})=>Object.freeze({id,label,active})));
+      return normalizeChoices(await readSource("getQualities",[]),"quality");
     },
     async setQuality(id){
       assertActive();
-      if(typeof id!=="string"||!id.length)throw new TypeError("Quality id must be a nonempty string");
+      if(!isIdentifier(id))throw new TypeError("Quality id must be a nonblank string");
       await invoke("setQuality",id);
     },
     async getTimeline(){

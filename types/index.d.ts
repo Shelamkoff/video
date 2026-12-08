@@ -22,6 +22,7 @@ export interface VideoPlaybackError {
   /** Null when severity is not provided. */
   readonly fatal: boolean | null;
 }
+/** Choice ids are nonblank and unique within each returned list. Empty labels/languages are allowed. */
 export interface VideoAudioTrack {
   readonly id: string;
   readonly label: string;
@@ -116,6 +117,7 @@ export interface VideoPlayer {
   setVolume(volume: number): Promise<void>;
   setMuted(muted: boolean): Promise<void>;
   setPlaybackRate(rate: number): Promise<void>;
+  /** Frozen, strictly positive, finite, sorted, unique provider-advertised rates. */
   getPlaybackRates(): Promise<readonly number[]>;
   getAudioTracks(): Promise<readonly VideoAudioTrack[]>;
   setAudioTrack(id: string): Promise<void>;

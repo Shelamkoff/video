@@ -398,6 +398,48 @@ const mutants=[
     "      }catch(error){reportListenerError(error)}",
     "      }catch(error){throw error}",
     "test/plugins.test.js"
+  ],
+  [
+    "choice duplicate identity rejection",
+    "src/index.js",
+    "if(ids.has(id))throw new TypeError(\"Duplicate \"+kind+\" choice id\");",
+    "if(false)throw new TypeError(\"Duplicate \"+kind+\" choice id\");",
+    "test/choices.test.js"
+  ],
+  [
+    "choice active type validation",
+    "src/index.js",
+    "typeof label!==\"string\"||typeof active!==\"boolean\"",
+    "typeof label!==\"string\"",
+    "test/choices.test.js"
+  ],
+  [
+    "choice text kind validation",
+    "src/index.js",
+    "if(value.kind!==\"subtitles\"&&value.kind!==\"captions\")",
+    "if(false)",
+    "test/choices.test.js"
+  ],
+  [
+    "rate normalization",
+    "src/index.js",
+    "return Object.freeze([...rates].sort((a,b)=>a-b));",
+    "return Object.freeze([...rates]);",
+    "test/choices.test.js"
+  ],
+  [
+    "rate validity",
+    "src/index.js",
+    "if(!Number.isFinite(value)||value<=0)throw new RangeError(\"Invalid playback rate observation\");",
+    "if(false)throw new RangeError(\"Invalid playback rate observation\");",
+    "test/choices.test.js"
+  ],
+  [
+    "nonblank identifier validation",
+    "src/index.js",
+    "typeof value===\"string\"&&value.trim().length>0",
+    "typeof value===\"string\"&&value.length>0",
+    "test/choices.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

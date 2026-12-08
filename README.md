@@ -271,10 +271,10 @@ Setup must return undefined (as enforced by the TypeScript contract). Plugin met
 | `setVolume(volume)`, `setMuted(muted)` | Request volume in [0,1] or a boolean mute state. |
 | `setPlaybackRate(rate)` | Request a positive finite playback rate; the provider decides supported rates. |
 | `capabilities` | Immutable flags indicating optional operations exposed by this adapter, not per-media or browser guarantees. |
-| `getPlaybackRates()` | Frozen list of provider-advertised rates; YouTube. |
+| `getPlaybackRates()` | Frozen, sorted, unique positive finite provider-advertised rates; YouTube. |
 | `getAudioTracks()`, `setAudioTrack(id)` | Enumerate and select an audio track by id; native when exposed, HLS.js, recent Shaka SDKs, Vimeo when exposed. |
 | `getTextTracks()`, `setTextTrack(id)` | Enumerate captions/subtitles and select an id from the current list, or pass null to disable them; native, Vimeo, HLS.js (manifest subtitles), Shaka. |
-| `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo (subject to availability) and HLS.js. |
+| `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo (subject to availability), HLS.js and Shaka. |
 | `getTimeline()` | Frozen, sorted, disjoint buffered and seekable time ranges in seconds. Overlapping or touching ranges are merged; invalid ranges reject. Native, HLS.js, Shaka and Vimeo. |
 | `getDisplayState()` | Observed fullscreen and picture-in-picture status; unknown values are null. |
 | `requestFullscreen()`, `exitFullscreen()` | Request or exit fullscreen when supported. |
@@ -282,6 +282,6 @@ Setup must return undefined (as enforced by the TypeScript contract). Plugin met
 | `use(plugin)` | Synchronously install a plugin and return its uninstaller. |
 | `destroy()` | Synchronously unsubscribe and release the adapter; idempotent, including after a cleanup error. |
 
-Commands and state reads reject after destruction. Unsupported optional operations reject with `UnsupportedOperationError`; invalid values reject without calling the provider. Provider errors propagate. Concurrent requests are not serialized or cancelled by the controller; pending requests may settle after destruction. Subscriptions stop delivering after unsubscription or destruction. Listener failures (including rejected promises) are reported to the optional `createVideoPlayer(provider, {onListenerError})` callback, which defaults to `console.error`; they do not interrupt commands or other subscriptions. Adapter authors must implement independent subscriptions and release their owned resources; the controller does not own borrowed media elements or SDK instances unless the adapter contract says otherwise.
+Choice lists are immutable snapshots in provider order, with unique nonblank opaque ids, string labels/languages and boolean active flags. Malformed choice lists and invalid rates reject rather than expose ambiguous selections; empty labels/languages are permitted. Selection ids are not trimmed or reinterpreted, and `null` disables text tracks. Commands and state reads reject after destruction. Unsupported optional operations reject with `UnsupportedOperationError`; invalid values reject without calling the provider. Provider errors propagate. Concurrent requests are not serialized or cancelled by the controller; pending requests may settle after destruction. Subscriptions stop delivering after unsubscription or destruction. Listener failures (including rejected promises) are reported to the optional `createVideoPlayer(provider, {onListenerError})` callback, which defaults to `console.error`; they do not interrupt commands or other subscriptions. Adapter authors must implement independent subscriptions and release their owned resources; the controller does not own borrowed media elements or SDK instances unless the adapter contract says otherwise.
 
 [MIT](LICENSE)
