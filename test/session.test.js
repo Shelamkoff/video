@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createVideoPlayer,SourceCommandInProgressError} from '../src/index.js';
-import {createVideoSessionManager,NoVideoSourceError} from '../src/session.js';
+import {createVideoSessionManager,createBrowserSessionOpener,NoVideoSourceError,VideoSessionCleanupError} from '../src/session.js';
 import {createVideoPlaylist} from '../src/playlist.js';
 
 const source=(kind,src=kind)=>({kind,src});
@@ -283,4 +283,90 @@ test('prepared activation failure disposes the candidate and never opens a dupli
   await assert.rejects(manager.open(source('native','b')),/activation failed/);
   assert.deepEqual(log,['close:b']);assert.equal(manager.source,null);assert.equal(manager.preparedSource,null);
   await manager.destroy();
+});
+
+
+test('a concurrent speculative cleanup failure poisons switching even after the slot is cleared',async()=>{
+  const hold=deferred(),log=[];
+  const manager=createVideoSessionManager({
+    openSource(request){log.push('open:'+request.src);return resources(request,log,{dispose:()=>hold.promise}).session},
+    prepareSource:request=>stagedResources(request,log,{dispose:()=>{throw Error('uncertain cleanup')}}).session
+  });
+  await manager.open(source('native','a'));await manager.prepare(source('native','b'));
+  const switching=manager.open(source('native','c')),rejected=assert.rejects(switching,/requires replacement/);
+  await flush();
+  await assert.rejects(manager.clearPrepared(),AggregateError);
+  hold.resolve();await rejected;
+  assert.deepEqual(log,['open:a','close:a','close:b']);
+  await manager.destroy();
+});
+
+test('explicit terminal opener failure is not treated as an ordinary recoverable initialization failure',async()=>{
+  const error=new VideoSessionCleanupError([Error('cleanup failed')]);
+  const manager=createVideoSessionManager({openSource(){throw error}});
+  await assert.rejects(manager.open(source('native','a')),value=>value===error);
+  await assert.rejects(manager.open(source('native','b')),/requires replacement/);
+  await manager.destroy();
+});
+
+function fakeDom(){
+  const log=[],document={};
+  function element(tag){
+    const value={tag,ownerDocument:document,children:[],parent:null,hidden:false,inert:false,
+      append(child){this.children.push(child);child.parent=this},
+      remove(){if(this.parent)this.parent.children=this.parent.children.filter(child=>child!==this);this.parent=null;log.push('remove:'+tag)}
+    };
+    if(tag==='video')Object.assign(value,{
+      src:'',srcObject:null,paused:true,controls:false,
+      pause(){this.paused=true;log.push('pause')},
+      removeAttribute(name){if(name==='src')this.src='';log.push('clear:'+name)},
+      load(){log.push('load')}
+    });
+    return value;
+  }
+  document.createElement=element;
+  return {container:element('container'),log};
+}
+
+test('browser opener owns its native and embed surfaces, and direct destroy begins synchronously',async()=>{
+  const {container,log}=fakeDom();
+  let configured=0;
+  const opener=createBrowserSessionOpener(container,{
+    configureVideo(video){configured++;video.autoplay=true},
+    createFactories({source,video,surface}){
+      if(source.kind==='native')assert.equal(surface.children[0],video);
+      else assert.equal(video,undefined);
+      return {[source.kind]:()=>({
+        provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){},destroy(){log.push('destroy:player')}},
+        dispose(){log.push('dispose:engine')}
+      })};
+    }
+  });
+  const unrelated={};container.append(unrelated);
+  const staged=await opener.prepare(source('native','a'),new AbortController().signal);
+  assert.equal(staged.surface.hidden,true);assert.equal(staged.surface.inert,true);
+  assert.equal(staged.video.preload,'auto');assert.equal(staged.video.autoplay,false);
+  staged.activate();assert.equal(staged.surface.hidden,false);assert.equal(staged.surface.inert,false);
+  const closing=staged.destroy();assert.equal(staged.player.destroyed,true);assert.equal(staged.destroy(),closing);
+  assert.throws(()=>staged.activate(),/closing/);await closing;
+  const embedded=await opener(source('youtube','video'),new AbortController().signal);
+  assert.equal(embedded.video,undefined);assert.equal(configured,1);
+  await embedded.destroy();
+  assert.deepEqual(container.children,[unrelated]);
+  await assert.rejects(opener.prepare(source('youtube','video'),new AbortController().signal),{name:'UnsupportedOperationError'});
+});
+
+test('browser opener cancellation and initialization failures leave unrelated DOM untouched',async()=>{
+  const {container,log}=fakeDom(),unrelated={};container.append(unrelated);
+  assert.throws(()=>createBrowserSessionOpener(null),TypeError);
+  assert.throws(()=>createBrowserSessionOpener(container,{configureVideo:null}),TypeError);
+  const opener=createBrowserSessionOpener(container,{configureVideo(){throw Error('configuration failed')}});
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(opener(source('native','a'),controller.signal),{name:'AbortError'});
+  assert.deepEqual(log,[]);
+  await assert.rejects(opener(source('native','a'),new AbortController().signal),/configuration failed/);
+  assert.deepEqual(container.children,[unrelated]);
+  const uncertain=createBrowserSessionOpener(container,{configureVideo(video){video.pause=()=>{throw Error('pause failed')};throw Error('initialization failed')}});
+  await assert.rejects(uncertain(source('native','a'),new AbortController().signal),VideoSessionCleanupError);
+  assert.deepEqual(container.children,[unrelated]);
 });

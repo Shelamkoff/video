@@ -17,6 +17,10 @@ const optional={
   requestPictureInPicture:'pictureInPicture',exitPictureInPicture:'pictureInPicture'
 };
 function aborted(){const error=new Error('Video source session cancelled');error.name='AbortError';return error}
+/** An opener could not establish that its partial resources were released. */
+export class VideoSessionCleanupError extends AggregateError {
+  constructor(errors,message='Video session resources could not be released'){super(errors,message);this.name='VideoSessionCleanupError'}
+}
 export class NoVideoSourceError extends Error {
   constructor(){super('No video source is committed');this.name='NoVideoSourceError'}
 }
@@ -76,6 +80,7 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
         slot.entry=entry;
         return true;
       }catch(error){
+        if(error instanceof VideoSessionCleanupError){slot.cleanupError=error;poisoned=error}
         if(entry){
           try{await dispose(entry)}catch(cleanup){
             slot.cleanupError=cleanup;poisoned=cleanup;
@@ -141,6 +146,7 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
       let entry;
       try{
         entry=await takePrepared(source,valid);
+        if(poisoned)throw new Error('Video session manager requires replacement after failed disposal',{cause:poisoned});
         if(entry){
           if(!valid())throw aborted();
           await entry.session.activate();
@@ -161,6 +167,7 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
         if(!valid())throw aborted();
         active=entry;
       }catch(error){
+        if(error instanceof VideoSessionCleanupError)poisoned=error;
         if(entry){
           try{await dispose(entry)}catch(cleanup){poisoned=cleanup;throw new AggregateError([error,cleanup],'Video session opening and cleanup failed')}
         }
@@ -298,10 +305,20 @@ export function createBrowserSessionOpener(container,{
       return Object.freeze({
         player:session.player,source:session.source,surface,video,
         activate(){if(closing)throw new Error('Browser session is closing');surface.hidden=false;surface.inert=false},
-        destroy(){return closing??=(Promise.resolve().then(release))}
+        destroy(){
+          if(!closing){
+            let resolve,reject;
+            closing=new Promise((a,b)=>{resolve=a;reject=b});
+            void release().then(resolve,reject);
+          }
+          return closing;
+        }
       });
     }catch(error){
-      try{await release()}catch(cleanup){throw new AggregateError([error,cleanup],'Browser session initialization failed')}
+      try{await release()}catch(cleanup){throw new VideoSessionCleanupError([error,cleanup],'Browser session initialization failed')}
+      // openVideoSource and owned SDK factories use AggregateError to expose
+      // initialization plus cleanup failure. Treat this conservatively.
+      if(error instanceof AggregateError)throw new VideoSessionCleanupError([error],'Browser SDK initialization or cleanup failed');
       throw error;
     }
   }

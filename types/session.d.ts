@@ -22,6 +22,8 @@ export interface VideoSessionManager {
 }
 export function createVideoSessionManager(options:{readonly openSource:VideoSessionOpener;readonly prepareSource?:VideoSessionPreparer;readonly onError?:(error:unknown)=>void|Promise<void>;readonly baseURL?:string}):VideoSessionManager;
 export class NoVideoSourceError extends Error {constructor()}
+/** An opener could not establish terminal cleanup; the manager must not reopen. */
+export class VideoSessionCleanupError extends AggregateError {constructor(errors:Iterable<unknown>,message?:string)}
 export interface BrowserSessionContext {
   readonly source:VideoSource;
   readonly surface:HTMLDivElement;
