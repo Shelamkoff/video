@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createVideoPlayer } from '../src/index.js';
+import { createVideoPlayer, SourceCommandInProgressError } from '../src/index.js';
 import { createVideoPlaylist, PlaylistDestroyedError } from '../src/playlist.js';
 
 function deferred() {
@@ -162,4 +162,25 @@ test('conditional navigation cannot skip a manually selected item, even after an
   assert.notEqual(list.getState().revision,old);
   await assert.rejects(list.next({expectedRevision:-1}),TypeError);
   list.destroy();player.destroy();
+});
+
+test('playlist retains its confirmed selection when a source command barrier refuses navigation',async()=>{
+  const wait=deferred();
+  const {player,items,calls}=fixture(undefined,()=>wait.promise);
+  const playlist=createVideoPlaylist(player,items,{initialIndex:0});
+  const snapshots=[];
+  playlist.subscribe(state=>snapshots.push([state.currentIndex,state.pendingIndex]));
+  const command=player.play();
+  await assert.rejects(playlist.next(),SourceCommandInProgressError);
+  assert.deepEqual(calls,[]);
+  assert.equal(playlist.getState().currentIndex,0);
+  assert.equal(playlist.getState().current.id,'a');
+  assert.equal(playlist.getState().pendingIndex,null);
+  assert.equal(player.sourceRevision,0);
+  assert.deepEqual(snapshots,[[0,1],[0,null]]);
+  wait.resolve();await command;
+  await playlist.next();
+  assert.equal(playlist.getState().currentIndex,1);
+  assert.deepEqual(calls,['b']);
+  playlist.destroy();player.destroy();
 });

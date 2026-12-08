@@ -82,11 +82,13 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
         pendingIndex = index;
         notify();
         if (destroyed) throw new PlaylistDestroyedError();
+        const previousSourceRevision = player.sourceRevision;
         try { await player.loadSource(items[index].source); }
         catch (error) {
           if (!destroyed) {
-            // A rejected provider request may already have changed its media.
-            currentIndex = null;
+            // A provider rejection after admission can leave its media uncertain.
+            // A command barrier rejection does not change the existing source.
+            if (player.sourceRevision !== previousSourceRevision) currentIndex = null;
             pendingIndex = null;
             notify();
           }

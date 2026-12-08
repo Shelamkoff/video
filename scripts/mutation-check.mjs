@@ -461,6 +461,13 @@ const mutants=[
     "if(remaining)sourceCommands.set(name,remaining);",
     "if(false)sourceCommands.set(name,remaining);",
     "test/source-conflicts.test.js"
+  ],
+  [
+    "playlist pre-admission rejection preserves selection",
+    "src/playlist.js",
+    "if (player.sourceRevision !== previousSourceRevision) currentIndex = null;",
+    "currentIndex = null;",
+    "test/playlist.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
