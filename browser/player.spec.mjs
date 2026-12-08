@@ -176,7 +176,7 @@ test('native loading status and fatal media error remain accessible without repl
     await flush();
     const shown=!root.querySelector('.vp-loading').hidden;
     buffering=false;for(const listener of listeners)listener();
-    await flush();
+    await flush();await flush();
     const cleared=root.querySelector('.vp-loading').hidden;
     for(const listener of errors)listener({provider:'test',code:'fail',message:'Decode failed',fatal:true});
     const message=root.querySelector('.vp-status').textContent;
@@ -286,4 +286,58 @@ test('native WebVTT chapter track loads automatically and explicit metadata over
   await expect(root.locator('.vp-markers span')).toHaveCount(0);
   expect(await page.evaluate(()=>window.nativeChapterTest.track.track.mode)).toBe('disabled');
   await page.evaluate(()=>{window.nativeChapterTest.view.destroy();window.nativeChapterTest.player.destroy();});
+});
+
+test('source switch discards late state and menu responses from previous media',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.append(video);document.body.append(root);
+    let resolveOld,oldRead=true,revision=0,resolveMenu;
+    const oldState=new Promise(resolve=>{resolveOld=resolve});
+    const oldMenu=new Promise(resolve=>{resolveMenu=resolve});
+    const listeners=new Set();
+    const emit=()=>{for(const listener of listeners)listener()};
+    const sample=time=>({paused:true,ended:false,currentTime:time,duration:120,volume:1,muted:false,playbackRate:1});
+    const provider={getState(){return oldRead?oldState:sample(revision===0?10:4)},subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},loadSource(){revision++;oldRead=false;emit()},play(){},pause(){},seek(){},getQualities(){return revision===0?oldMenu:[{id:'new',label:'New quality',active:true}]},setQuality(){}};
+    const p=createVideoPlayer(provider),view=mountVideoView(root,p,{video});
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame();await frame()};
+    root.querySelector('[data-vp=settings]').click();
+    await p.loadSource({kind:'custom',src:'next'});
+    resolveOld(sample(99));resolveMenu([{id:'old',label:'Old quality',active:true}]);
+    await settle();
+    const time=root.querySelector('[data-vp=current]').textContent;
+    const closed=root.querySelector('[data-vp=menu]').hidden;
+    root.querySelector('[data-vp=settings]').click();await settle();
+    const options=Array.from(root.querySelector('[data-vp=quality]').options,option=>option.textContent);
+    view.destroy();p.destroy();root.remove();
+    return {time,closed,options,subscriptions:listeners.size};
+  });
+  expect(result).toEqual({time:'0:04',closed:true,options:['New quality'],subscriptions:0});
+});
+
+test('burst events coalesce into one read per animation frame and stable time text is not rewritten',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.append(video);document.body.append(root);
+    let reads=0;
+    const listeners=new Set();
+    const emit=()=>{for(const listener of listeners)listener()};
+    const provider={getState(){reads++;return {paused:true,ended:false,currentTime:4.2,duration:120,volume:1,muted:false,playbackRate:1}},subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},play(){},pause(){},seek(){}};
+    const p=createVideoPlayer(provider),view=mountVideoView(root,p,{video});
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    await frame();await frame();
+    const baseline=reads;
+    let mutations=0;
+    const observer=new MutationObserver(records=>{mutations+=records.length});
+    observer.observe(root.querySelector('[data-vp=current]'),{childList:true,characterData:true,subtree:true});
+    for(let i=0;i<1000;i++)emit();
+    await frame();await frame();
+    const burstReads=reads-baseline;
+    observer.disconnect();view.destroy();p.destroy();root.remove();
+    return {burstReads,mutations,subscriptions:listeners.size};
+  });
+  expect(result).toEqual({burstReads:1,mutations:0,subscriptions:0});
 });

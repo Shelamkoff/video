@@ -30,6 +30,13 @@ function formatTime(seconds) {
   return hours ? hours + ':' + String(minutes).padStart(2, '0') + ':' + rest : minutes + ':' + rest;
 }
 
+function setText(element,value) {
+  if(element.textContent!==value)element.textContent=value;
+}
+function setAttribute(element,name,value) {
+  if(element.getAttribute(name)!==value)element.setAttribute(name,value);
+}
+
 function setLabel(button, icon, label) {
   if (button.getAttribute('aria-label') !== label) setIcon(button, icon, label);
 }
@@ -138,6 +145,9 @@ export function mountVideoView(root, player, options) {
   let scrubbing = false;
   let running = false;
   let dirty = false;
+  let refreshFrame = null;
+  let mediaEpoch = 0;
+  let observedRevision = player.sourceRevision;
   let hideTimer;
   let previewTimer;
   let requestedPreview = null;
@@ -147,7 +157,12 @@ export function mountVideoView(root, player, options) {
   let activeThumbnail = null;
   let menuRevision = 0;
   let bufferSignature = '';
-  let chapterSignature = '';
+  let indexedChapters = null;
+  let indexedStart;
+  let indexedEnd;
+  let availableChapters = [];
+  let chapterOptions = [];
+  let lastMenuChapter = null;
   let chapters = createVideoChapters();
   let stopChapters = null;
   let hovering = false;
@@ -165,13 +180,18 @@ export function mountVideoView(root, player, options) {
     showControls();
   }
 
-  function run(action) {
+  function run(action, {navigation=false} = {}) {
     if (!active) return;
     status.hidden = true;
+    const revision = player.sourceRevision, epoch = mediaEpoch;
+    const failed = error => {
+      if(active && (navigation || (revision===player.sourceRevision && epoch===mediaEpoch))) report(error);
+      requestRefresh();
+    };
     try {
-      Promise.resolve(action()).then(() => { if (active) refresh(); }, report);
+      Promise.resolve(action()).then(requestRefresh, failed);
     } catch (error) {
-      report(error);
+      failed(error);
     }
   }
 
@@ -192,6 +212,7 @@ export function mountVideoView(root, player, options) {
 
   function closeMenu(returnFocus = false) {
     menuRevision++;
+    lastMenuChapter = null;
     menu.hidden = true;
     settings.setAttribute('aria-expanded', 'false');
     if (returnFocus) settings.focus();
@@ -210,7 +231,8 @@ export function mountVideoView(root, player, options) {
 
   async function populateMenu() {
     const revision = ++menuRevision;
-    const valid = () => active && !menu.hidden && revision === menuRevision;
+    const sourceRevision=player.sourceRevision, epoch=mediaEpoch;
+    const valid = () => active && !menu.hidden && revision === menuRevision && sourceRevision===player.sourceRevision && epoch===mediaEpoch;
     const c = player.capabilities;
     updateChapters();
     const tasks = [];
@@ -322,25 +344,29 @@ export function mountVideoView(root, player, options) {
   }
 
   function updateChapters() {
-    const available = bounds && player.capabilities.seek ? chapters.items.filter(item => item.start >= bounds.start && item.start < bounds.end) : [];
-    const signature = JSON.stringify([bounds?.start,bounds?.end,available]);
-    if (signature !== chapterSignature) {
-      chapterSignature = signature;
+    const c = player.capabilities;
+    if(indexedChapters!==chapters || indexedStart!==bounds?.start || indexedEnd!==bounds?.end) {
+      indexedChapters=chapters;indexedStart=bounds?.start;indexedEnd=bounds?.end;
+      availableChapters=bounds&&c.seek?chapters.items.filter(item=>item.start>=bounds.start&&item.start<bounds.end):[];
+      chapterOptions=[['','Choose chapter'],...availableChapters.map(item=>[String(item.start),formatTime(item.start)+' · '+item.title])];
+      lastMenuChapter=null;
       markers.replaceChildren();
-      for (const chapter of available) {
-        if (chapter.start === bounds.start) continue;
-        const marker = document.createElement('span');
-        marker.style.left = ((chapter.start-bounds.start)/(bounds.end-bounds.start)*100)+'%';
+      for(const chapter of availableChapters){
+        if(chapter.start===bounds.start)continue;
+        const marker=document.createElement('span');
+        marker.style.left=((chapter.start-bounds.start)/(bounds.end-bounds.start)*100)+'%';
         markers.append(marker);
       }
+      find('chapters-row').hidden=!availableChapters.length;
+      settings.hidden=!(availableChapters.length||c.playbackRate||(c.audioTracks&&c.audioTrackSelection)||(c.qualities&&c.qualitySelection)||(c.textTracks&&c.textTrackSelection)||c.pictureInPicture);
     }
-    find('chapters-row').hidden = !available.length;
-    const c = player.capabilities;
-    settings.hidden = !(available.length || c.playbackRate || (c.audioTracks && c.audioTrackSelection) || (c.qualities && c.qualitySelection) || (c.textTracks && c.textTrackSelection) || c.pictureInPicture);
-    if (!menu.hidden && available.length && document.activeElement !== chapterSelect) {
-      const activeChapter = chapters.at(state?.currentTime ?? NaN);
-      const selected = available.includes(activeChapter) ? String(activeChapter.start) : '';
-      setSelect(chapterSelect, [['','Choose chapter'], ...available.map(item => [String(item.start),formatTime(item.start)+' · '+item.title])], selected);
+    if(!menu.hidden&&availableChapters.length&&document.activeElement!==chapterSelect){
+      const activeChapter=chapters.at(state?.currentTime??NaN);
+      const selected=availableChapters.includes(activeChapter)?String(activeChapter.start):'';
+      if(lastMenuChapter!==selected){
+        lastMenuChapter=selected;
+        setSelect(chapterSelect,chapterOptions,selected);
+      }
     }
   }
 
@@ -363,15 +389,15 @@ export function mountVideoView(root, player, options) {
   }
 
   function renderTime(time) {
-    current.textContent = formatTime(time);
+    setText(current,formatTime(time));
     if (!bounds || !Number.isFinite(time)) {
-      seek.setAttribute('aria-valuetext', 'Unknown');
+      setAttribute(seek,'aria-valuetext','Unknown');
       played.style.width = '0%';
       return;
     }
     const position = clamp((time - bounds.start) / (bounds.end - bounds.start), 0, 1);
     played.style.width = position * 100 + '%';
-    seek.setAttribute('aria-valuetext', formatTime(time));
+    setAttribute(seek,'aria-valuetext',formatTime(time));
   }
 
   function render(nextState, nextTimeline, nextDisplay) {
@@ -392,44 +418,73 @@ export function mountVideoView(root, player, options) {
       seek.value = String(clamp(state.currentTime ?? bounds.start, bounds.start, bounds.end));
     }
     if (!scrubbing) renderTime(state.currentTime ?? NaN);
-    duration.textContent = live ? 'LIVE' : formatTime(state.duration);
+    setText(duration,live?'LIVE':formatTime(state.duration));
     updateBuffered(nextTimeline?.buffered ?? []);
     updateChapters();
     const playing = state.paused === false && !state.ended;
     play.disabled = state.paused === null;
     setLabel(play, playing ? 'pause' : 'play', playing ? 'Pause' : 'Play');
     setLabel(mute, state.muted || state.volume === 0 ? 'mute' : 'volume', state.muted ? 'Unmute' : 'Mute');
-    mute.setAttribute('aria-pressed', String(state.muted === true));
+    setAttribute(mute,'aria-pressed',String(state.muted===true));
     if (!volume.matches(':active')) volume.value = String(state.volume ?? 1);
     volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
     setLabel(fullscreen, display?.fullscreen ? 'minimize' : 'fullscreen', display?.fullscreen ? 'Exit fullscreen' : 'Fullscreen');
-    pip.textContent = display?.pictureInPicture ? 'Exit picture in picture' : 'Picture in picture';
+    setText(pip,display?.pictureInPicture?'Exit picture in picture':'Picture in picture');
     if (!menu.hidden && state.playbackRate !== null && document.activeElement !== rate) rate.value = String(state.playbackRate);
     if (changedPlayback) showControls();
   }
 
+  function invalidateMedia() {
+    if(!active)return;
+    mediaEpoch++;
+    observedRevision=player.sourceRevision;
+    state=null;display=null;bounds=null;scrubbing=false;
+    resetGesture();hidePreview();
+    if(!menu.hidden)closeMenu();
+    status.hidden=true;
+    seek.disabled=true;
+    play.disabled=true;
+    renderTime(NaN);
+    setText(duration,'–:––');
+    updateBuffered([]);
+    updateChapters();
+    showControls();
+  }
+
+  function requestRefresh() {
+    if(!active)return;
+    if(observedRevision!==player.sourceRevision)invalidateMedia();
+    dirty=true;
+    if(running||refreshFrame!==null)return;
+    refreshFrame=window.requestAnimationFrame(()=>{
+      refreshFrame=null;
+      void refresh();
+    });
+  }
+
   async function refresh() {
-    if (!active) return;
-    dirty = true;
-    if (running) return;
-    running = true;
+    if(!active||running)return;
+    if(observedRevision!==player.sourceRevision)invalidateMedia();
+    running=true;dirty=false;
+    const revision=player.sourceRevision, epoch=mediaEpoch;
+    const currentSource=()=>active&&revision===player.sourceRevision&&epoch===mediaEpoch;
     try {
-      while (active && dirty) {
-        dirty = false;
-        const c = player.capabilities;
-        const [result, nextTimeline, nextDisplay] = await Promise.allSettled([
-          player.getState(),
-          c.timeline ? player.getTimeline() : null,
-          c.displayState ? player.getDisplayState() : null
-        ]);
-        if (!active) break;
-        if (result.status === 'rejected') { report(result.reason); continue; }
-        render(result.value, nextTimeline.status === 'fulfilled' ? nextTimeline.value : null, nextDisplay.status === 'fulfilled' ? nextDisplay.value : null);
-      }
-    } catch (error) {
-      report(error);
-    } finally {
-      running = false;
+      const c=player.capabilities;
+      const [result,nextTimeline,nextDisplay]=await Promise.allSettled([
+        player.getState(),
+        c.timeline?player.getTimeline():null,
+        c.displayState?player.getDisplayState():null
+      ]);
+      if(!active)return;
+      if(!currentSource()){dirty=true;return}
+      if(result.status==='rejected'){report(result.reason);return}
+      render(result.value,nextTimeline.status==='fulfilled'?nextTimeline.value:null,nextDisplay.status==='fulfilled'?nextDisplay.value:null);
+    }catch(error){
+      if(currentSource())report(error);
+      else if(active)dirty=true;
+    }finally{
+      running=false;
+      if(dirty)requestRefresh();
     }
   }
 
@@ -446,7 +501,7 @@ export function mountVideoView(root, player, options) {
     const automatic = autoChapters && chapterEntries === undefined;
     if (!automatic && stopChapters) { stopChapters(); stopChapters = null; }
     if (!automatic || !stopChapters) chapters = nextChapters;
-    chapterSignature = '';
+    indexedChapters = null;
     find('title').textContent = title;
     find('subtitle').textContent = subtitle;
     if (source !== previewSource) {
@@ -460,7 +515,7 @@ export function mountVideoView(root, player, options) {
       stopChapters = observeNativeChapters(video, index => {
         if (!active) return;
         chapters = index;
-        chapterSignature = '';
+        indexedChapters = null;
         hidePreview();
         updateChapters();
       }, {language:chapterLanguage});
@@ -549,6 +604,8 @@ export function mountVideoView(root, player, options) {
     stopChapters = null;
     events.abort();
     clearHide();
+    if(refreshFrame!==null)window.cancelAnimationFrame(refreshFrame);
+    refreshFrame=null;dirty=false;
     resetGesture();
     hidePreview();
     previewImg.removeAttribute('src');
@@ -583,9 +640,9 @@ export function mountVideoView(root, player, options) {
   pip.hidden = !c.pictureInPicture;
   settings.hidden = !(c.playbackRate || (c.audioTracks && c.audioTrackSelection) || (c.qualities && c.qualitySelection) || (c.textTracks && c.textTrackSelection) || c.pictureInPicture);
 
-  listen(back, 'click', () => run(onBack));
-  listen(previous, 'click', () => run(onPrevious));
-  listen(next, 'click', () => run(onNext));
+  listen(back, 'click', () => run(onBack,{navigation:true}));
+  listen(previous, 'click', () => run(onPrevious,{navigation:true}));
+  listen(next, 'click', () => run(onNext,{navigation:true}));
   listen(play, 'click', () => run(togglePlayback));
   listen(video, 'pointerdown', touchDown);
   listen(video, 'pointerup', touchUp);
@@ -629,7 +686,7 @@ export function mountVideoView(root, player, options) {
     if (bounds) run(() => player.seek(Number(seek.value)));
     showControls();
   });
-  function cancelScrub() { if (scrubbing) { scrubbing = false; void refresh(); } }
+  function cancelScrub() { if (scrubbing) { scrubbing = false; requestRefresh(); } }
   listen(seek, 'pointercancel', cancelScrub);
   listen(seek, 'blur', cancelScrub);
   listen(timeline, 'pointermove', showPreview);
@@ -641,7 +698,8 @@ export function mountVideoView(root, player, options) {
   listen(previewVideo, 'seeked', updatePreviewFrame);
   listen(previewVideo, 'error', () => { previewVideo.hidden = true; });
   if (!player.capabilities.errors) listen(video, 'error', () => report(new Error(video.error?.message || 'Video could not be loaded')));
-  listen(video, 'loadstart', () => { resetGesture(); status.hidden = true; showControls(); });
+  listen(video,'loadstart',()=>{invalidateMedia();requestRefresh()});
+  listen(video,'emptied',()=>{invalidateMedia();requestRefresh()});
   listen(root, 'pointermove', showControls);
   listen(root, 'focusin', showControls);
   listen(root, 'focusout', () => { window.queueMicrotask(showControls); });
@@ -670,7 +728,7 @@ export function mountVideoView(root, player, options) {
     video.controls = false;
     mounted.add(root);
     setMetadata(options);
-    unsubscribe = player.subscribe(() => { void refresh(); });
+    unsubscribe = player.subscribe(requestRefresh);
     if (player.capabilities.errors) unsubscribeErrors = player.subscribeErrors(error => { if (error.fatal !== false) report(error.message); });
     if (video.error) report(video.error.message || 'Video could not be loaded');
     void refresh();
