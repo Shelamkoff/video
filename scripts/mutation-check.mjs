@@ -10,8 +10,8 @@ const mutants=[
   [
     "source load lock",
     "src/index.js",
-    "if(loadingSource)throw new SourceLoadInProgressError();",
-    "if(loadingSource)return;",
+    "      if(loadingSource)throw new SourceLoadInProgressError();\n      if(!capabilities.source)",
+    "      if(loadingSource)return;\n      if(!capabilities.source)",
     "test/source.test.js"
   ],
   [
@@ -440,6 +440,27 @@ const mutants=[
     "typeof value===\"string\"&&value.trim().length>0",
     "typeof value===\"string\"&&value.length>0",
     "test/choices.test.js"
+  ],
+  [
+    "source command load barrier",
+    "src/index.js",
+    "    if(loadingSource)throw new SourceLoadInProgressError();\n    sourceCommands.set",
+    "    sourceCommands.set",
+    "test/source-conflicts.test.js"
+  ],
+  [
+    "in-flight command source-switch barrier",
+    "src/index.js",
+    "if(sourceCommands.size)throw new SourceCommandInProgressError([...sourceCommands.keys()]);",
+    "if(false)throw new SourceCommandInProgressError([...sourceCommands.keys()]);",
+    "test/source-conflicts.test.js"
+  ],
+  [
+    "concurrent source command accounting",
+    "src/index.js",
+    "if(remaining)sourceCommands.set(name,remaining);",
+    "if(false)sourceCommands.set(name,remaining);",
+    "test/source-conflicts.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

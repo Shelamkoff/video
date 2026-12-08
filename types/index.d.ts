@@ -140,6 +140,11 @@ export class UnsupportedOperationError extends Error {
 export class SourceLoadInProgressError extends Error {
   constructor();
 }
+/** An outstanding source-scoped mutation prevents starting a source load. */
+export class SourceCommandInProgressError extends Error {
+  readonly operations: readonly string[];
+  constructor(operations: readonly string[]);
+}
 export interface VideoPlayerOptions {
   /** Receives synchronous or asynchronous observer failures; defaults to console.error. */
   readonly onListenerError?: (error: unknown) => void | Promise<void>;

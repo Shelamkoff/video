@@ -92,3 +92,9 @@ removeAnalytics();
 
 // @ts-expect-error Async setup is forbidden by the plugin lifecycle contract.
 sourcePlayer.use({id:'invalid-async-plugin',async setup(){}});
+
+import { SourceCommandInProgressError } from '@shelamkoff/video';
+const conflict = new SourceCommandInProgressError(['seek']);
+const operation: string | undefined = conflict.operations[0];
+// @ts-expect-error Conflict operations are immutable.
+conflict.operations.push('play');

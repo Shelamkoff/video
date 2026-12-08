@@ -8,6 +8,15 @@ export class SourceLoadInProgressError extends Error {
   constructor(){super("A source load is already in progress");this.name="SourceLoadInProgressError";}
 }
 
+/** A load cannot cross a still-unsettled source-scoped mutation. */
+export class SourceCommandInProgressError extends Error {
+  constructor(operations){
+    super("Source commands are still in progress: "+operations.join(", "));
+    this.name="SourceCommandInProgressError";
+    this.operations=Object.freeze([...operations]);
+  }
+}
+
 function observedNumber(value,min,max=Infinity,allowInfinity=false){
   return (Number.isFinite(value)||allowInfinity&&value===Infinity)&&value>=min&&value<=max?value:null;
 }
@@ -93,6 +102,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
   let sourceRevision=0;
   const subscriptions=new Set();
   const stateListeners=new Set();
+  const sourceCommands=new Map();
   const plugins=new Map();
   let installingPlugin=false;
   for(const name of ["getState","subscribe","play","pause"]){
@@ -123,6 +133,18 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     assertActive();
     if(typeof provider[name]!=="function")throw new UnsupportedOperationError(name);
     return await provider[name](...args);
+  };
+  const invokeSourceCommand=async(name,...args)=>{
+    assertActive();
+    if(typeof provider[name]!=="function")throw new UnsupportedOperationError(name);
+    if(loadingSource)throw new SourceLoadInProgressError();
+    sourceCommands.set(name,(sourceCommands.get(name)??0)+1);
+    try{return await invoke(name,...args)}
+    finally{
+      const remaining=sourceCommands.get(name)-1;
+      if(remaining)sourceCommands.set(name,remaining);
+      else sourceCommands.delete(name);
+    }
   };
   const requireNumber=(value,min,max,name)=>{
     if(!Number.isFinite(value)||value<min||value>max)throw new RangeError(`${name} is outside the supported numeric range`);
@@ -206,7 +228,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     async setAudioTrack(id){
       assertActive();
       if(!isIdentifier(id))throw new TypeError("Audio track id must be a nonblank string");
-      await invoke("setAudioTrack",id);
+      await invokeSourceCommand("setAudioTrack",id);
     },
     async getTextTracks(){
       return normalizeChoices(await readSource("getTextTracks",[]),"text");
@@ -214,7 +236,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     async setTextTrack(id){
       assertActive();
       if(id!==null&&!isIdentifier(id))throw new TypeError("Text track id must be a nonblank string or null");
-      await invoke("setTextTrack",id);
+      await invokeSourceCommand("setTextTrack",id);
     },
     async getQualities(){
       return normalizeChoices(await readSource("getQualities",[]),"quality");
@@ -222,7 +244,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     async setQuality(id){
       assertActive();
       if(!isIdentifier(id))throw new TypeError("Quality id must be a nonblank string");
-      await invoke("setQuality",id);
+      await invokeSourceCommand("setQuality",id);
     },
     async getTimeline(){
       const timeline=await readSource("getTimeline",{buffered:[],seekable:[]});
@@ -302,6 +324,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
       const request=normalizeVideoSource(source);
       if(loadingSource)throw new SourceLoadInProgressError();
       if(!capabilities.source)throw new UnsupportedOperationError("loadSource");
+      if(sourceCommands.size)throw new SourceCommandInProgressError([...sourceCommands.keys()]);
       loadingSource=true;
       sourceRevision++;
       try{
@@ -312,13 +335,13 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
         invalidateState();
       }
     },
-    goLive:()=>invoke("goLive"),
-    play:()=>invoke("play"),
+    goLive:()=>invokeSourceCommand("goLive"),
+    play:()=>invokeSourceCommand("play"),
     pause:()=>invoke("pause"),
-    async seek(seconds){assertActive();requireNumber(seconds,0,Infinity,"Time");await invoke("seek",seconds)},
+    async seek(seconds){assertActive();requireNumber(seconds,0,Infinity,"Time");await invokeSourceCommand("seek",seconds)},
     async setVolume(volume){assertActive();requireNumber(volume,0,1,"Volume");await invoke("setVolume",volume)},
     async setMuted(muted){assertActive();if(typeof muted!=="boolean")throw new TypeError("Muted must be boolean");await invoke("setMuted",muted)},
-    async setPlaybackRate(rate){assertActive();requireNumber(rate,Number.MIN_VALUE,Infinity,"Playback rate");await invoke("setPlaybackRate",rate)},
+    async setPlaybackRate(rate){assertActive();requireNumber(rate,Number.MIN_VALUE,Infinity,"Playback rate");await invokeSourceCommand("setPlaybackRate",rate)},
     destroy(){
       if(destroyed)return;
       if(installingPlugin)throw new Error("Cannot destroy player during plugin setup");
