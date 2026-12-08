@@ -251,6 +251,13 @@ const mutants=[
     "ended:knownState?state===0:null",
     "ended:state===0",
     "test/live.test.js"
+  ],
+  [
+    "native duplicate media load",
+    "src/native.js",
+    "        video.src=src;",
+    "        video.src=src;\n        video.load();",
+    "test/source.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

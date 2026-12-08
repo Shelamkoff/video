@@ -118,8 +118,8 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
       loadSource(source){
         const src=requireMediaUrl(requireSourceKind(source,"native"),true);
         if("srcObject" in video&&video.srcObject!==null)video.srcObject=null;
+        // Setting src already runs HTML's media element load algorithm.
         video.src=src;
-        video.load();
       }
     }:{}),
     goLive(){

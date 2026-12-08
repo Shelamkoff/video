@@ -54,7 +54,8 @@ test('missing source capability and malformed descriptors reject explicitly', as
 
 test('native source loading resets borrowed media, rejects invalid kind and unsafe URL before changing it', async () => {
   let count=0;
-  const video={src:'/old.mp4',srcObject:{},load(){count++}};
+  let assigned='/old.mp4';
+  const video={get src(){return assigned},set src(value){assigned=value;count++},srcObject:{},load(){throw Error('Redundant load')}};
   const adapter=createNativeProvider(video);
   await adapter.loadSource({kind:'native',src:'/new.mp4'});
   assert.equal(video.src,'/new.mp4');assert.equal(video.srcObject,null);assert.equal(count,1);

@@ -50,7 +50,8 @@ test('factory lookup excludes inherited keys and native fallback needs an elemen
   await assert.rejects(openVideoSource({kind:'constructor',src:'a'}),/No source factory/);
   await assert.rejects(openVideoSource('/film.mp4'),/video element/);
   await assert.rejects(openVideoSource('/manifest.mpd'),/No source factory/);
-  const video={load(){this.loaded=true},canPlayType:()=> 'maybe'};
+  let assigned;
+  const video={get src(){return assigned},set src(value){assigned=value;this.loaded=true},load(){throw Error('Redundant load')},canPlayType:()=> 'maybe'};
   const session=await openVideoSource('/native.m3u8',{video});
   assert.equal(video.src,'/native.m3u8');
   assert.equal(video.loaded,true);

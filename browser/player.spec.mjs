@@ -412,3 +412,36 @@ test('finite live DVR uses a moving window, clamps stale scrubbing, and delegate
   });
   expect(result).toEqual({initial:{min:100,max:140,label:'LIVE',visible:true,enabled:true},after:{min:120,max:160,value:160,goLiveCalls:1,seeks:[120]},vod:{hidden:true,min:0,max:140}});
 });
+
+test('native provider changes progressive sources repeatedly without explicit duplicate load calls',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const video=document.createElement('video');video.preload='metadata';video.muted=true;
+    document.body.append(video);
+    const player=createVideoPlayer(createNativeProvider(video));
+    const nativeLoad=video.load;
+    let explicitLoads=0;video.load=function(){explicitLoads++;return nativeLoad.call(this)};
+    const durations=[];
+    try{
+      for(let index=0;index<4;index++){
+        const ready=new Promise((resolve,reject)=>{
+          const finish=(callback,value)=>{clearTimeout(timer);video.removeEventListener('loadedmetadata',loaded);video.removeEventListener('error',failed);callback(value)};
+          const loaded=()=>finish(resolve,video.duration);
+          const failed=()=>finish(reject,Error(video.error?.message||'Media loading failed'));
+          const timer=setTimeout(()=>finish(reject,Error('Metadata timeout')),5000);
+          video.addEventListener('loadedmetadata',loaded);video.addEventListener('error',failed);
+        });
+        await player.loadSource({kind:'native',src:'/test-media/'+(index%2?'bunny':'sintel')+'/trailer.mp4'});
+        durations.push(await ready);
+      }
+      return {durations,explicitLoads};
+    }finally{
+      player.destroy();
+      video.removeAttribute('src');nativeLoad.call(video);video.remove();
+    }
+  });
+  expect(result.explicitLoads).toBe(0);
+  expect(result.durations).toHaveLength(4);
+  for(const duration of result.durations){expect(duration).toBeGreaterThan(11.9);expect(duration).toBeLessThan(12.1)}
+});

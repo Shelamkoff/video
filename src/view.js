@@ -336,7 +336,6 @@ export function mountVideoView(root, player, options) {
       loadedPreviewSource = previewSource;
       previewVideo.preload = 'auto';
       previewVideo.src = previewSource;
-      previewVideo.load();
     }
     previewVideo.hidden = true;
     window.clearTimeout(previewTimer);
