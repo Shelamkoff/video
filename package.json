@@ -4,7 +4,9 @@
   "description": "Framework-independent browser video player and provider adapters",
   "type": "module",
   "license": "MIT",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "exports": {
     ".": {
       "types": "./types/index.d.ts",
@@ -25,6 +27,14 @@
     "./hls": {
       "types": "./types/hls.d.ts",
       "import": "./src/hls.js"
+    },
+    "./view": {
+      "types": "./types/view.d.ts",
+      "import": "./src/view.js"
+    },
+    "./styles.css": {
+      "types": "./types/styles.d.ts",
+      "default": "./src/styles.css"
     }
   },
   "files": [

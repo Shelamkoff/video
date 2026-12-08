@@ -1,6 +1,6 @@
 # Video
 
-A framework-independent JavaScript video controller with a provider contract for integrating playback engines. This initial alpha wraps native HTML video, an initialized YouTube iframe player, or an initialized Vimeo SDK player, or an HTML video element connected to HLS.js. The npm release and styled controls are not yet available.
+A framework-independent JavaScript video controller with a provider contract for integrating playback engines. This initial alpha wraps native HTML video, an initialized YouTube iframe player, or an initialized Vimeo SDK player, or an HTML video element connected to HLS.js. The npm release is not yet available.
 
 ## Usage from the source checkout
 
@@ -69,6 +69,31 @@ if (Hls.isSupported()) {
 ```
 
 HLS quality selection supports `auto` and ids returned by `getQualities()`. Changes request the next level rather than forcing an immediate buffer flush. The active flag represents the selected mode or level, not proof that the corresponding frames are already rendering. The adapter borrows the HLS engine; initialize, recover and destroy it yourself.
+
+## Styled controls
+
+```html
+<link rel="stylesheet" href="./src/styles.css">
+<div id="player"><video controls playsinline src="/media/example.mp4"></video></div>
+<script type="module">
+  import { createVideoPlayer } from './src/index.js';
+  import { createNativeProvider } from './src/native.js';
+  import { mountVideoView } from './src/view.js';
+
+  const root = document.querySelector('#player');
+  const video = root.querySelector('video');
+  const player = createVideoPlayer(createNativeProvider(video, { fullscreenTarget: root }));
+  const view = mountVideoView(root, player, {
+    video, title: 'Example', subtitle: 'Chapter 1',
+    previewSource: video.src
+  });
+  // On teardown: view.destroy(); player.destroy();
+</script>
+```
+
+The view borrows the player, root and a direct child native video. Use the same native element for the provider and view. Do not mount over YouTube/Vimeo iframes. Optional `onBack`, `onPrevious`, `onNext` callbacks provide navigation; absent actions are hidden. `hideDelay` is in milliseconds (default 3000; 0 disables auto-hide). Preview frames are loaded on pointer hover from an optional matching progressive video URL; without one only time is shown. `view.setMetadata({ title, subtitle, previewSource })` replaces metadata when the source changes. `view.slots.leading` and `view.slots.trailing` are optional DOM extension points; consumers own anything they mount inside them. `view.destroy()` removes only the view and restores native controls, and is idempotent. Call it before destroying the player. Focus the player surface for Space/K (play/pause), M (mute), F (fullscreen) and Left/Right (5-second seek).
+
+Import `@shelamkoff/video/view` and `@shelamkoff/video/styles.css` when using the package. Override the CSS custom properties (`--vp-color`, `--vp-accent`, `--vp-muted`, `--vp-radius`, `--vp-padding`, `--vp-control-size`, `--vp-scrim`, `--vp-track`, `--vp-buffer`, `--vp-menu-bg`) on the player root to theme the view.
 
 ## Plugins
 
