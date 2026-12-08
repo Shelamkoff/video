@@ -181,6 +181,76 @@ const mutants=[
     "document.fullscreenEnabled!==false&&",
     "true&&",
     "test/media-features.test.js"
+  ],
+  [
+    "Vimeo playback rate event",
+    "src/vimeo.js",
+    "\"volumechange\",\"playbackratechange\"",
+    "\"volumechange\",\"ratechange\"",
+    "test/providers.test.js"
+  ],
+  [
+    "Vimeo buffering observation",
+    "src/vimeo.js",
+    "if(event===\"bufferstart\")buffering=true;",
+    "if(event===\"bufferstart\")buffering=false;",
+    "test/providers.test.js"
+  ],
+  [
+    "Vimeo audio role identity",
+    "src/vimeo.js",
+    "for(const {language,kind,label,enabled} of await player.getAudioTracks()){",
+    "for(const {language,kind:ignoredKind,label,enabled} of await player.getAudioTracks()){\n        const kind='main';",
+    "test/providers.test.js"
+  ],
+  [
+    "Vimeo pending loading",
+    "src/vimeo.js",
+    "loading:loading?true:null",
+    "loading:null",
+    "test/providers.test.js"
+  ],
+  [
+    "HLS live playlist classification",
+    "src/hls.js",
+    "live:typeof hls.latestLevelDetails?.live===\"boolean\"?hls.latestLevelDetails.live:state.live===true?true:null",
+    "live:state.live",
+    "test/live.test.js"
+  ],
+  [
+    "HLS live sync target",
+    "src/hls.js",
+    "native.seek(target);",
+    "native.seek(0);",
+    "test/live.test.js"
+  ],
+  [
+    "Shaka authoritative live seek range",
+    "src/shaka.js",
+    "return {...timeline,seekable:Number.isFinite(start)&&Number.isFinite(end)&&start>=0&&end>start?[[start,end]]:[]};",
+    "return timeline;",
+    "test/live.test.js"
+  ],
+  [
+    "native live range end",
+    "src/native.js",
+    "video.currentTime=end;",
+    "video.currentTime=start;",
+    "test/live.test.js"
+  ],
+  [
+    "live resume exclusion",
+    "src/resume.js",
+    "state.live !== true && Number.isFinite(state.duration)",
+    "Number.isFinite(state.duration)",
+    "test/resume.test.js"
+  ],
+  [
+    "YouTube unknown state handling",
+    "src/youtube.js",
+    "ended:knownState?state===0:null",
+    "ended:state===0",
+    "test/live.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
