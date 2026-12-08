@@ -35,3 +35,106 @@ export function createVideoChapters(input = []) {
   }
   return Object.freeze({items,at});
 }
+
+/** Convert loaded native chapter cues into the same flat, immutable index. */
+export function chaptersFromCues(cues) {
+  return createVideoChapters(Array.from(cues ?? [], cue => ({
+    start: cue.startTime,
+    end: cue.endTime,
+    title: (typeof cue.getCueAsHTML === 'function' ? cue.getCueAsHTML().textContent : cue.text)?.trim()
+  })));
+}
+
+/**
+ * Observe the selected native chapter track, including asynchronously loaded
+ * WebVTT. Only a disabled selected track is switched to hidden; no captions
+ * or other media state are modified.
+ */
+export function observeNativeChapters(video, listener, {language, onError = error => console.error(error)} = {}) {
+  if(typeof listener!=='function'||typeof onError!=='function')throw new TypeError('Expected chapter callbacks');
+  if(language!==undefined&&typeof language!=='string')throw new TypeError('Chapter language must be a string');
+  const list=video?.textTracks;
+  if(!list||typeof list.addEventListener!=='function') {
+    listener(createVideoChapters());
+    return ()=>{};
+  }
+  let active=true, selected=null, ownedMode=false, refreshing=false, dirty=false, signature=null;
+  const removers=[];
+  const report=error=>{try{onError(error)}catch{/* An observer cannot block cleanup. */}};
+  const listen=(target,name,handler,capture=false)=>{
+    target.addEventListener(name,handler,capture);
+    removers.push(()=>target.removeEventListener(name,handler,capture));
+  };
+  function publish(index) {
+    if(!active)return;
+    const next=JSON.stringify(index.items);
+    if(next===signature)return;
+    signature=next;
+    try{listener(index)}catch(error){report(error)}
+  }
+  function detach(){
+    const track=selected;
+    const restore=ownedMode;
+    selected=null;ownedMode=false;
+    if(!track)return;
+    track.removeEventListener('cuechange',refresh);
+    if(restore&&track.mode==='hidden')track.mode='disabled';
+  }
+  function choose(){
+    const tracks=Array.from(list).filter(track=>track.kind==='chapters');
+    if(language!==undefined)return tracks.find(track=>track.language?.toLowerCase()===language.toLowerCase())??null;
+    return tracks.find(track=>track.mode!=='disabled')??tracks[0]??null;
+  }
+  function refresh(){
+    if(!active)return;
+    dirty=true;
+    if(refreshing)return;
+    refreshing=true;
+    try{
+      while(active&&dirty){
+        dirty=false;
+        try{
+          const next=choose();
+          if(next!==selected){
+            detach();
+            selected=next;
+            if(next){
+              next.addEventListener('cuechange',refresh);
+              if(next.mode==='disabled'){
+                ownedMode=true;
+                next.mode='hidden';
+              }
+            }
+          }
+          if(!active)break;
+          publish(chaptersFromCues(selected?.cues));
+        }catch(error){
+          publish(createVideoChapters());
+          report(error);
+        }
+      }
+    }finally{refreshing=false}
+  }
+  function clear(){
+    publish(createVideoChapters());
+  }
+  function destroy(){
+    if(!active)return;
+    active=false;dirty=false;
+    for(const remove of removers.splice(0)){
+      try{remove()}catch(error){report(error)}
+    }
+    try{detach()}catch(error){report(error)}
+  }
+  try{
+    for(const name of ['addtrack','removetrack','change'])listen(list,name,refresh);
+    listen(video,'loadedmetadata',refresh);
+    // HTMLTrackElement load/error do not bubble; capture handles child tracks.
+    listen(video,'load',refresh,true);
+    listen(video,'error',refresh,true);
+    listen(video,'loadstart',clear);
+    listen(video,'emptied',clear);
+    refresh();
+  }catch(error){destroy();throw error}
+  return destroy;
+}

@@ -15,6 +15,10 @@ export interface VideoViewOptions extends VideoMetadata {
   readonly onBack?: () => void | Promise<void>;
   readonly onPrevious?: () => void | Promise<void>;
   readonly onNext?: () => void | Promise<void>;
+  /** Discover native chapter cues when explicit chapters are omitted (default true). */
+  readonly autoChapters?: boolean;
+  /** Optional exact language tag for native chapter selection. */
+  readonly chapterLanguage?: string;
   readonly hideDelay?: number;
   /** Seconds per double tap on a side of the video; defaults to 10, 0 disables seeking. */
   readonly doubleTapSeek?: number;

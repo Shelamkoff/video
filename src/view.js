@@ -1,4 +1,4 @@
-import { createVideoChapters } from './chapters.js';
+import { createVideoChapters, observeNativeChapters } from './chapters.js';
 
 const mounted = new WeakSet();
 
@@ -50,13 +50,15 @@ function createOption(document, value, label) {
  * Do not mount over third-party embeds that prohibit overlays.
  */
 export function mountVideoView(root, player, options) {
-  const { video, onBack, onPrevious, onNext, hideDelay = 3000, doubleTapSeek = 10 } = options;
+  const { video, onBack, onPrevious, onNext, hideDelay = 3000, doubleTapSeek = 10, autoChapters = true, chapterLanguage } = options;
   if (!root || !video || video.parentElement !== root || video.localName !== 'video') {
     throw new TypeError('The root must contain the supplied video element');
   }
   if (mounted.has(root)) throw new Error('A video view is already mounted here');
   if (!Number.isFinite(hideDelay) || hideDelay < 0) throw new RangeError('hideDelay must be nonnegative and finite');
   if (!Number.isFinite(doubleTapSeek) || doubleTapSeek < 0) throw new RangeError('doubleTapSeek must be finite and nonnegative');
+  if (typeof autoChapters !== 'boolean') throw new TypeError('autoChapters must be boolean');
+  if (chapterLanguage !== undefined && typeof chapterLanguage !== 'string') throw new TypeError('chapterLanguage must be a string');
   const document = root.ownerDocument;
   const window = document.defaultView;
   const events = new window.AbortController();
@@ -147,6 +149,7 @@ export function mountVideoView(root, player, options) {
   let bufferSignature = '';
   let chapterSignature = '';
   let chapters = createVideoChapters();
+  let stopChapters = null;
   let hovering = false;
   let touchStart = null;
   let lastTap = null;
@@ -430,7 +433,7 @@ export function mountVideoView(root, player, options) {
     }
   }
 
-  function setMetadata({ title = '', subtitle = '', previewSource: source = null, thumbnails: thumbnailIndex = null, chapters: chapterEntries = [] } = {}) {
+  function setMetadata({ title = '', subtitle = '', previewSource: source = null, thumbnails: thumbnailIndex = null, chapters: chapterEntries } = {}) {
     if (!active) throw new Error('Video view has been destroyed');
     if (thumbnailIndex !== null && typeof thumbnailIndex?.at !== 'function') throw new TypeError('Invalid thumbnail index');
     const nextChapters = createVideoChapters(chapterEntries);
@@ -440,7 +443,9 @@ export function mountVideoView(root, player, options) {
       previewImg.removeAttribute('src');
     }
     if (thumbnails) source = null;
-    chapters = nextChapters;
+    const automatic = autoChapters && chapterEntries === undefined;
+    if (!automatic && stopChapters) { stopChapters(); stopChapters = null; }
+    if (!automatic || !stopChapters) chapters = nextChapters;
     chapterSignature = '';
     find('title').textContent = title;
     find('subtitle').textContent = subtitle;
@@ -450,6 +455,15 @@ export function mountVideoView(root, player, options) {
       loadedPreviewSource = null;
       previewVideo.removeAttribute('src');
       previewVideo.load();
+    }
+    if (automatic && !stopChapters) {
+      stopChapters = observeNativeChapters(video, index => {
+        if (!active) return;
+        chapters = index;
+        chapterSignature = '';
+        hidePreview();
+        updateChapters();
+      }, {language:chapterLanguage});
     }
     updateChapters();
   }
@@ -531,6 +545,8 @@ export function mountVideoView(root, player, options) {
     const failures = [];
     try { unsubscribe(); } catch (error) { failures.push(error); }
     try { unsubscribeErrors(); } catch (error) { failures.push(error); }
+    try { stopChapters?.(); } catch (error) { failures.push(error); }
+    stopChapters = null;
     events.abort();
     clearHide();
     resetGesture();

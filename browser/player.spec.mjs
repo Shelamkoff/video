@@ -256,3 +256,27 @@ test.describe('touch gestures',()=>{
     await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(false);
   });
 });
+
+test('native WebVTT chapter track loads automatically and explicit metadata overrides it',async({page})=>{
+  await page.route('**/native-chapters.vtt',route=>route.fulfill({contentType:'text/vtt',body:'WEBVTT\n\n00:00.000 --> 00:06.000\nOpening\n\n00:06.000 --> 00:12.000\nFinale\n'}));
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.id='native-chapters-test';
+    video.src=document.querySelector('#media').src;
+    const track=document.createElement('track');track.kind='chapters';track.srclang='en';track.src='/native-chapters.vtt';
+    video.append(track);root.append(video);document.querySelector('.demo').append(root);
+    const player=createVideoPlayer(createNativeProvider(video));
+    const view=mountVideoView(root,player,{video,chapterLanguage:'en'});
+    window.nativeChapterTest={view,player,track};
+  });
+  const root=page.locator('#native-chapters-test');
+  await expect(root.locator('.vp-markers span')).toHaveCount(1,{timeout:15000});
+  await root.getByRole('button',{name:'Settings'}).click();
+  await expect(root.getByRole('combobox',{name:'Chapter'}).locator('option')).toHaveText(['Choose chapter','0:00 · Opening','0:06 · Finale']);
+  await page.evaluate(()=>window.nativeChapterTest.view.setMetadata({chapters:[]}));
+  await expect(root.locator('.vp-markers span')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.nativeChapterTest.track.track.mode)).toBe('disabled');
+  await page.evaluate(()=>{window.nativeChapterTest.view.destroy();window.nativeChapterTest.player.destroy();});
+});

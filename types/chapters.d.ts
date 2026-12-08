@@ -14,3 +14,12 @@ export interface VideoChapters {
   at(seconds: number): VideoChapterInterval | null;
 }
 export function createVideoChapters(chapters?: readonly VideoChapter[]): VideoChapters;
+
+/** Reads the flat chapter subset of already loaded native cues. */
+export function chaptersFromCues(cues: ArrayLike<TextTrackCue> | Iterable<TextTrackCue> | null | undefined): VideoChapters;
+export interface NativeChapterOptions {
+  readonly language?: string;
+  readonly onError?: (error: unknown) => void;
+}
+/** Observes the native chapter track, using hidden mode only while needed. */
+export function observeNativeChapters(video: HTMLMediaElement, listener: (chapters: VideoChapters) => void, options?: NativeChapterOptions): () => void;
