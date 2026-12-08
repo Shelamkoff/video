@@ -9,6 +9,8 @@ export interface VideoPlaylistState {
   readonly items: readonly Readonly<{ id: string; title: string; source: VideoSource }>[];
   readonly currentIndex: number | null;
   readonly pendingIndex: number | null;
+  /** Incremented whenever a different source begins loading. */
+  readonly revision: number;
   readonly current: Readonly<{ id: string; title: string; source: VideoSource }> | null;
   readonly canNext: boolean;
   readonly canPrevious: boolean;
@@ -23,6 +25,8 @@ export interface VideoPlaylistOptions {
 }
 export interface PlaylistNavigationOptions {
   readonly play?: boolean;
+  /** No-op if selection changed before this queued command begins. */
+  readonly expectedRevision?: number;
 }
 export interface VideoPlaylist {
   getState(): VideoPlaylistState;

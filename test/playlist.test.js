@@ -145,3 +145,21 @@ test('navigation queue is bounded',async()=>{
   wait.resolve();
   player.destroy();
 });
+
+test('conditional navigation cannot skip a manually selected item, even after an ABA selection',async()=>{
+  const playing=deferred();
+  const {player,items,calls}=fixture(undefined,()=>playing.promise);
+  const list=createVideoPlaylist(player,items,{initialIndex:0});
+  const old=list.getState().revision;
+  const wait=list.select(0,{play:true});
+  const manual=list.select(1);
+  const back=list.select(0);
+  const stale=list.next({expectedRevision:old});
+  playing.resolve();
+  await Promise.all([wait,manual,back,stale]);
+  assert.deepEqual(calls,['b','a']);
+  assert.equal(list.getState().currentIndex,0);
+  assert.notEqual(list.getState().revision,old);
+  await assert.rejects(list.next({expectedRevision:-1}),TypeError);
+  list.destroy();player.destroy();
+});

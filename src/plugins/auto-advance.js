@@ -51,7 +51,7 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
             armed = false;
             if (!selection.canNext) continue;
             advancing = true;
-            try { await playlist.next({ play }); }
+            try { await playlist.next({ play, expectedRevision: selection.revision }); }
             catch (error) { report(error); }
             finally {
               advancing = false;

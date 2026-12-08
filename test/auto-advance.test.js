@@ -89,3 +89,27 @@ test('removed plugin does not act on pending provider observations',async()=>{
   assert.deepEqual(f.calls,[]);
   f.playlist.destroy();f.player.destroy();
 });
+
+test('end-triggered navigation does not jump over a manually queued selection',async()=>{
+  const hold=deferred();
+  let ended=false, playCount=0;
+  const calls=[], listeners=new Set();
+  const emit=()=>{for(const listener of listeners)listener()};
+  const player=createVideoPlayer({
+    getState:()=>({ended}),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    play(){playCount++;return hold.promise},pause(){},
+    loadSource(source){calls.push(source.src);ended=false;emit()}
+  });
+  const list=createVideoPlaylist(player,['a','b','c'].map(id=>({id,source:{kind:'custom',src:id}})),{initialIndex:0});
+  player.use(createAutoAdvancePlugin(list));
+  await flush();
+  const replay=list.select(0,{play:true});
+  const manual=list.next();
+  ended=true;emit();await flush();
+  hold.resolve();
+  await replay;await manual;await flush();
+  assert.deepEqual(calls,['b']);
+  assert.equal(list.getState().currentIndex,1);
+  assert.equal(playCount,1);
+  list.destroy();player.destroy();
+});

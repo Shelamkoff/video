@@ -30,6 +30,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
   if (typeof onListenerError !== 'function') throw new TypeError('onListenerError must be a function');
 
   let currentIndex = initialIndex;
+  let revision = 0;
   let pendingIndex = null;
   let destroyed = false;
   let activeJob = null;
@@ -49,6 +50,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
       items,
       currentIndex,
       pendingIndex,
+      revision,
       current: currentIndex === null ? null : items[currentIndex],
       canNext: target(1) !== null,
       canPrevious: target(-1) !== null,
@@ -72,9 +74,11 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
 
   async function process(job) {
     try {
+      if (job.expectedRevision !== undefined && job.expectedRevision !== revision) return snapshot();
       const index = job.index ?? target(job.direction);
       if (index === null) return snapshot();
       if (index !== currentIndex) {
+        revision++;
         pendingIndex = index;
         notify();
         if (destroyed) throw new PlaylistDestroyedError();
@@ -118,11 +122,12 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
 
   function enqueue(index, direction, options = {}) {
     if (destroyed) return Promise.reject(new PlaylistDestroyedError());
-    const { play = false } = options;
+    const { play = false, expectedRevision } = options;
+    if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) return Promise.reject(new TypeError('Expected revision must be a nonnegative safe integer'));
     if (typeof play !== 'boolean') return Promise.reject(new TypeError('Play must be boolean'));
     if (queue.length >= 32) return Promise.reject(new RangeError('Playlist navigation queue is full'));
     return new Promise((resolve, reject) => {
-      queue.push({ index, direction, play, resolve, reject });
+      queue.push({ index, direction, play, expectedRevision, resolve, reject });
       pump();
     });
   }
