@@ -1,0 +1,138 @@
+import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+
+let fixture;
+test.beforeAll(async () => {
+  fixture = await readFile(new URL('../.test-media/fixture.webm', import.meta.url));
+});
+
+test.beforeEach(async ({ page }) => {
+  await page.route('https://media.w3.org/**/poster.png', route => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#242536"/></svg>'
+  }));
+  await page.route('https://media.w3.org/**/trailer.mp4', async route => {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
+    const headers = { 'accept-ranges': 'bytes', 'content-type': 'video/webm', 'cache-control': 'no-store' };
+    if (!range) return route.fulfill({ status: 200, headers, body: fixture });
+    const start = Number(range[1]);
+    const end = Math.min(range[2] ? Number(range[2]) : fixture.length - 1, fixture.length - 1);
+    if (start > end) return route.fulfill({ status: 416, headers: { ...headers, 'content-range': 'bytes */' + fixture.length } });
+    return route.fulfill({ status: 206, headers: { ...headers, 'content-range': 'bytes ' + start + '-' + end + '/' + fixture.length }, body: fixture.subarray(start, end + 1) });
+  });
+  await page.goto('/');
+  await expect(page.locator('.vp-title')).toHaveText('Sintel');
+  await expect(page.getByRole('slider', { name: 'Seek' })).toBeEnabled();
+});
+
+test('native playback, seek, volume, mute and speed', async ({ page }) => {
+  const video = page.locator('#media');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await expect.poll(() => video.evaluate(el => el.currentTime)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect.poll(() => video.evaluate(el => el.paused)).toBe(true);
+  const seek = page.getByRole('slider', { name: 'Seek' });
+  const box = await seek.boundingBox();
+  await seek.click({ position: { x: box.width * .5, y: box.height / 2 } });
+  await expect.poll(() => video.evaluate(el => el.currentTime)).toBeGreaterThan(4);
+  await expect.poll(() => video.evaluate(el => el.currentTime)).toBeLessThan(8);
+  const volume = page.getByRole('slider', { name: 'Volume' });
+  const volumeBox = await volume.boundingBox();
+  await volume.click({ position: { x: volumeBox.width * .3, y: volumeBox.height / 2 } });
+  await expect.poll(() => video.evaluate(el => el.volume)).toBeLessThan(.6);
+  await page.getByRole('button', { name: 'Mute', exact: true }).click();
+  await expect.poll(() => video.evaluate(el => el.muted)).toBe(true);
+  await page.getByRole('button', { name: 'Unmute', exact: true }).click();
+  await expect.poll(() => video.evaluate(el => el.muted)).toBe(false);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('combobox', { name: 'Playback speed' }).selectOption('1.5');
+  await expect.poll(() => video.evaluate(el => el.playbackRate)).toBe(1.5);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('hover previews the requested real frame without moving playback', async ({ page }) => {
+  const video = page.locator('#media');
+  const seek = page.getByRole('slider', { name: 'Seek' });
+  const box = await seek.boundingBox();
+  await seek.hover({ position: { x: box.width * .6, y: box.height / 2 } });
+  await expect(page.locator('.vp-preview')).toBeVisible();
+  await expect(page.locator('.vp-preview video')).toBeVisible({ timeout: 15000 });
+  await expect.poll(() => page.locator('.vp-preview video').evaluate(el => el.currentTime)).toBeGreaterThan(5);
+  await expect.poll(() => video.evaluate(el => el.currentTime)).toBe(0);
+  await page.locator('.vp-title').hover();
+  await expect(page.locator('.vp-preview')).toBeHidden();
+});
+
+test('navigation, playlist dialog, keyboard and fullscreen', async ({ page }) => {
+  const root = page.locator('#player');
+  const video = page.locator('#media');
+  await page.getByRole('button', { name: 'Next video' }).click();
+  await expect(page.locator('.vp-title')).toHaveText('Big Buck Bunny');
+  await page.getByRole('button', { name: 'Previous video' }).click();
+  await expect(page.locator('.vp-title')).toHaveText('Sintel');
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: 'Big Buck Bunny', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.locator('.vp-title')).toHaveText('Big Buck Bunny');
+  await expect(page.getByRole('slider', { name: 'Seek' })).toBeEnabled();
+  await root.focus();
+  await page.keyboard.press('m');
+  await expect.poll(() => video.evaluate(el => el.muted)).toBe(true);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => video.evaluate(el => el.currentTime)).toBeGreaterThan(4);
+  await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe('player');
+  await page.getByRole('button', { name: 'Exit fullscreen', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+});
+
+test('responsive controls stay inside player and settings remain usable', async ({ page }, testInfo) => {
+  for (const width of [1440, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 1000 });
+    const result = await page.locator('#player').evaluate(root => {
+      const box = root.getBoundingClientRect();
+      const controls = Array.from(root.querySelectorAll('.vp-controls button:not([hidden]), .vp-volume, .vp-seek')).filter(el => el.getClientRects().length);
+      return {
+        noPageOverflow: document.documentElement.scrollWidth <= innerWidth,
+        controlsFit: controls.every(el => { const r = el.getBoundingClientRect(); return r.left >= box.left - 1 && r.right <= box.right + 1 && r.bottom <= box.bottom + 1; }),
+        groupsSeparate: (() => { const left = root.querySelector('.vp-left').getBoundingClientRect(), center = root.querySelector('.vp-center').getBoundingClientRect(), right = root.querySelector('.vp-right').getBoundingClientRect(); return left.right <= center.left + 1 && center.right <= right.left + 1; })()
+      };
+    });
+    expect(result).toEqual({ noPageOverflow: true, controlsFit: true, groupsSeparate: true });
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('combobox', { name: 'Playback speed' })).toBeVisible();
+    await page.getByRole('combobox', { name: 'Playback speed' }).selectOption('1.25');
+    await page.keyboard.press('Escape');
+    await page.screenshot({ path: testInfo.outputPath('player-' + width + '.png') });
+  }
+});
+
+test('view can be independently destroyed and mounted again', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { createVideoPlayer } = await import('/src/index.js');
+    const { createNativeProvider } = await import('/src/native.js');
+    const { mountVideoView } = await import('/src/view.js');
+    const root = document.createElement('div');
+    const video = document.createElement('video');
+    root.append(video);
+    video.controls = true;
+    document.body.append(root);
+    const player = createVideoPlayer(createNativeProvider(video, { fullscreenTarget: root }));
+    const first = mountVideoView(root, player, { video, title: '<script>literal</script>' });
+    const text = root.querySelector('.vp-title').textContent;
+    const custom = video.controls === false;
+    first.destroy();
+    first.destroy();
+    const restored = video.controls && !root.classList.contains('vp-player') && !root.querySelector('.vp-layer') && !root.hasAttribute('tabindex');
+    const second = mountVideoView(root, player, { video });
+    const mounted = root.querySelectorAll('.vp-layer').length === 1;
+    second.destroy();
+    player.destroy();
+    root.remove();
+    return { text, custom, restored, mounted };
+  });
+  expect(result).toEqual({ text: '<script>literal</script>', custom: true, restored: true, mounted: true });
+});

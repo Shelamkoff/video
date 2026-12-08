@@ -243,6 +243,7 @@ export function mountVideoView(root, player, options) {
     if (!previewSource) return;
     if (loadedPreviewSource !== previewSource) {
       loadedPreviewSource = previewSource;
+      previewVideo.preload = 'auto';
       previewVideo.src = previewSource;
       previewVideo.load();
     }
@@ -435,6 +436,7 @@ export function mountVideoView(root, player, options) {
   listen(seek, 'blur', cancelScrub);
   listen(timeline, 'pointermove', showPreview);
   listen(timeline, 'pointerleave', hidePreview);
+  listen(previewVideo, 'loadedmetadata', updatePreviewFrame);
   listen(previewVideo, 'loadeddata', updatePreviewFrame);
   listen(previewVideo, 'seeked', updatePreviewFrame);
   listen(previewVideo, 'error', () => { previewVideo.hidden = true; });

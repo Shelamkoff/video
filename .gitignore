@@ -1,3 +1,7 @@
 node_modules/
 coverage/
 *.tgz
+
+.test-media/
+test-results/
+playwright-report/
