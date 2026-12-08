@@ -102,7 +102,7 @@ test('one video element is reserved during opening, playback and asynchronous di
   }}};
   const source={kind:'custom',src:'movie'};
   const opening=openVideoSource(source,options);
-  await assert.rejects(openVideoSource(source,options),VideoSourceInUseError);
+  await assert.rejects(openVideoSource(source,{...options,factories:{custom:()=>{calls++;return fixture(()=>{})}}}),VideoSourceInUseError);
   assert.equal(calls,1);
   const independent=await openVideoSource(source,{...options,video:otherVideo,factories:{custom:()=>fixture(()=>{})}});
   await independent.destroy();

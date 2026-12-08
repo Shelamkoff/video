@@ -89,3 +89,6 @@ const analytics = createVideoAnalytics(sourcePlayer);
 const removeAnalytics = sourcePlayer.use(analytics.plugin);
 const observedSeconds: number = analytics.getMetrics().observedPlayingSeconds;
 removeAnalytics();
+
+// @ts-expect-error Async setup is forbidden by the plugin lifecycle contract.
+sourcePlayer.use({id:'invalid-async-plugin',async setup(){}});

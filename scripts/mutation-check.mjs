@@ -111,6 +111,76 @@ const mutants=[
     "Object.hasOwn(factories,source.kind) ? factories[source.kind] : undefined",
     "factories[source.kind]",
     "test/browser-source.test.js"
+  ],
+  [
+    "media element session reservation",
+    "src/browser.js",
+    "if(reservedVideos.has(video))throw new VideoSourceInUseError();",
+    "if(false&&reservedVideos.has(video))throw new VideoSourceInUseError();",
+    "test/browser-source.test.js"
+  ],
+  [
+    "plugin setup receiver",
+    "src/index.js",
+    "const result=setup.call(plugin,Object.freeze({",
+    "const result=setup(Object.freeze({",
+    "test/plugins.test.js"
+  ],
+  [
+    "failed provider subscription deactivation",
+    "src/index.js",
+    "      active=false;\n      throw error;",
+    "      throw error;",
+    "test/plugins.test.js"
+  ],
+  [
+    "provider subscription contract",
+    "src/index.js",
+    "if(typeof remove!==\"function\")throw new TypeError(\"Provider subscription must return an unsubscribe function\");",
+    "if(false)throw new TypeError(\"Provider subscription must return an unsubscribe function\");",
+    "test/plugins.test.js"
+  ],
+  [
+    "notification argument isolation",
+    "src/index.js",
+    "return subscribeOwned(notify=>provider.subscribe(notify),()=>listener());",
+    "return subscribeOwned(notify=>provider.subscribe(notify),listener);",
+    "test/plugins.test.js"
+  ],
+  [
+    "partial media listener rollback",
+    "src/media-events.js",
+    "installed.push(event);add(event,handler)",
+    "add(event,handler);installed.push(event)",
+    "test/media-events.test.js"
+  ],
+  [
+    "removed media listener isolation",
+    "src/media-events.js",
+    "const handler=()=>{if(active)listener()};",
+    "const handler=()=>listener();",
+    "test/media-events.test.js"
+  ],
+  [
+    "analytics long-gap exclusion",
+    "src/plugins/analytics.js",
+    "elapsed>=0&&elapsed<=maxGapMs",
+    "elapsed>=0",
+    "test/analytics.test.js"
+  ],
+  [
+    "native chapter mode restoration",
+    "src/chapters.js",
+    "if(restore&&track.mode==='hidden')track.mode='disabled';",
+    "if(false&&restore&&track.mode==='hidden')track.mode='disabled';",
+    "test/native-chapters.test.js"
+  ],
+  [
+    "native fullscreen permission",
+    "src/native.js",
+    "document.fullscreenEnabled!==false&&",
+    "true&&",
+    "test/media-features.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
