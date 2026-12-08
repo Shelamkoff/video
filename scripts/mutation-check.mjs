@@ -923,6 +923,76 @@ const mutants=[
     "hls.levels?.[hls.currentLevel]",
     "hls.levels?.[hls.manualLevel]",
     "test/diagnostics.test.js"
+  ],
+  [
+    "session streaming preparation is opt-in",
+    "src/session.js",
+    "if(prepared&&!kinds.has(source.kind))",
+    "if(false)",
+    "test/session.test.js"
+  ],
+  [
+    "session preparation verifies before acceptance",
+    "src/session.js",
+    "if(verifyPrepared)await verifyPrepared(session,signal);",
+    "",
+    "test/session.test.js"
+  ],
+  [
+    "session fatal prepared failure is terminal for the candidate",
+    "src/session.js",
+    "if(error.fatal===true&&!preparedFailure)preparedFailure=error;",
+    "if(false)preparedFailure=error;",
+    "test/session.test.js"
+  ],
+  [
+    "session speculative observer removed during activation",
+    "src/session.js",
+    "          detachPreparedErrors();\n          activated=true;",
+    "          activated=true;",
+    "test/session.test.js"
+  ],
+  [
+    "session no cold fallback for ordinary activation errors",
+    "src/session.js",
+    "if(!(error instanceof PreparedVideoSourceUnavailableError))throw error;",
+    "if(false)throw error;",
+    "test/session.test.js"
+  ],
+  [
+    "preload configured lead time",
+    "src/plugins/preload.js",
+    "remaining<=0||remaining>leadSeconds",
+    "remaining<=0",
+    "test/preload.test.js"
+  ],
+  [
+    "preload requires confirmed VOD",
+    "src/plugins/preload.js",
+    "state.live!==false||state.paused!==false",
+    "state.live===true||state.paused!==false",
+    "test/preload.test.js"
+  ],
+  [
+    "preload respects host eligibility decision",
+    "src/plugins/preload.js",
+    "if(!permitted||!current())return;",
+    "if(!current())return;",
+    "test/preload.test.js"
+  ],
+  [
+    "preload requires matching committed source",
+    "src/plugins/preload.js",
+    "selection.currentSourceRevision===player.sourceRevision&&selection.canNext",
+    "selection.canNext",
+    "test/preload.test.js"
+  ],
+  [
+    "preload release abandoned source reservation",
+    "src/plugins/preload.js",
+    "if(ownedRevision!==null&&ownedRevision!==observedRevision&&!player.sourceLoading){",
+    "if(false){",
+    "test/preload.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

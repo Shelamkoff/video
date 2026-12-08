@@ -427,3 +427,55 @@ test('discarding a real HLS preparation preserves the current source and release
   await expect(page.locator('#discard-preload video')).toHaveCount(1);
   await page.evaluate(()=>window.discardTest.manager.destroy());
 });
+
+
+test('automatic playlist preload prepares a real HLS episode without starting it or advancing the playlist',async({page})=>{
+  test.setTimeout(60000);
+  await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});
+  await page.evaluate(async()=>{
+    const {createVideoSessionManager,createBrowserSessionOpener}=await import('/src/session.js');
+    const {createHlsSourceFactory}=await import('/src/browser.js');
+    const {createVideoPlaylist}=await import('/src/playlist.js');
+    const {createPlaylistPreload}=await import('/src/plugins/preload.js');
+    const {waitForVideoReady}=await import('/src/recovery.js');
+    const container=document.createElement('div');container.id='automatic-stream-preload';document.body.append(container);
+    const opener=createBrowserSessionOpener(container,{
+      prepareKinds:['hls'],configureVideo(video){video.muted=true},
+      createFactories:()=>({hls:createHlsSourceFactory(window.Hls,{enableWorker:false,maxBufferLength:6,maxMaxBufferLength:12})}),
+      async verifyPrepared(session,signal){await waitForVideoReady(session.player,{timeoutMs:10000,signal})}
+    });
+    const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare});
+    const playlist=createVideoPlaylist(manager.player,[
+      {id:'first',source:{kind:'native',src:'/test-media/sintel/trailer.mp4'}},
+      {id:'next',source:{kind:'hls',src:'/.test-media/hls/master.m3u8'}}
+    ]);
+    const preload=createPlaylistPreload(manager,playlist,{leadSeconds:15,shouldPrepare:({next})=>next.source.kind==='hls'});
+    manager.player.use(preload.plugin);
+    await playlist.next();
+    window.autoStreamPreload={manager,playlist,preload,container};
+  });
+  const active=page.locator('#automatic-stream-preload .vp-session-surface:not([hidden]) video');
+  const prepared=page.locator('#automatic-stream-preload .vp-session-surface[hidden] video');
+  await expect.poll(()=>active.evaluate(el=>el.readyState),{timeout:15000}).toBeGreaterThanOrEqual(2);
+  await expect(prepared).toHaveCount(0);
+  await page.evaluate(()=>window.autoStreamPreload.manager.player.play());
+  await expect.poll(()=>page.evaluate(()=>window.autoStreamPreload.preload.getState().phase),{timeout:15000}).toBe('prepared');
+  await expect.poll(()=>prepared.evaluate(el=>el.buffered.length),{timeout:15000}).toBeGreaterThan(0);
+  expect(await prepared.evaluate(el=>el.paused)).toBe(true);
+  const transition=await page.evaluate(async()=>{
+    const t=window.autoStreamPreload,old=t.container.querySelector('.vp-session-surface:not([hidden]) video');
+    const staged=t.container.querySelector('[hidden] video');
+    const selected=t.playlist.getState().current.id;
+    const revision=t.manager.player.sourceRevision;
+    await t.playlist.next();
+    return {selected,oldRevision:revision,newRevision:t.manager.player.sourceRevision,
+      reused:t.container.querySelector('video')===staged,oldReleased:!old.isConnected&&old.paused};
+  });
+  expect(transition).toEqual({selected:'first',oldRevision:1,newRevision:2,reused:true,oldReleased:true});
+  await expect(prepared).toHaveCount(0);
+  expect(await active.evaluate(el=>el.paused)).toBe(true);
+  await page.evaluate(()=>window.autoStreamPreload.manager.player.play());
+  await expect.poll(()=>active.evaluate(el=>el.currentTime),{timeout:15000}).toBeGreaterThan(.1);
+  await page.evaluate(async()=>{const t=window.autoStreamPreload;t.playlist.destroy();await t.manager.destroy()});
+  await expect(active).toHaveCount(0);
+});

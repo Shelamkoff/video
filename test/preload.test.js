@@ -8,7 +8,7 @@ import {createPlaylistPreload} from '../src/plugins/preload.js';
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 async function flush(){for(let i=0;i<120;i++)await Promise.resolve()}
 const items=['a','b','c'].map(id=>({id,title:'Item '+id,source:{kind:'native',src:id}}));
-function fixture({hold,fail=false,repeat=false,options={}}={}){
+function fixture({hold,volumeGate,fail=false,repeat=false,options={}}={}){
   const sessions=[],calls=[],errors=[],prepared=[];
   function make(source,staged){
     let state={duration:100,currentTime:0,paused:true,ended:false,live:false,loading:false,seeking:false};
@@ -17,7 +17,8 @@ function fixture({hold,fail=false,repeat=false,options={}}={}){
     const emit=()=>{for(const fn of [...listeners])fn()};
     const player=createVideoPlayer({
       getState:()=>reader?reader():state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
-      play(){state={...state,paused:false};calls.push('play:'+source.src);emit()},pause(){}
+      play(){state={...state,paused:false};calls.push('play:'+source.src);emit()},pause(){},
+      ...(volumeGate?{setVolume:()=>volumeGate.promise}:{})
     });
     const session={source,player,activate(){calls.push('activate:'+source.src)},
       async destroy(){player.destroy();calls.push('close:'+source.src)}};
@@ -131,4 +132,59 @@ test('configuration and classifier output validation do not issue preparation',a
   f.current().update({currentTime:95});await flush();
   assert.equal(f.preload.getState().phase,'failed');assert.match(f.errors[0].message,/boolean/);
   assert.equal(f.calls.some(x=>x.startsWith('prepare:')),false);await f.destroy();
+});
+
+
+test('a rejected source switch releases the old preparation after source admission ends',async()=>{
+  const volumeGate=deferred(),f=fixture({volumeGate});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();assert.equal(f.manager.preparedSource.src,'b');
+  const volume=f.manager.player.setVolume(.5);
+  await assert.rejects(f.manager.open({kind:'native',src:'c'}),{name:'SourceCommandInProgressError'});
+  await flush();assert.equal(f.manager.preparedSource,null);
+  assert.equal(f.manager.source.src,'a');assert.ok(f.calls.includes('close:b'));
+  volumeGate.resolve();await volume;
+  f.current().update({currentTime:98});await flush();
+  assert.equal(f.calls.filter(x=>x==='prepare:b').length,1);
+  await f.destroy();
+});
+
+test('unmanaged source observations cannot prepare the next item of an obsolete playlist selection',async()=>{
+  const f=fixture();
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  await f.manager.open({kind:'native',src:'external'});await f.manager.player.play();
+  f.current().update({currentTime:95});await flush();
+  assert.equal(f.calls.some(x=>x.startsWith('prepare:')),false);
+  await f.destroy();
+});
+
+test('matching navigation waits for pending preparation rather than cancelling it',async()=>{
+  const hold=deferred(),f=fixture({hold});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();
+  const next=f.playlist.next();await flush();
+  hold.resolve();await next;await flush();
+  assert.deepEqual(f.calls,['open:a','play:a','prepare:b','close:a','activate:b']);
+  assert.equal(f.prepared.length,0); // Old-source completion is not published.
+  assert.equal(f.manager.preparedSource,null);
+  await f.destroy();
+});
+
+test('observer errors are reported without destroying a successfully prepared session',async()=>{
+  const errors=[],f=fixture({options:{onPrepared:()=>Promise.reject(Error('observer failed')),onError(error){errors.push(error);throw Error('report failed')}}});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();
+  assert.equal(f.manager.preparedSource.src,'b');assert.equal(errors[0].message,'observer failed');
+  assert.equal(f.preload.getState().phase,'prepared');
+  await f.playlist.next();await f.destroy();
+});
+
+test('the preload controller refuses another player or an already occupied preparation slot',async()=>{
+  const f=fixture(),other=fixture();
+  assert.throws(()=>other.manager.player.use(f.preload.plugin),/different player/);
+  await f.manager.prepare({kind:'native',src:'external'});
+  assert.throws(()=>f.manager.player.use(f.preload.plugin),/empty preparation slot/);
+  await f.manager.clearPrepared();
+  const off=f.manager.player.use(f.preload.plugin);off();
+  await f.destroy();await other.destroy();
 });

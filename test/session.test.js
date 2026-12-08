@@ -619,3 +619,47 @@ test('failed verification is cleaned up without affecting the active source',asy
   await manager.open(source('hls','b'));assert.deepEqual(log,['b','a']);
   await manager.destroy();
 });
+
+
+test('prepared browser media is checked again after verification and immediately before activation',async()=>{
+  for(const phase of ['verification','activation']){
+    const {container}=fakeDom();
+    let video;
+    const opener=createBrowserSessionOpener(container,{
+      prepareKinds:['native','hls'],
+      createFactories({source,video:element}){
+        video=element;
+        return {[source.kind]:()=>({provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){}}})};
+      },
+      verifyPrepared(){if(phase==='verification')video.paused=false}
+    });
+    if(phase==='verification'){
+      await assert.rejects(opener.prepare(source('hls','a'),new AbortController().signal),PreparedVideoSourceUnavailableError);
+      assert.deepEqual(container.children,[]);
+      assert.equal(video.paused,true);
+    }else{
+      const prepared=await opener.prepare(source('hls','a'),new AbortController().signal);
+      video.error={code:3,message:'decode error'};
+      assert.throws(()=>prepared.activate(),PreparedVideoSourceUnavailableError);
+      assert.equal(prepared.surface.hidden,true);
+      await prepared.destroy();assert.deepEqual(container.children,[]);
+    }
+  }
+  const {container}=fakeDom();
+  assert.throws(()=>createBrowserSessionOpener(container,{verifyPrepared:1}),TypeError);
+});
+
+test('a cleanup error while discarding a prepared failure remains terminal even after observer reentry',async()=>{
+  const log=[],manager=createVideoSessionManager({
+    openSource(request){log.push('open:'+request.src);return resources(request,log).session},
+    prepareSource(request){
+      const entry=resources(request,log,{dispose:()=>{throw Error('uncertain release')}});
+      return {...entry.session,activate(){throw new PreparedVideoSourceUnavailableError()}};
+    },onError:()=>{}
+  });
+  await manager.prepare(source('hls','next'));
+  await assert.rejects(manager.open(source('hls','next')),VideoSessionCleanupError);
+  assert.deepEqual(log,['close:next']);
+  await assert.rejects(manager.prepare(source('hls','other')),/requires replacement/);
+  await manager.destroy();
+});
