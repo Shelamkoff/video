@@ -136,3 +136,21 @@ test('view can be independently destroyed and mounted again', async ({ page }) =
   });
   expect(result).toEqual({ text: '<script>literal</script>', custom: true, restored: true, mounted: true });
 });
+
+test('playlist selects real media and advances on native ended without rebuilding the player', async ({ page }) => {
+  const video = page.locator('#media');
+  await video.evaluate(el => { el.muted = true; });
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await video.evaluate(el => { el.currentTime = el.duration - .18; });
+  await expect(page.locator('.vp-title')).toHaveText('Big Buck Bunny', { timeout: 15000 });
+  await expect.poll(() => video.evaluate(el => el.currentSrc)).toContain('/bunny/trailer.mp4');
+  await expect.poll(() => video.evaluate(el => el.paused)).toBe(false);
+  await expect.poll(() => video.evaluate(el => el.currentTime)).toBeGreaterThan(0);
+  await expect(page.locator('#player')).toHaveAttribute('aria-busy', 'false');
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous video' }).click();
+  await expect(page.locator('.vp-title')).toHaveText('Sintel');
+  await expect.poll(() => video.evaluate(el => el.currentSrc)).toContain('/sintel/trailer.mp4');
+  await expect.poll(() => video.evaluate(el => el.paused)).toBe(true);
+});

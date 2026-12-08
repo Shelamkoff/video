@@ -18,3 +18,5 @@ button.close { border: 0; background: transparent; color: inherit; width: 36px; 
 .film[aria-current="true"] { background: #ffffff16; }
 button:focus-visible,a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media(max-width:620px) { main { padding-inline: 12px; } footer { font-size: 10px; gap: 5px 12px; } }
+
+#demo-error { margin: 10px 3px 0; color: #ffe2e2; font-size: 13px; overflow-wrap: anywhere; }
