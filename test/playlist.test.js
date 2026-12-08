@@ -184,3 +184,50 @@ test('playlist retains its confirmed selection when a source command barrier ref
   assert.deepEqual(calls,['b']);
   playlist.destroy();player.destroy();
 });
+
+
+test('playlist validates configuration, metadata, listeners and navigation revisions',async()=>{
+  const {player,items,calls}=fixture();
+  for(const candidate of [null,{}, {capabilities:{source:false}}])assert.throws(()=>createVideoPlaylist(candidate,items),TypeError);
+  for(const input of [null,[null],[{...items[0],id:5}],[{...items[0],id:' '}],[{...items[0],title:5}]])assert.throws(()=>createVideoPlaylist(player,input),TypeError);
+  assert.throws(()=>createVideoPlaylist(player,items,{repeat:1}),TypeError);
+  assert.throws(()=>createVideoPlaylist(player,items,{onListenerError:null}),TypeError);
+  const list=createVideoPlaylist(player,[{id:'a',source:items[0].source}],{repeat:true});
+  assert.equal(list.getState().current,null);
+  assert.equal((await list.previous()).current.title,'');
+  assert.equal(list.getState().canNext,false);
+  assert.equal(list.getState().canPrevious,false);
+  await list.next();
+  for(const value of [NaN,Infinity,1.5,Number.MAX_SAFE_INTEGER+1])await assert.rejects(list.next({expectedRevision:value}),TypeError);
+  assert.throws(()=>list.subscribe(null),TypeError);
+  assert.deepEqual(calls,['a']);
+  list.destroy();
+  assert.throws(()=>list.subscribe(()=>{}),PlaylistDestroyedError);
+  await assert.rejects(list.select(0),PlaylistDestroyedError);
+  player.destroy();
+});
+
+test('playlist destruction inside a pending notification prevents a provider load and later observers',async()=>{
+  const {player,items,calls}=fixture();
+  const list=createVideoPlaylist(player,items);
+  let notices=0;
+  list.subscribe(()=>list.destroy());
+  list.subscribe(()=>notices++);
+  await assert.rejects(list.next(),PlaylistDestroyedError);
+  assert.deepEqual(calls,[]);
+  assert.equal(notices,0);
+  player.destroy();
+});
+
+test('playlist observer error reporting cannot block other listeners or a committed source',async()=>{
+  const {player,items}=fixture();
+  const list=createVideoPlaylist(player,items,{onListenerError(){throw Error('report failed')}});
+  let first=0,second=0;
+  const off=list.subscribe(()=>{first++;throw Error('observer failed')});
+  list.subscribe(()=>{second++;off()});
+  await list.next();
+  assert.equal(first,1);
+  assert.equal(second,2);
+  assert.equal(list.getState().currentIndex,0);
+  list.destroy();player.destroy();
+});
