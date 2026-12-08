@@ -84,7 +84,7 @@ export interface VideoProvider {
 /** Synchronous, per-player extension. Register resource cleanup during setup. */
 export interface VideoPlugin {
   readonly id: string;
-  setup(context: VideoPluginContext): void;
+  setup(context: VideoPluginContext): undefined;
 }
 export interface VideoPluginContext {
   readonly player: VideoPlayer;

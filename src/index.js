@@ -55,7 +55,15 @@ export function createVideoPlayer(provider) {
     assertActive();
     if(typeof listener!=="function")throw new TypeError("Listener must be a function");
     let active=true;
-    const remove=register((...args)=>{if(active&&!destroyed)listener(...args)});
+    let remove;
+    try{
+      remove=register((...args)=>{if(active&&!destroyed)listener(...args)});
+      if(typeof remove!=="function")throw new TypeError("Provider subscription must return an unsubscribe function");
+    }catch(error){
+      // A broken provider may retain the callback even if registration fails.
+      active=false;
+      throw error;
+    }
     const unsubscribe=()=>{
       if(!active)return;
       active=false;subscriptions.delete(unsubscribe);remove();
@@ -125,7 +133,8 @@ export function createVideoPlayer(provider) {
     requestPictureInPicture:()=>invoke("requestPictureInPicture"),
     exitPictureInPicture:()=>invoke("exitPictureInPicture"),
     subscribe(listener){
-      return subscribeOwned(notify=>provider.subscribe(notify),listener);
+      if(typeof listener!=="function")throw new TypeError("Listener must be a function");
+      return subscribeOwned(notify=>provider.subscribe(notify),()=>listener());
     },
     subscribeErrors(listener){
       assertActive();
@@ -156,7 +165,7 @@ export function createVideoPlayer(provider) {
       };
       installingPlugin=true;
       try{
-        const result=setup(Object.freeze({
+        const result=setup.call(plugin,Object.freeze({
           player,
           onCleanup(cleanup){
             if(!accepting)throw new Error("Cleanup must be registered during setup");

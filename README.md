@@ -252,7 +252,7 @@ const remove = player.use({
 // remove(); // Optional; also removed by player.destroy().
 ```
 
-Setup must return undefined. Duplicate ids reject; failed setup rolls back registered cleanup. Uninstall is idempotent and ids can be reused. Cleanup runs in reverse registration order; player destruction disposes plugins in reverse installation order before releasing remaining subscriptions and its provider. Cleanup failures are aggregated. Installing another plugin or destroying the player during setup is not allowed. Plugins own any asynchronous tasks they start; guard their late results and cancel them during cleanup. Plugins are trusted application code, not sandboxed extensions.
+Setup must return undefined (as enforced by the TypeScript contract). Plugin methods receive the plugin object as their receiver. Duplicate ids reject; failed setup rolls back registered cleanup. Uninstall is idempotent and ids can be reused. Cleanup runs in reverse registration order; player destruction disposes plugins in reverse installation order before releasing remaining subscriptions and its provider. Cleanup failures are aggregated. Installing another plugin or destroying the player during setup is not allowed. Plugins own any asynchronous tasks they start; guard their late results and cancel them during cleanup. Plugins are trusted application code, not sandboxed extensions.
 
 ## Public API
 
