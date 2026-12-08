@@ -695,7 +695,7 @@ export function mountVideoView(root, player, options) {
   listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });
   listen(seek, 'change', () => {
     scrubbing = false;
-    if (bounds) run(() => player.seek(Number(seek.value)));
+    if (bounds) run(() => player.seek(clamp(Number(seek.value),bounds.start,bounds.end)));
     showControls();
   });
   function cancelScrub() { if (scrubbing) { scrubbing = false; requestRefresh(); } }

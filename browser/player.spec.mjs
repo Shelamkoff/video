@@ -383,3 +383,32 @@ test('native HTTP clips expose positive metadata duration without the library',a
   expect(result).toHaveLength(3);
   for(const duration of result){expect(duration).toBeGreaterThan(11.9);expect(duration).toBeLessThan(12.1)}
 });
+
+test('finite live DVR uses a moving window, clamps stale scrubbing, and delegates go-live',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.append(video);document.body.append(root);
+    let currentTime=115,live=true,ranges=[[100,140]],goLiveCalls=0;
+    const seeks=[],listeners=new Set();
+    const emit=()=>{for(const listener of listeners)listener()};
+    const provider={getState:()=>({paused:true,ended:false,currentTime,duration:140,volume:1,muted:false,playbackRate:1,live}),getTimeline:()=>({buffered:[],seekable:ranges}),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},play(){},pause(){},seek(time){seeks.push(time);currentTime=time;emit()},goLive(){goLiveCalls++;currentTime=ranges.at(-1)[1];emit()}};
+    const p=createVideoPlayer(provider),view=mountVideoView(root,p,{video});
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame();await frame()};
+    await settle();
+    const seek=root.querySelector('[data-vp=seek]'),button=root.querySelector('[data-vp=go-live]');
+    const initial={min:Number(seek.min),max:Number(seek.max),label:button.textContent,visible:!button.hidden,enabled:!button.disabled};
+    seek.value='105';seek.dispatchEvent(new Event('input'));
+    ranges=[[120,160]];emit();await settle();
+    seek.dispatchEvent(new Event('change'));
+    await settle();
+    button.click();await settle();
+    const after={min:Number(seek.min),max:Number(seek.max),value:Number(seek.value),goLiveCalls,seeks};
+    live=false;ranges=[[0,140]];currentTime=90;emit();await settle();
+    const vod={hidden:button.hidden,min:Number(seek.min),max:Number(seek.max)};
+    view.destroy();p.destroy();root.remove();
+    return {initial,after,vod};
+  });
+  expect(result).toEqual({initial:{min:100,max:140,label:'LIVE',visible:true,enabled:true},after:{min:120,max:160,value:160,goLiveCalls:1,seeks:[120]},vod:{hidden:true,min:0,max:140}});
+});

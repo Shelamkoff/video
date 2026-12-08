@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 mkdirSync('.test-media', { recursive: true });
 execFileSync('ffmpeg', [
@@ -47,3 +47,7 @@ for(const [language,label] of [['en','English sample'],['fr','Exemple français'
   writeFileSync('.test-media/hls/subs/'+language+'.vtt','WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00.000 --> 00:11.900\n'+label+'\n');
 }
 writeFileSync('.test-media/dash/captions.vtt','WEBVTT\n\n00:00.000 --> 00:11.900\nDASH sample captions\n');
+
+const livePlaylist=readFileSync('.test-media/hls/index.m3u8','utf8')
+  .split('\n').filter(line=>!line.startsWith('#EXT-X-PLAYLIST-TYPE:')&&line!=='#EXT-X-ENDLIST').join('\n');
+writeFileSync('.test-media/hls/live.m3u8',livePlaylist);

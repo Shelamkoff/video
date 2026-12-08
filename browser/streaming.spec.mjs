@@ -86,3 +86,35 @@ test('real Shaka selects and unloads an added WebVTT subtitle through its public
   await expect.poll(async()=> (await tracks()).some(track=>track.active)).toBe(false);
   await page.evaluate(()=>window.session.destroy());
 });
+
+test('real HLS live playlist exposes live state and seeks to the engine sync position',async({page})=>{
+  await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createHlsProvider}=await import('/src/hls.js');
+    const video=document.querySelector('#media');
+    const engine=new window.Hls({enableWorker:false,liveSyncDurationCount:2});
+    engine.attachMedia(video);
+    const player=createVideoPlayer(createHlsProvider(video,engine));
+    window.liveTest={engine,player};
+    await player.loadSource({kind:'hls',src:'/.test-media/hls/live.m3u8'});
+  });
+  const video=page.locator('#media');
+  await expect.poll(()=>page.evaluate(async()=> (await window.liveTest.player.getState()).live),{timeout:15000}).toBe(true);
+  await expect.poll(()=>video.evaluate(el=>el.readyState),{timeout:20000}).toBeGreaterThanOrEqual(2);
+  await page.evaluate(async()=>{
+    const {player}=window.liveTest;
+    await player.play();await player.pause();
+    await player.seek(2);
+  });
+  await expect.poll(()=>video.evaluate(el=>el.seeking),{timeout:10000}).toBe(false);
+  const target=await page.evaluate(async()=>{
+    const {engine,player}=window.liveTest;
+    const target=engine.liveSyncPosition;
+    await player.goLive();
+    return target;
+  });
+  expect(target).toBeGreaterThan(2);
+  await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(target,0);
+  await page.evaluate(()=>{window.liveTest.player.destroy();window.liveTest.engine.destroy()});
+});
