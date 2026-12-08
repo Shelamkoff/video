@@ -73,3 +73,93 @@ test("HLS: subtitle updates invalidate observations and old source subtitle ids 
   unsubscribe();
   p.destroy();hls.emit("hlsSubtitleTrackSwitch");equal(count,4);
 });
+
+
+test("HLS: fallback quality labels and absent bitrate do not invent metadata",async()=>{
+  const {hls,video}=fixture();
+  hls.levels=[{name:"Audio only"},{height:0,bitrate:0}];
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  const q=await p.getQualities();
+  equal(q[1].label,"Audio only");
+  equal(q[2].label,"Level 2");
+  p.destroy();
+});
+
+test("HLS: audio ids survive reorder but not a managed source change",async()=>{
+  const {hls,video}=fixture();
+  const first={name:"English",lang:"en"},second={lang:"fr"},third={};
+  hls.audioTracks=[first,second,third];
+  hls.audioTrack=0;
+  hls.loadSource=()=>{};
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  const tracks=await p.getAudioTracks();
+  equal(tracks[0].active,true);
+  equal(tracks[1].label,"fr");
+  equal(tracks[2].label,"Audio");
+  equal(tracks[2].language,"");
+  hls.audioTracks=[third,first,second];
+  await p.setAudioTrack(tracks[1].id);
+  equal(hls.audioTrack,2);
+  hls.audioTracks=[first,third];
+  await rejects(()=>p.setAudioTrack(tracks[1].id),RangeError);
+  await p.loadSource({kind:"hls",src:"/next.m3u8"});
+  await rejects(()=>p.setAudioTrack(tracks[0].id),RangeError);
+  equal((await p.getAudioTracks())[0].id===tracks[0].id,false);
+  p.destroy();
+});
+
+test("HLS: without manifest subtitles, native in-band captions remain selectable",async()=>{
+  const {hls,video}=fixture();
+  const caption={kind:"captions",label:"English",language:"en",mode:"disabled"};
+  video.textTracks=[caption,{kind:"metadata",mode:"hidden"}];
+  hls.subtitleTracks=[];
+  hls.subtitleTrack=-1;
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  const tracks=await p.getTextTracks();
+  equal(tracks.length,1);
+  await p.setTextTrack(tracks[0].id);
+  equal(caption.mode,"showing");
+  equal(hls.subtitleTrack,-1);
+  await p.setTextTrack(null);
+  equal(caption.mode,"disabled");
+  equal(video.textTracks[1].mode,"hidden");
+  p.destroy();
+});
+
+test("HLS: missing native captions are handled without fabricating a selection",async()=>{
+  const {hls,video}=fixture();
+  hls.subtitleTracks=[];
+  hls.subtitleTrack=-1;
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  equal((await p.getTextTracks()).length,0);
+  await p.setTextTrack(null);
+  await rejects(()=>p.setTextTrack("missing"),RangeError);
+  hls.subtitleTracks=[{}, {lang:"fr"}];
+  const tracks=await p.getTextTracks();
+  equal(tracks[0].label,"Subtitles");
+  equal(tracks[0].language,"");
+  equal(tracks[1].label,"fr");
+  await p.setTextTrack(tracks[1].id);
+  equal(hls.subtitleTrack,1);
+  equal(hls.subtitleDisplay,undefined);
+  equal((await p.getTextTracks())[1].active,true);
+  p.destroy();
+});
+
+test("HLS: live fallback is restricted to native unbounded timelines",async()=>{
+  const {hls,video}=fixture();
+  video.duration=Infinity;
+  video.seekable={length:1,start:()=>30,end:()=>60};
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  equal((await p.getState()).live,true);
+  await p.goLive();
+  equal(video.currentTime,60);
+  video.duration=120;
+  equal((await p.getState()).live,null);
+  await rejects(()=>p.goLive(),RangeError);
+  hls.latestLevelDetails={live:true};
+  hls.liveSyncPosition=-1;
+  await rejects(()=>p.goLive(),RangeError);
+  equal(video.currentTime,60);
+  p.destroy();
+});
