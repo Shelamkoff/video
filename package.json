@@ -92,7 +92,8 @@
     "typecheck": "tsc -p tsconfig.json && node scripts/sdk-typecheck.mjs",
     "test:browser": "node scripts/browser-fixture.mjs && playwright test",
     "test:mutation": "node scripts/mutation-check.mjs",
-    "test:package": "node scripts/package-smoke.mjs"
+    "test:package": "node scripts/package-smoke.mjs",
+    "test:external": "playwright test --config=playwright.external.config.mjs"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
