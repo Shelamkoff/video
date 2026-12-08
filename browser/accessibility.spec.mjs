@@ -130,3 +130,34 @@ test('open settings reflect external track changes and ignore a second pending s
   expect(await page.evaluate(()=>window.dynamicSettings.reads())).toBe(count);
   await page.evaluate(()=>{window.dynamicSettings.view.destroy();window.dynamicSettings.p.destroy()});
 });
+
+test('stalled settings read does not block independent audio updates and late responses cannot resurrect a closed disclosure',async({page})=>{
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.id='independent-settings';root.style.width='640px';root.append(video);document.body.append(root);
+    let resolveQuality,qualityReads=0,audioReads=0,audio=[],pending=true;
+    const p=createVideoPlayer({getState:()=>({paused:true,ended:false,currentTime:0,duration:100,playbackRate:1,volume:1,muted:false}),subscribe:()=>()=>{},play(){},pause(){},
+      getQualities(){qualityReads++;return pending?new Promise(r=>{resolveQuality=r}):[{id:'new',label:'New quality',active:true}]},setQuality(){},
+      getAudioTracks(){audioReads++;return audio},setAudioTrack(){}});
+    const view=mountVideoView(root,p,{video,autoChapters:false,settingsRefreshInterval:250});
+    window.independentSettings={view,p,counts:()=>[qualityReads,audioReads],change(){audio=[{id:'one',label:'One',language:'en',active:true},{id:'two',label:'Two',language:'fr',active:false}]},release(){pending=false;resolveQuality([{id:'old',label:'Old quality',active:true}])},unblock(){pending=false}};
+  });
+  const root=page.locator('#independent-settings'),settings=root.getByRole('button',{name:'Settings'});
+  await settings.click();
+  const quality=root.getByRole('combobox',{name:'Quality'});
+  await expect(quality).toBeDisabled();
+  await page.evaluate(()=>window.independentSettings.change());
+  await expect(root.getByRole('combobox',{name:'Audio track'})).toBeVisible();
+  expect((await page.evaluate(()=>window.independentSettings.counts()))[0]).toBe(1);
+  await settings.click();
+  const before=await page.evaluate(()=>window.independentSettings.counts());
+  await page.evaluate(()=>window.independentSettings.unblock());
+  await settings.click();
+  await expect(quality).toHaveValue('new');
+  await page.evaluate(()=>window.independentSettings.release());
+  await expect(quality).toHaveValue('new');
+  expect(await quality.locator('option').allTextContents()).toEqual(['New quality']);
+  expect((await page.evaluate(()=>window.independentSettings.counts()))[0]).toBeGreaterThan(before[0]);
+  await page.evaluate(()=>{window.independentSettings.view.destroy();window.independentSettings.p.destroy()});
+});

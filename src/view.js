@@ -172,8 +172,6 @@ export function mountVideoView(root, player, options) {
   let menuRevision = 0;
   let menuEvents = null;
   let menuTimer;
-  let menuRead = null;
-  let menuDirty = false;
   const pendingSettings = new Map();
   const settingReads = new Map();
   let bufferSignature = '';
@@ -207,7 +205,6 @@ export function mountVideoView(root, player, options) {
     const currentSource=()=>active&&revision===player.sourceRevision&&epoch===mediaEpoch;
     const finished=()=>{
       requestRefresh();
-
     };
     const failed = error => {
       if(active && (navigation || currentSource())) report(error);
@@ -237,7 +234,7 @@ export function mountVideoView(root, player, options) {
 
   function stopMenuRefresh() {
     window.clearTimeout(menuTimer);menuTimer=undefined;
-    menuRead=null;menuDirty=false;
+    settingReads.clear();
   }
 
   function closeMenu(returnFocus = false) {
@@ -303,21 +300,17 @@ export function mountVideoView(root, player, options) {
       select.removeAttribute('aria-busy');
       if(error!==undefined)report(error);
       requestRefresh();
-      if(!menu.hidden){menuDirty=true;void populateMenu()}
+      if(!menu.hidden)populateMenu()
     };
     try{Promise.resolve(action(chosen)).then(()=>done(),error=>done(error??Error('Settings command failed')))}
     catch(error){done(error)}
   }
 
-  async function populateMenu(initial = false) {
+  function populateMenu(initial = false) {
     if(!active||menu.hidden)return;
-    if(menuRead){menuDirty=true;return}
-    const token={};
-    menuRead=token;
-    menuDirty=false;
-    const revision = ++menuRevision;
+    const revision = menuRevision;
     const sourceRevision=player.sourceRevision, epoch=mediaEpoch;
-    const valid = () => active && !menu.hidden && menuRead===token && revision === menuRevision && sourceRevision===player.sourceRevision && epoch===mediaEpoch;
+    const valid = () => active && !menu.hidden && revision === menuRevision && sourceRevision===player.sourceRevision && epoch===mediaEpoch;
     const c = player.capabilities;
     updateChapters();
     if(initial){
@@ -327,15 +320,14 @@ export function mountVideoView(root, player, options) {
         if(!select.parentElement.hidden)select.setAttribute('aria-busy','true');
       }
     }
-    const tasks = [];
-    // Each read captures the command token at start. Responses that overlap a
-    // command are obsolete, even if the command has already settled.
+    // A stalled read must not stop other settings from refreshing. Each
+    // field has its own single outstanding read within the current menu.
     const add=(select,read,apply)=>{
-      if(pendingSettings.has(select))return;
+      if(pendingSettings.has(select)||settingReads.has(select))return;
       const ticket={};
       settingReads.set(select,ticket);
       const current=()=>valid()&&settingReads.get(select)===ticket&&!pendingSettings.has(select);
-      tasks.push((async()=>{
+      void (async()=>{
         try{
           const values=await read();
           if(current())apply(values);
@@ -344,8 +336,10 @@ export function mountVideoView(root, player, options) {
             select.disabled=true;select.replaceChildren();select.removeAttribute('aria-busy');
             if(initial)report(error);
           }
+        }finally{
+          if(settingReads.get(select)===ticket)settingReads.delete(select);
         }
-      })());
+      })();
     };
     if (c.playbackRate) add(rate,()=>c.playbackRates?player.getPlaybackRates():Promise.resolve([.25,.5,.75,1,1.25,1.5,1.75,2]),rates=>{
       const values = [...new Set([...rates, state?.playbackRate].filter(value => Number.isFinite(value) && value > 0))].sort((a, b) => a - b);
@@ -363,14 +357,7 @@ export function mountVideoView(root, player, options) {
       find('captions-row').hidden=values.length===0;
       setSelect(captions, [['', 'Off'], ...values.map(item => [item.id, item.label || item.language])], values.find(item => item.active)?.id ?? '');
     });
-    try{await Promise.all(tasks)}
-    finally{
-      if(valid()){
-        menuRead=null;
-        if(menuDirty)void populateMenu();
-        else scheduleMenuRefresh();
-      }
-    }
+    scheduleMenuRefresh();
   }
 
 
