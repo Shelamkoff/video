@@ -39,6 +39,10 @@
     "./playlist": {
       "types": "./types/playlist.d.ts",
       "import": "./src/playlist.js"
+    },
+    "./plugins/auto-advance": {
+      "types": "./types/plugins/auto-advance.d.ts",
+      "import": "./src/plugins/auto-advance.js"
     }
   },
   "files": [

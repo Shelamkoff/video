@@ -47,3 +47,9 @@ const selection = await playlist.select(0);
 const stopPlaylist = playlist.subscribe(state => { const index: number | null = state.currentIndex; });
 stopPlaylist();
 playlist.destroy();
+
+import { createAutoAdvancePlugin } from '@shelamkoff/video/plugins/auto-advance';
+const autoList = createVideoPlaylist(sourcePlayer, []);
+const removeAutoAdvance = sourcePlayer.use(createAutoAdvancePlugin(autoList, { play: false }));
+removeAutoAdvance();
+autoList.destroy();
