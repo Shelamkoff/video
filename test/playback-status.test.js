@@ -83,3 +83,86 @@ test('provider error snapshots normalize missing fields and unknown severity wit
   p.destroy();
   notify(null);assert.equal(errors.length,4);
 });
+
+
+test('streaming errors preserve SDK details, missing values and all severity states',()=>{
+  const video=media(), engine=boundary(), errors=[];
+  const hls=createVideoPlayer(createHlsProvider(video,engine));
+  hls.subscribeErrors(error=>errors.push(error));
+  engine.emit('hlsError','hlsError',{type:'networkError',error:new Error('Network failed'),fatal:true});
+  engine.emit('hlsError','hlsError',{});
+  engine.emit('hlsError');
+  assert.deepEqual(errors,[
+    {provider:'hls',code:'networkError',message:'Network failed',fatal:true},
+    {provider:'hls',code:'error',message:'HLS playback error',fatal:null},
+    {provider:'hls',code:'error',message:'HLS playback error',fatal:null}
+  ]);
+  hls.destroy();
+  errors.length=0;
+  const shaka=createVideoPlayer(createShakaProvider(video,engine));
+  shaka.subscribeErrors(error=>errors.push(error));
+  engine.emit('error',{detail:{code:1001,message:'Retryable',severity:1}});
+  engine.emit('error',{detail:{severity:9}});
+  engine.emit('error');
+  assert.deepEqual(errors,[
+    {provider:'shaka',code:'1001',message:'Retryable',fatal:false},
+    {provider:'shaka',code:'error',message:'Shaka playback error',fatal:null},
+    {provider:'shaka',code:'error',message:'Shaka playback error',fatal:null}
+  ]);
+  shaka.destroy();
+});
+
+for(const [kind,createProvider] of [['HLS',createHlsProvider],['Shaka',createShakaProvider]]){
+  test(kind+' rolls back the native error subscription when SDK registration fails',()=>{
+    const video=media(), engine=boundary();
+    const failure=new Error('SDK registration failed');
+    let installed=0,removed=0;
+    const add=video.addEventListener,remove=video.removeEventListener;
+    video.addEventListener=(...args)=>{installed++;add(...args)};
+    video.removeEventListener=(...args)=>{removed++;remove(...args)};
+    if(kind==='HLS')engine.on=()=>{throw failure};
+    else engine.addEventListener=()=>{throw failure};
+    const provider=createProvider(video,engine);
+    assert.throws(()=>provider.subscribeErrors(()=>{}),error=>error===failure);
+    assert.equal(installed,1);
+    assert.equal(removed,1);
+    video.removeEventListener=(...args)=>{remove(...args);throw new Error('native cleanup failed')};
+    assert.throws(()=>provider.subscribeErrors(()=>{}),error=>
+      error instanceof AggregateError&&error.errors[0]===failure&&error.errors[1].message==='native cleanup failed');
+  });
+
+  test(kind+' attempts both boundaries even if error subscription cleanup fails',()=>{
+    const video=media(), engine=boundary();
+    const nativeRemove=video.removeEventListener;
+    const engineRemove=kind==='HLS'?engine.off:engine.removeEventListener;
+    let nativeRemoved=0,engineRemoved=0;
+    const provider=createProvider(video,engine);
+    const off=provider.subscribeErrors(()=>{});
+    video.removeEventListener=(...args)=>{nativeRemoved++;nativeRemove(...args);throw new Error('native cleanup failed')};
+    const removeEngine=(...args)=>{engineRemoved++;engineRemove(...args);throw new Error('SDK cleanup failed')};
+    if(kind==='HLS')engine.off=removeEngine;
+    else engine.removeEventListener=removeEngine;
+    assert.throws(off,error=>error instanceof AggregateError&&error.errors.length===2);
+    assert.equal(nativeRemoved,1);
+    assert.equal(engineRemoved,1);
+  });
+
+  test(kind+' rolls back failed SDK state observation registration',()=>{
+    const video=media(), engine=boundary();
+    const add=kind==='HLS'?engine.on:engine.addEventListener;
+    const remove=kind==='HLS'?engine.off:engine.removeEventListener;
+    const failure=new Error('state registration failed');
+    const events=[];
+    const failAdd=(name,fn)=>{add(name,fn);throw failure};
+    const trackRemove=(name,fn)=>{events.push(name);remove(name,fn)};
+    if(kind==='HLS'){engine.on=failAdd;engine.off=trackRemove}
+    else{engine.addEventListener=failAdd;engine.removeEventListener=trackRemove}
+    const provider=createProvider(video,engine);
+    let count=0;
+    assert.throws(()=>provider.subscribe(()=>count++),error=>error===failure);
+    assert.equal(events.length,1);
+    engine.emit(events[0]);
+    video.emit('timeupdate');
+    assert.equal(count,0);
+  });
+}
