@@ -54,7 +54,18 @@ export interface VideoProvider {
   exitPictureInPicture?(): Awaitable<void>;
   destroy?(): void;
 }
+/** Synchronous, per-player extension. Register resource cleanup during setup. */
+export interface VideoPlugin {
+  readonly id: string;
+  setup(context: VideoPluginContext): void;
+}
+export interface VideoPluginContext {
+  readonly player: VideoPlayer;
+  onCleanup(cleanup: () => void): void;
+}
 export interface VideoPlayer {
+  /** Install a unique plugin; returns its idempotent uninstaller. */
+  use(plugin: VideoPlugin): () => void;
   readonly capabilities: Readonly<{seek: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
   getState(): Promise<VideoState>;
   subscribe(listener: () => void): () => void;

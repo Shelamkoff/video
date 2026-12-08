@@ -70,6 +70,27 @@ if (Hls.isSupported()) {
 
 HLS quality selection supports `auto` and ids returned by `getQualities()`. Changes request the next level rather than forcing an immediate buffer flush. The active flag represents the selected mode or level, not proof that the corresponding frames are already rendering. The adapter borrows the HLS engine; initialize, recover and destroy it yourself.
 
+## Plugins
+
+Plugins extend a single player without modifying its provider. Each has a unique nonempty id and synchronous setup; register disposal as resources are acquired.
+
+```js
+const remove = player.use({
+  id: 'position',
+  setup({ player, onCleanup }) {
+    const unsubscribe = player.subscribe(() => {
+      player.getState().then(state => {
+        console.log(state.currentTime);
+      }).catch(console.error);
+    });
+    onCleanup(unsubscribe);
+  }
+});
+// remove(); // Optional; also removed by player.destroy().
+```
+
+Setup must return undefined. Duplicate ids reject; failed setup rolls back registered cleanup. Uninstall is idempotent and ids can be reused. Cleanup runs in reverse registration order; player destruction disposes plugins in reverse installation order before releasing remaining subscriptions and its provider. Cleanup failures are aggregated. Installing another plugin or destroying the player during setup is not allowed. Plugins own any asynchronous tasks they start; guard their late results and cancel them during cleanup. Plugins are trusted application code, not sandboxed extensions.
+
 ## Public API
 
 | Operation | Contract |
@@ -88,6 +109,7 @@ HLS quality selection supports `auto` and ids returned by `getQualities()`. Chan
 | `getDisplayState()` | Observed fullscreen and picture-in-picture status; unknown values are null. |
 | `requestFullscreen()`, `exitFullscreen()` | Request or exit fullscreen when supported. |
 | `requestPictureInPicture()`, `exitPictureInPicture()` | Request or exit picture-in-picture when supported. |
+| `use(plugin)` | Synchronously install a plugin and return its uninstaller. |
 | `destroy()` | Synchronously unsubscribe and release the adapter; idempotent, including after a cleanup error. |
 
 Commands and state reads reject after destruction. Unsupported optional operations reject with `UnsupportedOperationError`; invalid values reject without calling the provider. Provider errors propagate. Concurrent requests are not serialized or cancelled by the controller; pending requests may settle after destruction. Subscriptions stop delivering after unsubscription or destruction. Listeners should not throw. Adapter authors must implement independent subscriptions and release their owned resources; the controller does not own borrowed media elements or SDK instances unless the adapter contract says otherwise.

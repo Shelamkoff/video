@@ -5,6 +5,8 @@ export class UnsupportedOperationError extends Error {
 export function createVideoPlayer(provider) {
   let destroyed=false;
   const subscriptions=new Set();
+  const plugins=new Map();
+  let installingPlugin=false;
   for(const name of ["getState","subscribe","play","pause"]){
     if(typeof provider?.[name]!=="function")throw new TypeError(`Provider must implement ${name}()`);
   }
@@ -88,6 +90,50 @@ export function createVideoPlayer(provider) {
       subscriptions.add(unsubscribe);
       return unsubscribe;
     },
+    use(plugin){
+      assertActive();
+      if(installingPlugin)throw new Error("Cannot install another plugin during plugin setup");
+      const {id,setup}=plugin??{};
+      if(typeof id!=="string"||!id.trim()||typeof setup!=="function")throw new TypeError("Plugin requires a nonempty id and setup()");
+      if(plugins.has(id))throw new Error(`Plugin "${id}" is already installed`);
+      const cleanups=[];
+      let active=true;
+      let accepting=true;
+      const dispose=()=>{
+        if(!active)return;
+        active=false;
+        plugins.delete(id);
+        const failures=[];
+        for(const cleanup of cleanups.splice(0).reverse()){
+          try{cleanup()}catch(error){failures.push(error)}
+        }
+        if(failures.length)throw new AggregateError(failures,`Plugin "${id}" cleanup failed`);
+      };
+      installingPlugin=true;
+      try{
+        const result=setup(Object.freeze({
+          player,
+          onCleanup(cleanup){
+            if(!accepting)throw new Error("Cleanup must be registered during setup");
+            if(typeof cleanup!=="function")throw new TypeError("Cleanup must be a function");
+            cleanups.push(cleanup);
+          }
+        }));
+        if(result!==undefined){
+          if(result&&typeof result.then==="function")Promise.resolve(result).catch(()=>{});
+          throw new TypeError("Plugin setup must be synchronous and return undefined");
+        }
+        plugins.set(id,dispose);
+        return dispose;
+      }catch(error){
+        accepting=false;
+        try{dispose()}catch(cleanup){throw new AggregateError([error,cleanup],`Plugin "${id}" setup and rollback failed`)}
+        throw error;
+      }finally{
+        accepting=false;
+        installingPlugin=false;
+      }
+    },
     play:()=>invoke("play"),
     pause:()=>invoke("pause"),
     async seek(seconds){assertActive();requireNumber(seconds,0,Infinity,"Time");await invoke("seek",seconds)},
@@ -96,8 +142,10 @@ export function createVideoPlayer(provider) {
     async setPlaybackRate(rate){assertActive();requireNumber(rate,Number.MIN_VALUE,Infinity,"Playback rate");await invoke("setPlaybackRate",rate)},
     destroy(){
       if(destroyed)return;
+      if(installingPlugin)throw new Error("Cannot destroy player during plugin setup");
       destroyed=true;
       const failures=[];
+      for(const remove of [...plugins.values()].reverse()){try{remove()}catch(error){failures.push(error)}}
       for(const remove of subscriptions){try{remove()}catch(error){failures.push(error)}}
       try{provider.destroy?.()}catch(error){failures.push(error)}
       if(failures.length)throw new AggregateError(failures,"Video player cleanup failed");
