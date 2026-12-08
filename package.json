@@ -93,7 +93,8 @@
     "test:browser": "node scripts/browser-fixture.mjs && playwright test",
     "test:mutation": "node scripts/mutation-check.mjs",
     "test:package": "node scripts/package-smoke.mjs",
-    "test:external": "playwright test --config=playwright.external.config.mjs"
+    "test:external": "playwright test --config=playwright.external.config.mjs",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='src/**/*.js' --test-reporter=spec"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
