@@ -1,8 +1,43 @@
 # Video
 
-A framework-independent JavaScript video controller with a provider contract for integrating playback engines. This is an initial alpha; the repository contains the core controller, not yet a complete video player or an npm release.
+A framework-independent JavaScript video controller with a provider contract for integrating playback engines. This initial alpha wraps native HTML video, an initialized YouTube iframe player, or an initialized Vimeo SDK player. The npm release and styled controls are not yet available.
 
-Use `createVideoPlayer(provider)` with a `VideoProvider` implementing the [public contract](types/index.d.ts). The player owns the supplied adapter; do not share one adapter between controllers.
+## Usage from the source checkout
+
+Use a native video element with its browser controls:
+
+```html
+<video id="video" controls playsinline src="/media/example.mp4"></video>
+<script type="module">
+  import { createVideoPlayer } from './src/index.js';
+  import { createNativeProvider } from './src/native.js';
+
+  const video = document.querySelector('#video');
+  const player = createVideoPlayer(createNativeProvider(video));
+  player.subscribe(async () => console.log(await player.getState()));
+  // Call player.destroy() when the surrounding view is removed.
+</script>
+```
+
+For external providers, wrap an already initialized [YouTube IFrame API](https://developers.google.com/youtube/iframe_api_reference) or [Vimeo Player SDK](https://github.com/vimeo/player.js) instance:
+
+```js
+import { createVideoPlayer } from './src/index.js';
+import { createYouTubeProvider } from './src/youtube.js';
+import { createVimeoProvider } from './src/vimeo.js';
+
+// youtubeSdk and vimeoSdk are existing ready SDK instances.
+const youtube = createVideoPlayer(createYouTubeProvider(youtubeSdk));
+const vimeo = createVideoPlayer(createVimeoProvider(vimeoSdk));
+```
+
+The YouTube adapter polls observed state only while subscribed (250 ms by default; configure `pollInterval` from 100 to 60000 ms). The native and Vimeo adapters subscribe to media events. Vimeo reads several SDK properties asynchronously, so its snapshots are not atomic. YouTube volume is rounded to a whole percentage and seeking status is unknown; live duration reported by YouTube may represent elapsed stream time. Keep YouTube's native player visible and do not obscure it.
+
+All three adapters borrow their media element or SDK instance. Destroying the controller removes its subscriptions, but does not stop or remove the borrowed player. The caller manages SDK initialization, autoplay policy, source selection, and SDK destruction.
+
+A custom `VideoProvider` may implement the [public contract](types/index.d.ts). The player owns the supplied adapter; do not share one adapter between controllers.
+
+## Public API
 
 | Operation | Contract |
 | --- | --- |

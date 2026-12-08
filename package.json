@@ -9,6 +9,18 @@
     ".": {
       "types": "./types/index.d.ts",
       "import": "./src/index.js"
+    },
+    "./native": {
+      "types": "./types/native.d.ts",
+      "import": "./src/native.js"
+    },
+    "./youtube": {
+      "types": "./types/youtube.d.ts",
+      "import": "./src/youtube.js"
+    },
+    "./vimeo": {
+      "types": "./types/vimeo.d.ts",
+      "import": "./src/vimeo.js"
     }
   },
   "files": [

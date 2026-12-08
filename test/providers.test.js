@@ -1,0 +1,76 @@
+import { test } from 'node:test';
+import { createNativeProvider } from '../src/native.js';
+import { createVimeoProvider } from '../src/vimeo.js';
+import { createYouTubeProvider } from '../src/youtube.js';
+
+function equal(actual,expected){if(!Object.is(actual,expected))throw Error(`Expected ${String(expected)}, received ${String(actual)}`)}
+
+function eventBoundary(){
+  const listeners=new Map();
+  return {
+    on(event,fn){if(!listeners.has(event))listeners.set(event,new Set());listeners.get(event).add(fn)},
+    off(event,fn){listeners.get(event)?.delete(fn)},
+    emit(event){for(const fn of listeners.get(event)??[])fn()}
+  };
+}
+
+function nativeFixture(){
+  const boundary=eventBoundary();
+  return {currentTime:0,duration:NaN,paused:true,ended:false,seeking:false,volume:1,muted:false,playbackRate:1,
+    addEventListener:boundary.on,removeEventListener:boundary.off,emit:boundary.emit,
+    async play(){this.paused=false;this.emit("play")},pause(){this.paused=true;this.emit("pause")}
+  };
+}
+
+function vimeoFixture(){
+  let currentTime=0,volume=1,muted=false,paused=true,rate=1;
+  const boundary=eventBoundary();
+  return {on:boundary.on,off:boundary.off,emit:boundary.emit,
+    getCurrentTime:async()=>currentTime,getDuration:async()=>90,getPaused:async()=>paused,getEnded:async()=>false,
+    getSeeking:async()=>false,getVolume:async()=>volume,getMuted:async()=>muted,getPlaybackRate:async()=>rate,
+    play:async()=>{paused=false;boundary.emit("play")},pause:async()=>{paused=true;boundary.emit("pause")},
+    setCurrentTime:async v=>{currentTime=v;return v},setVolume:async v=>{volume=v;return v},
+    setMuted:async v=>{muted=v;return v},setPlaybackRate:async v=>{rate=v;return v}
+  };
+}
+
+function youtubeFixture(){
+  let state=-1,currentTime=0,duration=0,volume=100,muted=false,rate=1;
+  return {getPlayerState:()=>state,getCurrentTime:()=>currentTime,getDuration:()=>duration,getVolume:()=>volume,
+    isMuted:()=>muted,getPlaybackRate:()=>rate,
+    playVideo(){state=1;duration=120},pauseVideo(){state=2},seekTo(seconds,allow){if(allow)currentTime=seconds},
+    setVolume(v){volume=v},mute(){muted=true},unMute(){muted=false},setPlaybackRate(v){rate=v}};
+}
+
+test("native: observes live and unknown duration without inventing a value", async()=>{const video=nativeFixture();const p=createNativeProvider(video);equal(p.getState().duration,null);video.duration=Infinity;equal(p.getState().duration,Infinity);video.duration=0;equal(p.getState().duration,0)});
+
+test("native: independent event subscriptions are removed", async()=>{const video=nativeFixture();const p=createNativeProvider(video);let count=0;const listener=()=>count++;const a=p.subscribe(listener);const b=p.subscribe(listener);await p.play();equal(count,2);a();a();p.pause();equal(count,3);b();video.emit("timeupdate");equal(count,3);equal(p.getState().paused,true)});
+
+test("native: normalized controls act on the borrowed element", async()=>{const video=nativeFixture();const p=createNativeProvider(video);p.seek(32);p.setVolume(.6);p.setMuted(true);p.setPlaybackRate(2);equal(video.currentTime,32);equal(video.volume,.6);equal(video.muted,true);equal(video.playbackRate,2)});
+
+test("vimeo: reads real results and waits for SDK requests", async()=>{const sdk=vimeoFixture();const p=createVimeoProvider(sdk);await p.play();await p.seek(24);await p.setVolume(.2);await p.setMuted(true);await p.setPlaybackRate(1.5);const s=await p.getState();equal(s.paused,false);equal(s.currentTime,24);equal(s.volume,.2);equal(s.muted,true);equal(s.playbackRate,1.5);equal(s.duration,90)});
+
+test("vimeo: subscription cleanup preserves unrelated SDK listeners", async()=>{const sdk=vimeoFixture();const p=createVimeoProvider(sdk);let count=0;let other=0;sdk.on("play",()=>other++);const unsubscribe=p.subscribe(()=>count++);await p.play();unsubscribe();await p.play();equal(count,1);equal(other,2)});
+
+test("youtube: normalizes percentage volume and unknown duration", async()=>{const sdk=youtubeFixture();const p=createYouTubeProvider(sdk);equal(p.getState().duration,null);p.play();p.seek(15);p.setVolume(.356);p.setMuted(true);p.setPlaybackRate(1.5);const s=p.getState();equal(s.currentTime,15);equal(s.duration,120);equal(s.paused,false);equal(s.volume,.36);equal(s.muted,true);equal(s.seeking,null);equal(s.playbackRate,1.5);p.pause();equal(p.getState().paused,true);p.setMuted(false);equal(p.getState().muted,false)});
+
+test("youtube: does not advertise an unknown buffering state as paused", async()=>{const sdk=youtubeFixture();sdk.getPlayerState=()=>3;const p=createYouTubeProvider(sdk);equal(p.getState().paused,null);equal(p.getState().ended,false)});
+
+test('youtube: one polling lifecycle and no notifications after unsubscribe or destroy', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const sdk = youtubeFixture();
+  const provider = createYouTubeProvider(sdk, { pollInterval: 100 });
+  let first = 0, second = 0;
+  const a = provider.subscribe(() => first++);
+  provider.subscribe(() => second++);
+  t.mock.timers.tick(100);
+  equal(first, 1); equal(second, 1);
+  t.mock.timers.tick(100);
+  equal(first, 1); equal(second, 1);
+  a(); sdk.playVideo();
+  t.mock.timers.tick(100);
+  equal(first, 1); equal(second, 2);
+  provider.destroy(); sdk.pauseVideo();
+  t.mock.timers.tick(1000);
+  equal(second, 2);
+});
