@@ -1,0 +1,163 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
+import {createVideoQoE} from '../src/plugins/qoe.js';
+
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
+function fixture(options={},withDiagnostics=true){
+  let time=0,state={currentTime:0,duration:100,paused:true,ended:false,buffering:false,loading:false,seeking:false,playbackRate:1};
+  let diagnostic={width:640,height:360,renditionId:'a',bitrateBps:1e6,totalVideoFrames:0,droppedVideoFrames:0};
+  let stateReader=null,diagReader=null,diagReads=0,blocked=false;
+  const listeners=new Set(),errors=new Set(),reports=[],snapshots=[];
+  const emit=()=>{for(const fn of [...listeners])fn()};
+  const player=createVideoPlayer({
+    getState:()=>stateReader?stateReader():state,
+    subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)},
+    play(){state={...state,paused:false};emit()},pause(){state={...state,paused:true};emit()},
+    loadSource(){state={...state,currentTime:0,paused:true,ended:false,loading:false,seeking:false};emit()},
+    ...(withDiagnostics?{getPlaybackDiagnostics(){diagReads++;return diagReader?diagReader():diagnostic}}:{})
+  });
+  const qoe=createVideoQoE(player,{now:()=>time,diagnosticIntervalMs:0,blocked:()=>blocked,onSnapshot:value=>snapshots.push(value),onError:error=>reports.push(error),...options});
+  return {player,qoe,listeners,errors,reports,snapshots,emit,
+    update(at,patch,diag){time=at;state={...state,...patch};if(diag)diagnostic={...diagnostic,...diag};emit()},
+    stateReader(fn){stateReader=fn;emit()},diagReader(fn){diagReader=fn;emit()},diagReads:()=>diagReads,
+    block(value){blocked=value;qoe.refresh()},error(fatal){for(const fn of [...errors])fn({provider:'test',code:'x',message:'error',fatal})}};
+}
+const source=src=>({kind:'native',src});
+
+test('startup progress and rebuffering are separate; time is attributed to bounded prior observations',async()=>{
+  const f=fixture();f.player.use(f.qoe.plugin);await flush();
+  assert.equal(f.qoe.markPlayRequested(),true);assert.equal(f.qoe.markPlayRequested(),false);
+  f.update(100,{paused:false,buffering:true});await flush();
+  assert.equal(f.qoe.getMetrics().phase,'startup-buffering');
+  f.update(600,{buffering:false,currentTime:0});await flush();
+  f.update(800,{currentTime:.2});await flush();
+  assert.equal(f.qoe.getMetrics().startupSeconds,.8);
+  f.update(1000,{currentTime:.4,buffering:true});await flush();
+  assert.equal(f.qoe.getMetrics().phase,'rebuffering');
+  f.update(1500,{buffering:false});await flush();
+  f.update(2000,{paused:true});await flush();
+  const metrics=f.qoe.getMetrics();
+  assert.equal(metrics.observedStartupBufferingSeconds,.5);
+  assert.equal(metrics.observedRebufferingSeconds,.5);
+  assert.equal(metrics.observedPlayingSeconds,.9);
+  assert.equal(metrics.rebufferingEpisodes,1);
+  assert.equal(metrics.rebufferRatio,.5/1.4);
+  assert.equal(Object.isFrozen(metrics),true);
+  assert.equal(f.qoe.markPlayRequested(),false);
+  f.player.destroy();
+});
+
+test('frames are deltas, rendition changes are observed, counter resets and unknown observations do not inflate totals',async()=>{
+  const f=fixture();f.player.use(f.qoe.plugin);await flush();
+  f.update(100,{paused:false,currentTime:1},{totalVideoFrames:30,droppedVideoFrames:2});await flush();
+  f.update(200,{currentTime:2},{renditionId:'b',totalVideoFrames:60,droppedVideoFrames:3});await flush();
+  let metrics=f.qoe.getMetrics();
+  assert.equal(metrics.observedTotalFrames,60);assert.equal(metrics.observedDroppedFrames,3);assert.equal(metrics.droppedFrameRatio,.05);
+  assert.equal(metrics.renditionSwitches,1);
+  f.update(300,{},{totalVideoFrames:2,droppedVideoFrames:0});await flush();
+  f.update(400,{},{totalVideoFrames:12,droppedVideoFrames:1});await flush();
+  assert.equal(f.qoe.getMetrics().observedTotalFrames,70);assert.equal(f.qoe.getMetrics().observedDroppedFrames,4);
+  f.update(500,{},{totalVideoFrames:20,droppedVideoFrames:15});await flush();
+  // Dropped delta exceeds total delta: discard the interval.
+  assert.equal(f.qoe.getMetrics().observedTotalFrames,70);
+  f.update(600,{},{renditionId:null,totalVideoFrames:null,droppedVideoFrames:null});await flush();
+  f.update(700,{},{renditionId:'c',totalVideoFrames:500,droppedVideoFrames:20});await flush();
+  metrics=f.qoe.getMetrics();assert.equal(metrics.observedTotalFrames,70);assert.equal(metrics.renditionSwitches,1);
+  f.player.destroy();
+});
+
+test('diagnostic reads are throttled without suppressing playback phase observations',async()=>{
+  const f=fixture({diagnosticIntervalMs:500});f.player.use(f.qoe.plugin);await flush();
+  assert.equal(f.diagReads(),1);
+  f.update(100,{paused:false,currentTime:.1});await flush();
+  f.update(499,{currentTime:.4});await flush();assert.equal(f.diagReads(),1);
+  assert.equal(f.qoe.getMetrics().phase,'playing');
+  f.update(500,{currentTime:.5});await flush();assert.equal(f.diagReads(),2);
+  f.player.destroy();
+});
+
+test('advertising ownership excludes blocked time, errors, old diagnostics and pending startup markers',async()=>{
+  const f=fixture();f.player.use(f.qoe.plugin);await flush();
+  f.qoe.markPlayRequested();
+  f.update(100,{paused:false,currentTime:0},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+  f.block(true);f.error(true);
+  f.update(10000,{paused:true},{totalVideoFrames:500,droppedVideoFrames:50});await flush();
+  assert.equal(f.qoe.getMetrics().phase,'blocked');assert.equal(f.qoe.getMetrics().diagnostics,null);
+  f.block(false);await flush();
+  f.update(10100,{paused:false,currentTime:1},{totalVideoFrames:510,droppedVideoFrames:51});await flush();
+  f.update(10200,{currentTime:2},{totalVideoFrames:520,droppedVideoFrames:52});await flush();
+  const metrics=f.qoe.getMetrics();
+  assert.equal(metrics.startupSeconds,null);assert.equal(metrics.fatalErrors,0);
+  assert.equal(metrics.observedPlayingSeconds,.1);
+  assert.equal(metrics.observedTotalFrames,30);assert.equal(metrics.observedDroppedFrames,3);
+  f.player.destroy();
+});
+
+test('logical content changes reset counters; transport reloads preserve totals and rebase observations',async()=>{
+  const f=fixture();f.player.use(f.qoe.plugin);
+  await f.player.loadSource(source('a'));await flush();
+  f.update(100,{paused:false,currentTime:1},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+  f.error(true);f.error(false);f.error(null);
+  const old=f.qoe.getMetrics();
+  assert.deepEqual([old.fatalErrors,old.recoverableErrors,old.unknownErrors],[1,1,1]);
+  await f.player.reloadSource();await flush();
+  assert.equal(f.qoe.getMetrics().transportReloads,1);
+  assert.equal(f.qoe.getMetrics().contentRevision,old.contentRevision);
+  assert.equal(f.qoe.getMetrics().fatalErrors,1);
+  assert.equal(f.qoe.getMetrics().observedTotalFrames,10);
+  await f.player.loadSource(source('b'));await flush();
+  const next=f.qoe.getMetrics();
+  assert.equal(next.transportReloads,0);assert.equal(next.fatalErrors,0);assert.equal(next.observedTotalFrames,null);
+  f.player.destroy();
+});
+
+test('late state and diagnostic reads are detached across revision changes and removal',async()=>{
+  const f=fixture(),oldState=deferred(),oldDiagnostics=deferred();
+  f.player.use(f.qoe.plugin);await flush();
+  f.diagReader(()=>oldDiagnostics.promise);await flush();
+  f.stateReader(()=>oldState.promise);await flush();
+  f.diagReader(null);f.stateReader(null);
+  await f.player.loadSource(source('b'));f.update(100,{currentTime:3,paused:false},{width:1280});await flush();
+  const expected=f.qoe.getMetrics();
+  oldState.resolve({currentTime:99,paused:false,buffering:true});
+  oldDiagnostics.resolve({width:9999,totalVideoFrames:99999,droppedVideoFrames:999});
+  await flush();assert.deepEqual(f.qoe.getMetrics(),expected);
+  const late=deferred();f.stateReader(()=>late.promise);await flush();
+  f.player.destroy();const after=f.qoe.getMetrics();
+  late.reject(Error('obsolete state'));await flush();
+  assert.deepEqual(f.qoe.getMetrics(),after);assert.equal(f.listeners.size,0);assert.equal(f.errors.size,0);
+});
+
+test('seeking invalidates startup and long/backward clock gaps do not inflate duration',async()=>{
+  const f=fixture({maxGapMs:100},false);const off=f.player.use(f.qoe.plugin);await flush();
+  assert.equal(f.qoe.markPlayRequested(),true);assert.equal(f.qoe.cancelPlayRequest(),true);assert.equal(f.qoe.cancelPlayRequest(),false);
+  f.qoe.markPlayRequested();
+  f.update(10,{paused:false,seeking:true,currentTime:30});await flush();
+  f.update(20,{seeking:false,currentTime:30});await flush();
+  f.update(30,{currentTime:31});await flush();
+  f.update(1000,{currentTime:32});await flush();
+  f.update(900,{currentTime:33});await flush();
+  f.update(1000,{paused:true});await flush();
+  assert.equal(f.qoe.getMetrics().startupSeconds,null);
+  assert.equal(f.qoe.getMetrics().observedPlayingSeconds,.11);
+  assert.equal(f.qoe.getMetrics().diagnostics,null);
+  off();assert.equal(f.qoe.markPlayRequested(),false);
+  assert.throws(()=>f.player.use(f.qoe.plugin),/cannot be reinstalled/);
+  f.player.destroy();
+});
+
+test('invalid configuration and observer failures are isolated from playback',async()=>{
+  const f=fixture();
+  assert.throws(()=>createVideoQoE(null),TypeError);
+  for(const maxGapMs of [0,Infinity,NaN])assert.throws(()=>createVideoQoE(f.player,{maxGapMs}),RangeError);
+  for(const diagnosticIntervalMs of [-1,NaN,Infinity])assert.throws(()=>createVideoQoE(f.player,{diagnosticIntervalMs}),RangeError);
+  assert.throws(()=>createVideoQoE(f.player,{now:null}),TypeError);
+  const other=fixture();assert.throws(()=>other.player.use(f.qoe.plugin),/different player/);other.player.destroy();
+  const reports=[],qoe=createVideoQoE(f.player,{now:()=>NaN,onError:error=>reports.push(error)});
+  const off=f.player.use(qoe.plugin);await flush();assert.match(reports[0].message,/finite/);off();f.player.destroy();
+  const failed=fixture({onSnapshot:()=>Promise.reject(Error('observer failed')),onError:()=>Promise.reject(Error('report failed'))});
+  failed.player.use(failed.qoe.plugin);await flush();assert.ok(failed.qoe.getMetrics().samples>0);failed.player.destroy();
+});

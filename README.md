@@ -551,3 +551,22 @@ const removeSystemMedia = player.use(systemMedia.plugin);
 ```
 
 The optional bridge registers supported system media actions, publishes metadata and valid VOD position, and follows the current source/provider. Set metadata after accepted content selection; logical content changes clear old metadata, technical reloads retain it. Call `refresh()` when external ownership gates change. Content actions are suppressed while blocked; ad skip is a separate explicit host command. Only one library owner may use the document's MediaSession at a time; remove the plugin before handing it to another player. Unsupported APIs/actions degrade gracefully. The bridge cannot control OS defaults outside its registered handlers. Browser/OS support and actual hardware controls vary. The series demo publishes the selected episode metadata and routes system next/previous through the ad-aware start.
+
+
+## Playback quality diagnostics
+
+```js
+import { createVideoQoE } from '@shelamkoff/video/plugins/qoe';
+
+const qoe = createVideoQoE(player, {
+  blocked: () => ads.getState().busy,
+  onSnapshot: metrics => renderDiagnostics(metrics)
+});
+const removeQoE = player.use(qoe.plugin);
+const stopAdObservation = ads.subscribe(() => qoe.refresh());
+// For an actual unblocked content-start command:
+qoe.markPlayRequested();
+try { await player.play(); } catch (error) { qoe.cancelPlayRequest(); throw error; }
+```
+
+Native, HLS.js and Shaka providers expose `player.getPlaybackDiagnostics()` when `player.capabilities.diagnostics` is true. Read observed dimensions, actual/selected rendition identity, declared bitrate, SDK bandwidth estimate, native frame counters, and SDK-specific live latency or TTFF when available. Unknown values remain null. QoE aggregates sampled startup-to-progress time, playing/loading/rebuffering intervals, rendition changes, frame deltas, playback errors and technical reloads per logical content. Refresh on host gate changes to exclude ads; mark startup only at actual unblocked content playback. Samples are bounded and may miss transitions; SDK TTFF and sampled startup latency are distinct. No reporting network is bundled. Remove the subscription and plugin before destroying the player.

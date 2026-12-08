@@ -218,3 +218,10 @@ if(sourcePlayer.capabilities.diagnostics){
   const diagnostics:VideoPlaybackDiagnostics=await sourcePlayer.getPlaybackDiagnostics();
   const estimated:number|null=diagnostics.bandwidthEstimateBps;
 }
+
+import {createVideoQoE,type VideoQoEMetrics} from '@shelamkoff/video/plugins/qoe';
+const qoe=createVideoQoE(sourcePlayer,{blocked:()=>adController.getState().busy});
+const removeQoE=sourcePlayer.use(qoe.plugin);
+qoe.markPlayRequested();
+const qoeMetrics:VideoQoEMetrics=qoe.getMetrics();
+qoe.cancelPlayRequest();qoe.refresh();removeQoE();

@@ -135,6 +135,10 @@
     "./media-session": {
       "types": "./types/media-session.d.ts",
       "import": "./src/media-session.js"
+    },
+    "./plugins/qoe": {
+      "types": "./types/plugins/qoe.d.ts",
+      "import": "./src/plugins/qoe.js"
     }
   },
   "files": [
