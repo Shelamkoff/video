@@ -1,0 +1,195 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
+import {createVideoMediaSession} from '../src/media-session.js';
+
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
+function platform(unsupported=[]){
+  const handlers=new Map(),history=[],position=[],metadataWrites=[],playbackWrites=[];
+  let metadata=null,playback='none';
+  const session={
+    get metadata(){return metadata},set metadata(value){metadata=value;metadataWrites.push(value)},
+    get playbackState(){return playback},set playbackState(value){playback=value;playbackWrites.push(value)},
+    setActionHandler(name,fn){
+      if(unsupported.includes(name))throw Object.assign(Error('unsupported'),{name:'NotSupportedError'});
+      history.push([name,fn]);if(fn===null)handlers.delete(name);else handlers.set(name,fn);
+    },
+    setPositionState(value){position.push(value??null)}
+  };
+  return {session,handlers,history,position,metadataWrites,playbackWrites,
+    action(name,details={}){handlers.get(name)?.(details)}};
+}
+function fixture({timeline=true,seek=true}={}){
+  let state={currentTime:20,duration:100,paused:true,ended:false,playbackRate:1},reader=null,ranges=[[0,100]],rangeReader=null;
+  const calls=[],listeners=new Set();
+  const emit=()=>{for(const fn of [...listeners])fn()};
+  const provider={getState:()=>reader?reader():state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    play(){calls.push('play');state={...state,paused:false};emit()},pause(){calls.push('pause');state={...state,paused:true};emit()},
+    loadSource(request){calls.push('load:'+request.src);state={...state,currentTime:0,paused:true};emit()}};
+  if(seek)provider.seek=value=>{calls.push(['seek',value]);state={...state,currentTime:value};emit()};
+  if(timeline)provider.getTimeline=()=>rangeReader?rangeReader():{buffered:[],seekable:ranges};
+  const player=createVideoPlayer(provider);
+  return {player,calls,listeners,emit,update(patch){state={...state,...patch};emit()},reader(fn){reader=fn;emit()},ranges(value){ranges=value;emit()},rangeReader(fn){rangeReader=fn}};
+}
+const source=src=>({kind:'native',src});
+function bridge(f,p,options={}){
+  return createVideoMediaSession(f.player,{session:p.session,createMetadata:value=>value,...options});
+}
+
+test('metadata, playback and position are published only for the current observation',async()=>{
+  const f=fixture(),p=platform(),controller=bridge(f,p);
+  const input={title:'Episode',artist:'Studio',artwork:[{src:'/poster.jpg',sizes:'640x360'}]};
+  controller.setMetadata(input);input.title='changed';input.artwork[0].src='/wrong.jpg';
+  assert.equal(p.session.metadata,null);
+  const off=f.player.use(controller.plugin);await flush();
+  assert.equal(p.session.metadata.title,'Episode');assert.equal(p.session.metadata.artwork[0].src,'/poster.jpg');
+  assert.equal(p.session.playbackState,'paused');
+  assert.deepEqual(p.position.at(-1),{duration:100,position:20,playbackRate:1});
+  const writes=p.position.length;f.emit();await flush();assert.equal(p.position.length,writes);
+  await f.player.play();f.update({currentTime:30,playbackRate:1.5});await flush();
+  assert.equal(p.session.playbackState,'playing');assert.deepEqual(p.position.at(-1),{duration:100,position:30,playbackRate:1.5});
+  f.update({live:true,duration:Infinity});await flush();assert.equal(p.position.at(-1),null);
+  f.update({loading:true});await flush();assert.equal(p.session.playbackState,'none');
+  off();assert.equal(p.handlers.size,0);assert.equal(p.session.metadata,null);assert.equal(p.session.playbackState,'none');
+  assert.equal(f.listeners.size,0);assert.throws(()=>controller.setMetadata(null),/disposed/);
+  f.player.destroy();
+});
+
+test('metadata follows logical content identity rather than a transport reload',async()=>{
+  const f=fixture(),p=platform(),controller=bridge(f,p);
+  await f.player.loadSource(source('a'));
+  controller.setMetadata({title:'Episode A'});f.player.use(controller.plugin);await flush();
+  await f.player.reloadSource();await flush();assert.equal(p.session.metadata.title,'Episode A');
+  await f.player.loadSource(source('b'));await flush();assert.equal(p.session.metadata,null);
+  controller.setMetadata({title:'Episode B'});assert.equal(p.session.metadata.title,'Episode B');
+  controller.setMetadata(null);assert.equal(p.session.metadata,null);
+  f.player.destroy();
+});
+
+test('system controls use explicit host commands and independently route ad skip',async()=>{
+  const f=fixture(),p=platform(),calls=[];let blocked=false;
+  const controller=bridge(f,p,{blocked:()=>blocked,onPlay:async()=>{calls.push('host-play');await f.player.play()},
+    onNext:()=>{calls.push('next')},onPrevious:()=>{calls.push('previous')},onStop:()=>{calls.push('stop')},onSkipAd:()=>{calls.push('skip-ad')}});
+  f.player.use(controller.plugin);await flush();
+  p.action('play');await flush();assert.deepEqual(calls,['host-play']);assert.deepEqual(f.calls,['play']);
+  blocked=true;controller.refresh();await flush();
+  assert.equal(p.session.playbackState,'none');assert.equal(p.position.at(-1),null);
+  for(const name of ['play','pause','nexttrack','previoustrack','stop','seekto'])p.action(name,{seekTime:25});
+  p.action('skipad');await flush();assert.deepEqual(calls,['host-play','skip-ad']);assert.deepEqual(f.calls,['play']);
+  blocked=false;controller.refresh();
+  for(const name of ['nexttrack','previoustrack','stop','pause']){p.action(name);await flush()}
+  assert.deepEqual(calls,['host-play','skip-ad','next','previous','stop']);assert.deepEqual(f.calls,['play','pause']);
+  f.player.destroy();
+});
+
+test('seek clamps outside bounds, rejects gaps and invalid details, and uses the latest position',async()=>{
+  const f=fixture(),p=platform(),controller=bridge(f,p,{seekOffset:5});
+  f.player.use(controller.plugin);await flush();
+  p.action('seekforward');await flush();p.action('seekbackward',{seekOffset:3});await flush();
+  assert.deepEqual(f.calls,[['seek',25],['seek',22]]);
+  f.ranges([[10,30],[50,80]]);
+  p.action('seekto',{seekTime:40});await flush();
+  p.action('seekto',{seekTime:200});await flush();
+  p.action('seekbackward',{seekOffset:100});await flush();
+  p.action('seekto',{seekTime:-1});await flush();p.action('seekto',{});await flush();
+  assert.deepEqual(f.calls,[['seek',25],['seek',22],['seek',80],['seek',10]]);
+  f.ranges([]);p.action('seekto',{seekTime:15});await flush();assert.equal(f.calls.length,4);
+  f.player.destroy();
+});
+
+test('minimal and live providers expose only meaningful seek behavior',async()=>{
+  for(const seek of [true,false]){
+    const f=fixture({timeline:false,seek}),p=platform(),controller=bridge(f,p);
+    f.player.use(controller.plugin);await flush();
+    p.action('seekto',{seekTime:150});await flush();
+    assert.deepEqual(f.calls,seek?[['seek',100]]:[]);
+    f.update({duration:Infinity,live:true});await flush();p.action('seekto',{seekTime:40});await flush();
+    assert.deepEqual(f.calls,seek?[['seek',100]]:[]);
+    f.player.destroy();
+  }
+});
+
+test('old reads and asynchronous seek decisions cannot mutate a new source',async()=>{
+  const f=fixture(),p=platform(),controller=bridge(f,p);
+  f.player.use(controller.plugin);await flush();
+  const held=deferred();f.rangeReader(()=>held.promise);
+  p.action('seekto',{seekTime:60});await flush();
+  await f.player.loadSource(source('b'));
+  f.rangeReader(null);held.resolve({buffered:[],seekable:[[0,100]]});await flush();
+  assert.deepEqual(f.calls,['load:b']);
+  const old=deferred();f.reader(()=>old.promise);
+  await f.player.loadSource(source('c'));f.reader(null);await flush();
+  old.resolve({duration:999,currentTime:998,playbackRate:1,paused:false});await flush();
+  assert.equal(p.position.at(-1)?.duration,100);assert.equal(p.session.playbackState,'paused');
+  p.action('seekto',{seekTime:10});await flush();assert.deepEqual(f.calls,['load:b','load:c',['seek',10]]);
+  f.player.destroy();
+});
+
+test('pending host commands are coalesced and invalidated on source changes and teardown',async()=>{
+  const f=fixture(),p=platform(),held=deferred(),contexts=[],errors=[];
+  const controller=bridge(f,p,{onPlay(context){contexts.push(context);return held.promise},onError:error=>errors.push(error)});
+  f.player.use(controller.plugin);
+  p.action('play');p.action('play');await flush();assert.equal(contexts.length,1);
+  const obsolete=p.handlers.get('play');
+  await f.player.loadSource(source('next'));assert.equal(contexts[0].signal.aborted,true);
+  p.action('play');await flush();assert.equal(contexts.length,2);
+  f.player.destroy();assert.equal(contexts[1].signal.aborted,true);
+  obsolete({});held.reject(Error('obsolete callback'));await flush();
+  assert.equal(contexts.length,2);assert.deepEqual(errors,[]);
+});
+
+test('gate changes detach pending seek reads even when the gate reopens',async()=>{
+  const f=fixture(),p=platform(),held=deferred();let blocked=false;
+  const controller=bridge(f,p,{blocked:()=>blocked});f.player.use(controller.plugin);await flush();
+  f.rangeReader(()=>held.promise);p.action('seekto',{seekTime:90});await flush();
+  blocked=true;controller.refresh();blocked=false;controller.refresh();
+  held.resolve({buffered:[],seekable:[[0,100]]});await flush();
+  assert.deepEqual(f.calls,[]);
+  f.rangeReader(null);p.action('seekto',{seekTime:30});await flush();assert.deepEqual(f.calls,[['seek',30]]);
+  f.player.destroy();
+});
+
+test('a session has one owner; unsupported actions and unsupported browser do not affect playback',async()=>{
+  const f=fixture(),other=fixture(),p=platform(['seekto','seekforward']);
+  const first=bridge(f,p),second=bridge(other,p);
+  f.player.use(first.plugin);await flush();
+  assert.ok(first.getRegisteredActions().includes('play'));assert.equal(first.getRegisteredActions().includes('seekto'),false);
+  assert.throws(()=>other.player.use(second.plugin),/already has an owner/);
+  f.player.destroy();
+  other.player.use(second.plugin);p.action('play');await flush();assert.deepEqual(other.calls,['play']);
+  other.player.destroy();
+  const minimal=fixture(),unsupported=createVideoMediaSession(minimal.player,{session:null});
+  assert.equal(unsupported.supported,false);unsupported.setMetadata({title:'No browser'});
+  const off=minimal.player.use(unsupported.plugin);assert.equal(minimal.listeners.size,0);
+  unsupported.refresh();off();minimal.player.destroy();
+});
+
+test('configuration and metadata validate; observer errors do not escape browser callbacks',async()=>{
+  const f=fixture(),p=platform(),errors=[];
+  assert.throws(()=>createVideoMediaSession(null),TypeError);
+  assert.throws(()=>createVideoMediaSession(f.player,{session:{}}),TypeError);
+  assert.throws(()=>bridge(f,p,{seekOffset:0}),RangeError);
+  assert.throws(()=>bridge(f,p,{onNext:null}),TypeError);
+  assert.throws(()=>bridge(f,p,{createMetadata:1}),TypeError);
+  const controller=bridge(f,p,{onPlay:()=>{throw Error('play failed')},onError:error=>{errors.push(error);throw Error('report failed')}});
+  for(const input of [[],{title:1},{artwork:null},{artwork:[{src:''}]},{artwork:[{src:'/a',sizes:2}]}])assert.throws(()=>controller.setMetadata(input),TypeError);
+  f.player.use(controller.plugin);p.action('play');await flush();
+  assert.equal(errors[0].message,'play failed');f.player.destroy();
+});
+
+test('partial platform registration and cleanup failures are isolated; all owned handlers are removed',async()=>{
+  const f=fixture(),p=platform(),errors=[];
+  const set=p.session.setActionHandler;
+  p.session.setActionHandler=(name,fn)=>{
+    if(name==='seekforward'&&fn)throw Error('registration failed');
+    set(name,fn);
+    if(name==='play'&&fn===null)throw Error('removal failed');
+  };
+  const controller=bridge(f,p,{onError:error=>errors.push(error)});
+  const off=f.player.use(controller.plugin);await flush();
+  assert.equal(errors[0].message,'registration failed');
+  assert.throws(off,AggregateError);assert.equal(p.handlers.size,0);
+  assert.equal(p.session.metadata,null);assert.equal(f.listeners.size,0);
+  f.player.destroy();
+});

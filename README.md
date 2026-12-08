@@ -532,3 +532,22 @@ Volume, mute, rate, audio, captions/subtitles and quality are stored independent
 
 
 The native view exposes `onPreferenceChanged: field => preferences.capture(player, { fields: [field] })` (use an async callback that resolves to void in TypeScript). It calls this hook only after an acknowledged user settings command for the current media generation, including keyboard mute; failed commands do not persist a preference. The series demo stores viewer settings locally and applies them before the first ad-aware start of each source, after metadata is ready. This is an explicit host integration, not automatic persistence by the core.
+
+
+## System media controls
+
+```js
+import { createVideoMediaSession } from '@shelamkoff/video/media-session';
+
+const systemMedia = createVideoMediaSession(player, {
+  onPlay: () => ads.play(),
+  blocked: () => ads.getState().busy || recovery.getState().busy,
+  async onNext() { await series.nextEpisode(); },
+  async onPrevious() { await series.previousEpisode(); },
+  async onSkipAd() { await ads.skip(); }
+});
+systemMedia.setMetadata({title: 'Episode 1', album: 'Series', artwork: [{src: '/poster.jpg'}]});
+const removeSystemMedia = player.use(systemMedia.plugin);
+```
+
+The optional bridge registers supported system media actions, publishes metadata and valid VOD position, and follows the current source/provider. Set metadata after accepted content selection; logical content changes clear old metadata, technical reloads retain it. Call `refresh()` when external ownership gates change. Content actions are suppressed while blocked; ad skip is a separate explicit host command. Only one library owner may use the document's MediaSession at a time; remove the plugin before handing it to another player. Unsupported APIs/actions degrade gracefully. The bridge cannot control OS defaults outside its registered handlers. Browser/OS support and actual hardware controls vary.

@@ -205,3 +205,10 @@ import {createPlaybackRecovery} from '@shelamkoff/video/recovery';
 const autoRecovery=createPlaybackRecovery(stablePlayer,{playlist:mixedPlaylist,timeoutMs:10000,maxRecoveries:2,shouldRecover:error=>error.fatal===true});
 const removeRecovery=stablePlayer.use(autoRecovery.plugin);
 autoRecovery.getState();autoRecovery.cancel();removeRecovery();
+
+import {createVideoMediaSession} from '@shelamkoff/video/media-session';
+const systemMedia=createVideoMediaSession(sourcePlayer,{onPlay:()=>adController.play(),blocked:()=>adController.getState().busy,
+  async onNext(){await serial.nextEpisode()},async onSkipAd(){await adController.skip()}});
+systemMedia.setMetadata({title:'Episode',artwork:[{src:'/poster.jpg',sizes:'640x360'}]});
+const removeSystemMedia=sourcePlayer.use(systemMedia.plugin);
+systemMedia.refresh();removeSystemMedia();

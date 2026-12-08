@@ -131,6 +131,10 @@
     "./recovery": {
       "types": "./types/recovery.d.ts",
       "import": "./src/recovery.js"
+    },
+    "./media-session": {
+      "types": "./types/media-session.d.ts",
+      "import": "./src/media-session.js"
     }
   },
   "files": [
