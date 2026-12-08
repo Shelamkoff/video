@@ -24,9 +24,10 @@ jobs:
           mkdir -p _site
           cp index.html demo.css demo.js .nojekyll _site/
           cp -r src _site/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+          include-hidden-files: true
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
