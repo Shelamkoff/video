@@ -25,7 +25,7 @@ export class NoVideoSourceError extends Error {
 export function createVideoSessionManager({openSource,onError=error=>console.error(error),baseURL}={}){
   if(typeof openSource!=='function'||typeof onError!=='function')throw new TypeError('Expected a source opener and error callback');
   const listeners=new Set(),errorListeners=new Set(),commands=new Map();
-  let active=null,opening=null,closed=false,poisoned=null,closing=null;
+  let active=null,opening=null,closed=false,poisoned=null,closing=null,destroying=false,controllerFailure=null;
   let player;
   function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Error observers do not own resources. */}}
   function emit(set,value){
@@ -114,10 +114,10 @@ export function createVideoSessionManager({openSource,onError=error=>console.err
   function shutdown(){
     if(closing)return closing;
     closed=true;
-    const pending=opening?.promise;
-    opening?.controller.abort(aborted());
+    const pending=opening?.promise,controller=opening?.controller;
     const previous=active;active=null;
     listeners.clear();errorListeners.clear();
+    // Publish the close promise before abort dispatch can reenter destroy().
     closing=Promise.resolve().then(async()=>{
       const failures=[];
       if(pending){
@@ -126,9 +126,11 @@ export function createVideoSessionManager({openSource,onError=error=>console.err
       if(previous){
         try{await dispose(previous)}catch(error){failures.push(error)}
       }
+      if(controllerFailure)failures.unshift(controllerFailure);
       if(failures.length)throw new AggregateError(failures,'Video session manager cleanup failed');
     });
     closing.catch(report);
+    controller?.abort(aborted());
     return closing;
   }
   const provider={
@@ -148,14 +150,17 @@ export function createVideoSessionManager({openSource,onError=error=>console.err
   return Object.freeze({
     player,
     get source(){return active?.session.source??null},
-    open(input){return player.loadSource(resolveVideoSource(input,{baseURL}))},
+    async open(input){return player.loadSource(resolveVideoSource(input,{baseURL}))},
     destroy(){
       if(closing)return closing;
+      // Plugin cleanup can reenter destruction. Do not start a second
+      // teardown, but expose the same eventual manager close.
+      if(destroying||player.destroyed)return shutdown();
+      destroying=true;
       try{player.destroy()}catch(error){
         if(!player.destroyed)return Promise.reject(error);
-        const cleanup=shutdown();
-        return cleanup.then(()=>{throw error},failure=>{throw new AggregateError([error,failure],'Video manager destruction failed')});
-      }
+        controllerFailure=error;
+      }finally{destroying=false}
       return shutdown();
     }
   });

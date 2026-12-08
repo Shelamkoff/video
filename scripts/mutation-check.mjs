@@ -10,8 +10,8 @@ const mutants=[
   [
     "source load lock",
     "src/index.js",
-    "      if(loadingSource)throw new SourceLoadInProgressError();\n      if(!capabilities.source)",
-    "      if(loadingSource)return;\n      if(!capabilities.source)",
+    "      if(loadingSource)throw new SourceLoadInProgressError();\n      if(!getCapabilities().source)",
+    "      if(loadingSource)return;\n      if(!getCapabilities().source)",
     "test/source.test.js"
   ],
   [

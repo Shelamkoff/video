@@ -118,3 +118,61 @@ test('real HLS live playlist exposes live state and seeks to the engine sync pos
   await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(target,0);
   await page.evaluate(()=>{window.liveTest.player.destroy();window.liveTest.engine.destroy()});
 });
+
+
+test('stable session manager switches a mixed playlist across native, HLS and DASH engines',async({page})=>{
+  test.setTimeout(90000);
+  await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});
+  await page.addScriptTag({url:'/node_modules/shaka-player/dist/shaka-player.compiled.js'});
+  await page.evaluate(async()=>{
+    window.shaka.polyfill.installAll();
+    const {createVideoSessionManager,createBrowserSessionOpener}=await import('/src/session.js');
+    const {createHlsSourceFactory,createShakaSourceFactory}=await import('/src/browser.js');
+    const {createVideoPlaylist}=await import('/src/playlist.js');
+    const container=document.createElement('div');container.id='mixed-sources';
+    const unrelated=document.createElement('span');unrelated.id='unrelated-session-node';container.append(unrelated);document.body.append(container);
+    const openSource=createBrowserSessionOpener(container,{
+      configureVideo(video){video.muted=true;video.width=480;video.height=270},
+      createFactories(){return {hls:createHlsSourceFactory(window.Hls,{enableWorker:false}),shaka:createShakaSourceFactory(window.shaka.Player)}}
+    });
+    const manager=createVideoSessionManager({openSource}),player=manager.player;
+    const list=createVideoPlaylist(player,[
+      {id:'native',source:{kind:'native',src:'/test-media/sintel/trailer.mp4'}},
+      {id:'hls',source:{kind:'hls',src:'/.test-media/hls/master.m3u8'}},
+      {id:'dash',source:{kind:'shaka',src:'/.test-media/dash/index.mpd'}}
+    ]);
+    const evidence={installed:0,removed:0,notices:0};
+    player.use({id:'mixed-test',setup({player:owner,onCleanup}){
+      if(owner!==player)throw Error('unstable player identity');
+      evidence.installed++;onCleanup(()=>{evidence.removed++});
+      onCleanup(owner.subscribe(()=>{evidence.notices++}));
+    }});
+    window.mixed={manager,player,list,evidence,old:[]};
+  });
+  const video=page.locator('#mixed-sources .vp-session-surface > video');
+  for(const [index,kind] of ['native','hls','shaka'].entries()){
+    const snapshot=await page.evaluate(async()=>{
+      const m=window.mixed;
+      const previous=document.querySelector('#mixed-sources video');
+      if(previous)m.old.push(previous);
+      await m.list.next();
+      return {same:m.manager.player===m.player,kind:m.manager.source.kind,revision:m.player.sourceRevision,quality:m.player.capabilities.qualities};
+    });
+    expect(snapshot).toEqual({same:true,kind,revision:index+1,quality:kind!=='native'});
+    await expect(video).toHaveCount(1);
+    await expect.poll(()=>video.evaluate(el=>el.readyState),{timeout:20000}).toBeGreaterThanOrEqual(2);
+    await page.evaluate(()=>window.mixed.player.play());
+    await expect.poll(()=>video.evaluate(el=>el.currentTime),{timeout:15000}).toBeGreaterThan(.1);
+    await page.evaluate(()=>window.mixed.player.pause());
+    expect(await video.evaluate(el=>el.paused)).toBe(true);
+    expect(await page.evaluate(()=>window.mixed.old.every(el=>!el.isConnected&&el.paused&&!el.hasAttribute('src')))).toBe(true);
+  }
+  const result=await page.evaluate(async()=>{
+    const m=window.mixed;
+    m.list.destroy();await m.manager.destroy();
+    return {evidence:m.evidence,destroyed:m.player.destroyed,source:m.manager.source};
+  });
+  expect(result.evidence.installed).toBe(1);expect(result.evidence.removed).toBe(1);expect(result.evidence.notices).toBeGreaterThan(0);
+  expect(result.destroyed).toBe(true);expect(result.source).toBeNull();
+  await expect(video).toHaveCount(0);await expect(page.locator('#unrelated-session-node')).toHaveCount(1);
+});

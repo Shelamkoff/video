@@ -151,3 +151,35 @@ test('outer player destruction initiates asynchronous session cleanup',async()=>
   await flush();assert.equal(settled,false);gate.resolve();await closing;
   assert.deepEqual(log,['close:a']);
 });
+
+
+test('reentrant abort and plugin cleanup share the manager destruction promise',async()=>{
+  const wait=deferred(),log=[];let reentered;
+  const manager=createVideoSessionManager({async openSource(request,signal){
+    signal.addEventListener('abort',()=>{reentered=manager.destroy()},{once:true});
+    await wait.promise;return resources(request,log).session;
+  }});
+  const opening=manager.open(source('native','a')),rejected=assert.rejects(opening,{name:'AbortError'});
+  await flush();const closing=manager.destroy();
+  assert.equal(reentered,closing);assert.equal(manager.destroy(),closing);
+  wait.resolve();await rejected;await closing;
+  assert.deepEqual(log,['close:a']);
+  const second=createVideoSessionManager({openSource:request=>resources(request,[]).session,onError:()=>{}});
+  let nested;
+  second.player.use({id:'reenter',setup({onCleanup}){onCleanup(()=>{nested=second.destroy();throw Error('plugin cleanup failed')})}});
+  const failure=second.destroy();
+  assert.equal(nested,failure);assert.equal(second.destroy(),failure);
+  await assert.rejects(failure,AggregateError);
+});
+
+test('URL validation rejects asynchronously and late rejected observations cannot contaminate a replacement',async()=>{
+  const hold=deferred(),log=[];
+  const manager=createVideoSessionManager({openSource(request){return resources(request,log,{read:request.src==='a'?()=>hold.promise:undefined}).session}});
+  await assert.rejects(manager.open('javascript:alert(1)'),TypeError);
+  await manager.open(source('native','a'));
+  const reading=manager.player.getState();
+  await manager.open(source('native','b'));
+  hold.reject(Error('old provider failed'));
+  assert.equal((await reading).duration,null);
+  await manager.destroy();
+});
