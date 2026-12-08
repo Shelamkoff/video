@@ -1,6 +1,7 @@
 import { createVideoChapters, observeNativeChapters } from './chapters.js';
 
 const mounted = new WeakSet();
+const buttonIcons = new WeakMap();
 let nextMenuId = 0;
 function menuId(document) {
   let id;
@@ -25,6 +26,7 @@ function setIcon(button, name, label) {
   button.innerHTML = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor">' + icons[name] + '</svg>';
   button.setAttribute('aria-label', label);
   button.title = label;
+  buttonIcons.set(button,name);
 }
 
 function formatTime(seconds) {
@@ -44,7 +46,7 @@ function setAttribute(element,name,value) {
 }
 
 function setLabel(button, icon, label) {
-  if (button.getAttribute('aria-label') !== label) setIcon(button, icon, label);
+  if (buttonIcons.get(button)!==icon || button.getAttribute('aria-label')!==label) setIcon(button, icon, label);
 }
 
 function clamp(value, min, max) {

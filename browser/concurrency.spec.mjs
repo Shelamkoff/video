@@ -85,7 +85,31 @@ test('32 simultaneous views coalesce 32000 invalidations, isolate controls and r
   expect(after.memory.documents).toBeLessThanOrEqual(baseline.memory.documents+1);
   expect(after.memory.nodes).toBeLessThanOrEqual(baseline.memory.nodes+96);
   expect(after.memory.jsEventListeners).toBeLessThanOrEqual(baseline.memory.jsEventListeners+12);
-  console.log('multi-view evidence',JSON.stringify({views:32,invalidations:32000,reads:result.reads.reduce((a,b)=>a+b,0),elapsedMs:result.elapsed,baseline,closed,opened,after}));
+  const subsequent=[];
+  // Repeated batches expose cumulative retention which a single teardown
+  // measurement cannot distinguish from browser initialization overhead.
+  for(let batch=0;batch<4;batch++){
+    await page.evaluate(async()=>{
+      const {instances,mount,settle}=window.multiView;
+      for(let i=0;i<32;i++)instances.push(mount(i));
+      await settle();
+      for(const f of instances)f.root.querySelector('[data-vp=settings]').click();
+      await settle();
+      for(const f of instances.splice(0)){
+        f.destroy();
+        if(f.listeners.size||!f.video.controls||f.root.hasAttribute('role'))throw Error('Resources not restored');
+      }
+      await settle();
+    });
+    const sample=await evidence();
+    subsequent.push(sample);
+    expect(sample.pointerdown).toBe(baseline.pointerdown);
+    expect(sample.memory.jsEventListeners).toBeLessThanOrEqual(baseline.memory.jsEventListeners+12);
+    expect(sample.memory.documents).toBeLessThanOrEqual(baseline.memory.documents+1);
+    expect(sample.memory.nodes).toBeLessThanOrEqual(baseline.memory.nodes+96);
+  }
+  expect(subsequent.at(-1).memory.nodes).toBeLessThanOrEqual(after.memory.nodes+32);
+  console.log('multi-view evidence',JSON.stringify({views:32,batches:5,invalidations:32000,reads:result.reads.reduce((a,b)=>a+b,0),elapsedMs:result.elapsed,baseline,closed,opened,after,subsequent}));
   await session.detach();
 });
 

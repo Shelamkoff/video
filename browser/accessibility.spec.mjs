@@ -81,3 +81,17 @@ test('automated WCAG checks of the mounted control surface',async({page})=>{
   });
   expect(violations).toEqual([]);
 });
+
+test('volume zero updates the mute icon even when its action label is unchanged',async({page})=>{
+  const root=page.locator('#accessible-0');
+  const mute=root.getByRole('button',{name:'Mute',exact:true});
+  const volume=root.getByRole('slider',{name:'Volume'});
+  const original=await mute.locator('svg').innerHTML();
+  await page.evaluate(()=>window.accessibilityTest[0].player.setVolume(0));
+  await expect(volume).toHaveAttribute('aria-valuetext','0%');
+  const silent=await mute.locator('svg').innerHTML();
+  expect(silent).not.toBe(original);
+  await page.evaluate(()=>window.accessibilityTest[0].player.setVolume(.5));
+  await expect(volume).toHaveAttribute('aria-valuetext','50%');
+  expect(await mute.locator('svg').innerHTML()).toBe(original);
+});
