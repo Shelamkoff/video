@@ -1,7 +1,10 @@
+import type { VideoThumbnails } from './thumbnails.js';
 import type { VideoChapter } from './chapters.js';
 import type { VideoPlayer } from './index.js';
 export interface VideoMetadata {
   readonly chapters?: readonly VideoChapter[];
+  /** Optional image index, preferred over a second video preview. */
+  readonly thumbnails?: VideoThumbnails | null;
   readonly title?: string;
   readonly subtitle?: string;
   /** A progressive video URL matching the current source, or null. */

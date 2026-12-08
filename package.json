@@ -59,6 +59,10 @@
     "./browser": {
       "types": "./types/browser.d.ts",
       "import": "./src/browser.js"
+    },
+    "./thumbnails": {
+      "types": "./types/thumbnails.d.ts",
+      "import": "./src/thumbnails.js"
     }
   },
   "files": [

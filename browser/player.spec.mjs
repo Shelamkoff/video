@@ -207,3 +207,30 @@ test('chapters mark timeline, show preview names, seek by chapter and reset on m
   await expect(root.getByRole('combobox',{name:'Chapter'})).toBeHidden();
   await page.evaluate(()=>{window.chapterTest.view.destroy();window.chapterTest.player.destroy();});
 });
+
+test('WebVTT sprites crop the correct image region without starting another video request',async({page})=>{
+  await page.route('https://images.example/sprite.svg',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="90"><rect width="160" height="90" fill="red"/><rect x="160" width="160" height="90" fill="blue"/></svg>'}));
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const {parseVideoThumbnails}=await import('/src/thumbnails.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.id='sprite-test';video.src=document.querySelector('#media').src;root.append(video);document.querySelector('.demo').append(root);
+    const player=createVideoPlayer(createNativeProvider(video));
+    const thumbnails=parseVideoThumbnails('WEBVTT\n\n00:00.000 --> 00:06.000\nsprite.svg#xywh=0,0,160,90\n\n00:06.000 --> 00:12.000\nsprite.svg#xywh=160,0,160,90',{baseURL:'https://images.example/index.vtt'});
+    const view=mountVideoView(root,player,{video,thumbnails,previewSource:video.src});
+    window.spriteTest={view,player};
+  });
+  const root=page.locator('#sprite-test'),seek=root.getByRole('slider',{name:'Seek'});
+  await expect(seek).toBeEnabled();
+  const box=await seek.boundingBox();
+  await seek.hover({position:{x:box.width*.75,y:box.height/2}});
+  await expect(root.locator('.vp-preview-image')).toBeVisible();
+  await expect.poll(()=>root.locator('.vp-preview-image img').evaluate(img=>img.style.left)).toBe('-100%');
+  expect(await root.locator('.vp-preview video').getAttribute('src')).toBeNull();
+  await seek.hover({position:{x:box.width*.25,y:box.height/2}});
+  await expect.poll(()=>root.locator('.vp-preview-image img').evaluate(img=>img.style.left)).toBe('0%');
+  await page.evaluate(()=>window.spriteTest.view.setMetadata({title:'No sprites'}));
+  await expect(root.locator('.vp-preview-image')).toBeHidden();
+  await page.evaluate(()=>{window.spriteTest.view.destroy();window.spriteTest.player.destroy();});
+});

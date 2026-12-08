@@ -138,6 +138,19 @@ const stopSaving = player.use(resume.plugin);
 
 The optional plugin saves on playback observations at position changes of at least `intervalSeconds` (5 seconds by default), pause or end. It clears completed/near-end positions; the default valid range excludes the first 5 seconds and last 10 seconds. `save()` and `restore()` return the saved/requested time or null; `clear()` removes only this key. Restore is explicit, never automatically rewinds an active viewer, and checks finite duration and available seek ranges. Storage is an injected synchronous Web Storage-like object; failures propagate from explicit operations and go to `onError` during auto-save. A session is tied to `player.sourceRevision`, which advances when a source command begins, including failed provider loads. Direct changes to borrowed video/SDK sources are outside this guard: uninstall before such changes. This is VOD-only and not a cross-device sync service.
 
+## Image previews
+
+```js
+import { parseVideoThumbnails } from '@shelamkoff/video/thumbnails';
+
+const response = await fetch('/previews/index.vtt');
+if (!response.ok) throw new Error('Thumbnail manifest unavailable');
+const thumbnails = parseVideoThumbnails(await response.text(), {baseURL: response.url});
+view.setMetadata({title: 'Movie', thumbnails});
+```
+
+The parser accepts a WebVTT image-thumbnail subset: a cue with one HTTP(S) image URL or a relative URL, optionally ending in `#xywh=x,y,width,height` (pixel sprite regions). Cues are immutable, non-overlapping, half-open intervals; use `thumbnails.at(seconds)` to look up a frame. Gaps display time only. Malformed input, unsupported schemes/fragments, oversized manifests and overlapping cues reject. The view requests images lazily on pointer hover and uses the sprite region without drawing to canvas. When a thumbnail index is supplied, no second preview video is loaded. Clear thumbnails or pass new metadata when changing media. Serve the VTT and images from trusted origins; fetching the VTT is the application's responsibility.
+
 ## Chapters
 
 `createVideoChapters(items)` from `@shelamkoff/video/chapters` returns sorted immutable chapter intervals and `at(seconds)` for a media-time lookup. Each entry has a nonnegative finite `start`, a nonempty `title`, and an optional exclusive `end`. Intervals must not overlap; without an explicit end a chapter extends to the next start (or Infinity for the last entry). Lookup returns null in gaps. Supply the same entries as `chapters` in the view options or `view.setMetadata({ title, chapters })` to show chapter markers, chapter names in seek previews and a chapter selector. The view resets chapters when new metadata omits them. Chapter metadata comes from the application; automatic manifest/WebVTT chapter ingestion is not implemented.

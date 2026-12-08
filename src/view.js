@@ -80,6 +80,7 @@ export function mountVideoView(root, player, options) {
           <div class="vp-markers" data-vp="markers" aria-hidden="true"></div>
           <input type="range" min="0" max="1" step="any" value="0" class="vp-range vp-seek" data-vp="seek" aria-label="Seek" disabled>
           <div class="vp-preview" data-vp="preview" aria-hidden="true" hidden>
+            <div class="vp-preview-image" data-vp="preview-image" hidden><img alt="" decoding="async" data-vp="preview-img"></div>
             <video muted playsinline preload="none" data-vp="preview-video" hidden></video>
             <span data-vp="preview-time"></span>
             <span class="vp-preview-chapter" data-vp="preview-chapter" hidden></span>
@@ -121,6 +122,7 @@ export function mountVideoView(root, player, options) {
   const rate = find('rate'), quality = find('quality'), captions = find('captions'), audio = find('audio');
   const preview = find('preview'), previewVideo = find('preview-video'), previewTime = find('preview-time');
   const timeline = find('timeline');
+  const previewImage = find('preview-image'), previewImg = find('preview-img');
   const markers = find('markers'), chapterSelect = find('chapter'), previewChapter = find('preview-chapter');
   const listen = (target, type, listener) => target.addEventListener(type, listener, { signal: events.signal });
   let active = true;
@@ -137,6 +139,8 @@ export function mountVideoView(root, player, options) {
   let requestedPreview = null;
   let previewSource = null;
   let loadedPreviewSource = null;
+  let thumbnails = null;
+  let activeThumbnail = null;
   let menuRevision = 0;
   let bufferSignature = '';
   let chapterSignature = '';
@@ -231,6 +235,8 @@ export function mountVideoView(root, player, options) {
     requestedPreview = null;
     preview.hidden = true;
     previewVideo.hidden = true;
+    previewImage.hidden = true;
+    activeThumbnail = null;
     window.clearTimeout(previewTimer);
   }
 
@@ -245,6 +251,26 @@ export function mountVideoView(root, player, options) {
     } else {
       previewVideo.hidden = previewVideo.readyState < 2;
     }
+  }
+
+  function renderThumbnail() {
+    const item = activeThumbnail;
+    if (!active || !item || requestedPreview === null || !previewImg.complete || !previewImg.naturalWidth) {
+      previewImage.hidden = true;
+      return;
+    }
+    const width = previewImg.naturalWidth, height = previewImg.naturalHeight;
+    const region = item.region ?? {x:0,y:0,width,height};
+    if (region.x + region.width > width || region.y + region.height > height) {
+      previewImage.hidden = true;
+      return;
+    }
+    previewImage.style.aspectRatio = region.width + ' / ' + region.height;
+    previewImg.style.width = width / region.width * 100 + '%';
+    previewImg.style.height = height / region.height * 100 + '%';
+    previewImg.style.left = -region.x / region.width * 100 + '%';
+    previewImg.style.top = -region.y / region.height * 100 + '%';
+    previewImage.hidden = false;
   }
 
   function showPreview(event) {
@@ -262,6 +288,17 @@ export function mountVideoView(root, player, options) {
     preview.style.setProperty('--vp-preview-x', (fraction * 100) + '%');
     const width = Math.min(preview.offsetWidth, box.width);
     preview.style.left = clamp(fraction * box.width, width / 2, box.width - width / 2) + 'px';
+    if (thumbnails) {
+      previewVideo.hidden = true;
+      const item = thumbnails.at(time);
+      if (!item) { activeThumbnail = null; previewImage.hidden = true; return; }
+      activeThumbnail = item;
+      if (previewImg.getAttribute('src') !== item.url) {
+        previewImage.hidden = true;
+        previewImg.src = item.url;
+      } else renderThumbnail();
+      return;
+    }
     if (!previewSource) return;
     if (loadedPreviewSource !== previewSource) {
       loadedPreviewSource = previewSource;
@@ -386,9 +423,17 @@ export function mountVideoView(root, player, options) {
     }
   }
 
-  function setMetadata({ title = '', subtitle = '', previewSource: source = null, chapters: chapterEntries = [] } = {}) {
+  function setMetadata({ title = '', subtitle = '', previewSource: source = null, thumbnails: thumbnailIndex = null, chapters: chapterEntries = [] } = {}) {
     if (!active) throw new Error('Video view has been destroyed');
-    chapters = createVideoChapters(chapterEntries);
+    if (thumbnailIndex !== null && typeof thumbnailIndex?.at !== 'function') throw new TypeError('Invalid thumbnail index');
+    const nextChapters = createVideoChapters(chapterEntries);
+    if (thumbnails !== thumbnailIndex) {
+      hidePreview();
+      thumbnails = thumbnailIndex;
+      previewImg.removeAttribute('src');
+    }
+    if (thumbnails) source = null;
+    chapters = nextChapters;
     chapterSignature = '';
     find('title').textContent = title;
     find('subtitle').textContent = subtitle;
@@ -421,6 +466,7 @@ export function mountVideoView(root, player, options) {
     events.abort();
     clearHide();
     hidePreview();
+    previewImg.removeAttribute('src');
     previewVideo.removeAttribute('src');
     previewVideo.load();
     layer.remove();
@@ -495,6 +541,8 @@ export function mountVideoView(root, player, options) {
   listen(seek, 'blur', cancelScrub);
   listen(timeline, 'pointermove', showPreview);
   listen(timeline, 'pointerleave', hidePreview);
+  listen(previewImg, 'load', renderThumbnail);
+  listen(previewImg, 'error', () => { previewImage.hidden = true; });
   listen(previewVideo, 'loadedmetadata', updatePreviewFrame);
   listen(previewVideo, 'loadeddata', updatePreviewFrame);
   listen(previewVideo, 'seeked', updatePreviewFrame);

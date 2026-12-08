@@ -99,3 +99,6 @@
 .vp-player .vp-markers { position:absolute; inset:0; pointer-events:none; }
 .vp-player .vp-markers span { position:absolute; top:50%; transform:translate(-50%,-50%); height:7px; width:2px; border-radius:1px; background:var(--vp-accent); box-shadow:0 0 0 1px #0006; }
 .vp-player .vp-preview-chapter { display:block; font-size:11px; line-height:1.35; overflow-wrap:anywhere; }
+
+.vp-player .vp-preview-image { width:100%; overflow:hidden; position:relative; border:1px solid #ffffff80; border-radius:9px; margin-bottom:5px; background:#14141b; }
+.vp-player .vp-preview-image img { position:absolute; display:block; max-width:none; max-height:none; object-fit:fill; }

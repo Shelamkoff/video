@@ -74,3 +74,7 @@ import { resolveVideoSource, openVideoSource } from '@shelamkoff/video/browser';
 const resolvedSource = resolveVideoSource('/film.mp4');
 const openedSession = await openVideoSource(resolvedSource, {video});
 await openedSession.destroy();
+
+import { parseVideoThumbnails } from '@shelamkoff/video/thumbnails';
+const thumbs = parseVideoThumbnails('WEBVTT\n\n',{baseURL:'https://example.com/preview.vtt'});
+const thumbUrl: string | undefined = thumbs.at(1)?.url;
