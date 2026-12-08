@@ -465,8 +465,8 @@ const mutants=[
   [
     "playlist pre-admission rejection preserves selection",
     "src/playlist.js",
-    "if (player.sourceRevision !== previousSourceRevision) currentIndex = null;",
-    "currentIndex = null;",
+    "if (player.sourceRevision !== previousSourceRevision) { currentIndex = null; currentSourceRevision = null; }",
+    "{ currentIndex = null; currentSourceRevision = null; }",
     "test/playlist.test.js"
   ],
   [

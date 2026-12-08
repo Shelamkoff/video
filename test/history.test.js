@@ -145,3 +145,58 @@ test('playlist snapshots preserve the source identity across successful and refu
   assert.equal(f.playlist.getState().currentSourceRevision,3);
   hold.resolve();f.destroy();
 });
+
+
+test('history options and invalid clock are rejected without persisting malformed records',async()=>{
+  const f=fixture();
+  const options={key:'new',storage:f.storage};
+  assert.throws(()=>createVideoHistory(null,f.playlist,options),TypeError);
+  assert.throws(()=>createVideoHistory(f.player,null,options),TypeError);
+  for(const key of [null,'','  '])assert.throws(()=>createVideoHistory(f.player,f.playlist,{...options,key}),TypeError);
+  for(const storage of [null,{}, {getItem(){},setItem(){}}])assert.throws(()=>createVideoHistory(f.player,f.playlist,{...options,storage}),TypeError);
+  for(const intervalSeconds of [0,-1,Infinity,NaN])assert.throws(()=>createVideoHistory(f.player,f.playlist,{...options,intervalSeconds}),RangeError);
+  for(const name of ['now','blocked','onChange','onError'])assert.throws(()=>createVideoHistory(f.player,f.playlist,{...options,[name]:null}),TypeError);
+  const history=createVideoHistory(f.player,f.playlist,{...options,now:()=>NaN});
+  assert.equal(await history.save(),null);
+  const other=fixture();
+  assert.throws(()=>other.player.use(history.plugin),/different player/);
+  f.off();const off=f.player.use(history.plugin);
+  f.update({currentTime:20});
+  await assert.rejects(history.save(),RangeError);
+  assert.equal(history.get('a'),null);
+  off();other.destroy();f.destroy();
+});
+
+test('same-position saves do not rewrite storage and oversized or invalid records are ignored',async()=>{
+  const f=fixture();
+  f.update({currentTime:25});const first=await f.history.save();
+  assert.deepEqual(await f.history.save(),first);assert.equal(f.writes.length,1);
+  for(const raw of ['x'.repeat(2049),JSON.stringify({position:0,duration:100,completed:false,updatedAt:1}),JSON.stringify({position:10,duration:100,completed:false,updatedAt:-1})]){
+    f.values.set(key('b'),raw);assert.equal(f.history.get('b'),null);
+  }
+  f.update({currentTime:100,ended:false});assert.equal(await f.history.save(),null);
+  f.destroy();
+});
+
+test('history observer rejection cannot prevent successful writes',async()=>{
+  const failure=Error('observer failed'),errors=[];
+  const f=fixture({onChange:()=>Promise.reject(failure),onError:error=>{errors.push(error);throw Error('report failed')}});
+  f.update({currentTime:25});assert.equal((await f.history.save()).position,25);
+  await flush();assert.deepEqual(errors,[failure]);
+  assert.equal(f.history.get('a').position,25);
+  f.destroy();
+});
+
+test('history can restore with a minimal provider, and empty playlists have no continuation',async()=>{
+  const values=new Map(),seeks=[];
+  const storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};
+  const player=createVideoPlayer({getState:()=>({duration:100,currentTime:20,paused:true}),subscribe:()=>()=>{},play(){},pause(){},seek:value=>seeks.push(value),loadSource(){}});
+  const empty=createVideoPlaylist(player,[]);
+  const emptyHistory=createVideoHistory(player,empty,{key:'show',storage});
+  assert.equal(emptyHistory.getContinueItem(),null);empty.destroy();
+  const list=createVideoPlaylist(player,[{id:'a',source:{kind:'custom',src:'a'}}],{initialIndex:0});
+  const history=createVideoHistory(player,list,{key:'show',storage});
+  const off=player.use(history.plugin);await history.save();
+  assert.equal(await history.restore(),20);assert.deepEqual(seeks,[20]);
+  off();list.destroy();player.destroy();
+});

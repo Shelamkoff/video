@@ -77,6 +77,7 @@ test('load failure clears uncertain selection; playback failure preserves accept
   const list=createVideoPlaylist(player,items,{initialIndex:0});
   await assert.rejects(list.select(1),/load failed/);
   assert.equal(list.getState().currentIndex,null);
+  assert.equal(list.getState().currentSourceRevision,null);
   await assert.rejects(list.select(2,{play:true}),/autoplay blocked/);
   assert.equal(list.getState().currentIndex,2);
   assert.deepEqual(calls,['b','c']);
@@ -175,6 +176,7 @@ test('playlist retains its confirmed selection when a source command barrier ref
   assert.deepEqual(calls,[]);
   assert.equal(playlist.getState().currentIndex,0);
   assert.equal(playlist.getState().current.id,'a');
+  assert.equal(playlist.getState().currentSourceRevision,0);
   assert.equal(playlist.getState().pendingIndex,null);
   assert.equal(player.sourceRevision,0);
   assert.deepEqual(snapshots,[[0,1],[0,null]]);
