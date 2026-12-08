@@ -2,9 +2,14 @@ import {test,expect} from '@playwright/test';
 
 // These are the public examples from the official YouTube IFrame reference
 // and Vimeo Player SDK README, not a local fake or a mocked network response.
+const youtubeId=process.env.VIDEO_TEST_YOUTUBE_ID||'M7lc1UVf-VE';
+if(!/^[A-Za-z0-9_-]{11}$/.test(youtubeId))throw new Error('VIDEO_TEST_YOUTUBE_ID must be an 11-character video ID');
+const vimeoURL=process.env.VIDEO_TEST_VIMEO_URL||'https://player.vimeo.com/video/76979871?h=8272103f6e';
+const vimeoSource=new URL(vimeoURL);
+if(vimeoSource.protocol!=='https:'||!['vimeo.com','www.vimeo.com','player.vimeo.com'].includes(vimeoSource.hostname)||vimeoSource.username||vimeoSource.password||vimeoSource.port)throw new Error('VIDEO_TEST_VIMEO_URL must be a public Vimeo HTTPS video URL');
 const sources={
-  youtube:'https://www.youtube.com/watch?v=M7lc1UVf-VE',
-  vimeo:'https://player.vimeo.com/video/76979871?h=8272103f6e'
+  youtube:'https://www.youtube.com/watch?v='+youtubeId,
+  vimeo:vimeoSource.href
 };
 
 for(const kind of ['youtube','vimeo']){
