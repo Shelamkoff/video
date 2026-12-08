@@ -18,6 +18,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm install --ignore-scripts --no-package-lock
       - run: npm test
+      - run: node scripts/sdk-types-info.mjs
+        if: matrix.node == 24
       - run: npm run typecheck
       - run: npm run test:mutation
         if: matrix.node == 24

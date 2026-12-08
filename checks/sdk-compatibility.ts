@@ -1,5 +1,5 @@
 import Hls from 'hls.js';
-import shaka from 'shaka-player';
+import { shaka } from 'shaka-player';
 import { createHlsProvider } from '@shelamkoff/video/hls';
 import { createShakaProvider } from '@shelamkoff/video/shaka';
 import { createHlsSourceFactory, createShakaSourceFactory } from '@shelamkoff/video/browser';

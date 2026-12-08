@@ -24,7 +24,8 @@ async function serve(req,res){
   if(/^\/test-media\/(?:sintel|bunny)\/poster\.png$/.test(pathname)){
     return send(req,res,200,{'content-type':'image/svg+xml','content-length':Buffer.byteLength(poster)},poster);
   }
-  if(/^\/test-media\/(?:sintel|bunny)\/trailer\.mp4$/.test(pathname))pathname='/.test-media/fixture.mp4';
+  if(pathname==='/test-media/sintel/trailer.mp4')pathname='/.test-media/fixture.mp4';
+  if(pathname==='/test-media/bunny/trailer.mp4')pathname='/.test-media/fixture-bunny.mp4';
   if(pathname==='/index.html'||pathname==='/demo.js'){
     const text=(await readFile(resolve(root,'.'+pathname),'utf8')).replaceAll('https://media.w3.org/2010/05/','/test-media/');
     return send(req,res,200,{'content-type':types[extname(pathname)],'content-length':Buffer.byteLength(text),'cache-control':'no-store'},text);

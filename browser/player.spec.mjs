@@ -326,6 +326,7 @@ test.afterEach(async({page},testInfo)=>{
   const evidence=await page.locator('video').evaluateAll(elements=>elements.map(video=>({
     src:video.currentSrc,readyState:video.readyState,networkState:video.networkState,
     paused:video.paused,ended:video.ended,duration:String(video.duration),currentTime:video.currentTime,
+    seekable:Array.from({length:video.seekable.length},(_,i)=>[video.seekable.start(i),video.seekable.end(i)]),
     error:video.error?{code:video.error.code,message:video.error.message}:null
   }))).catch(()=>[]);
   console.log('media failure evidence',JSON.stringify(evidence));
@@ -358,4 +359,27 @@ test('a permanently pending old source read cannot block rendering the new sourc
     return {timeBeforeOldResolution,timeAfterOldResolution,enabled,extraReads,plays,subscriptions:listeners.size};
   });
   expect(result).toEqual({timeBeforeOldResolution:'0:17',timeAfterOldResolution:'0:17',enabled:true,extraReads:0,plays:0,subscriptions:0});
+});
+
+test('native HTTP clips expose positive metadata duration without the library',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const video=document.createElement('video');video.preload='metadata';video.muted=true;
+    document.body.append(video);
+    const durations=[];
+    for(const src of ['/test-media/sintel/trailer.mp4','/test-media/bunny/trailer.mp4','/test-media/sintel/trailer.mp4']){
+      const loaded=new Promise((resolve,reject)=>{
+        const cleanup=()=>{video.removeEventListener('loadedmetadata',ready);video.removeEventListener('error',failed);clearTimeout(timer)};
+        const ready=()=>{cleanup();resolve(video.duration)};
+        const failed=()=>{cleanup();reject(Error(video.error?.message||'Media loading failed'))};
+        const timer=setTimeout(()=>{cleanup();reject(Error('Native metadata timeout'))},10000);
+        video.addEventListener('loadedmetadata',ready);video.addEventListener('error',failed);
+      });
+      video.src=src;
+      durations.push(await loaded);
+    }
+    video.removeAttribute('src');video.load();video.remove();
+    return durations;
+  });
+  expect(result).toHaveLength(3);
+  for(const duration of result){expect(duration).toBeGreaterThan(11.9);expect(duration).toBeLessThan(12.1)}
 });

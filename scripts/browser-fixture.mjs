@@ -12,8 +12,18 @@ execFileSync('ffmpeg', [
 mkdirSync('.test-media/hls', { recursive: true });
 mkdirSync('.test-media/dash', { recursive: true });
 const ffmpeg = args => execFileSync('ffmpeg', ['-hide_banner','-loglevel','error','-y',...args], {stdio:'inherit'});
-// The same short, deterministic source is encoded once and remuxed into both formats.
-ffmpeg(['-i','.test-media/fixture.webm','-c:v','libx264','-preset','ultrafast','-profile:v','baseline','-pix_fmt','yuv420p','-g','48','-keyint_min','48','-sc_threshold','0','-threads','1','-c:a','aac','-b:a','64k','-movflags','+faststart','.test-media/fixture.mp4']);
+// Encode independent progressive clips directly, rather than inheriting
+// timestamps or edit-list offsets from a prior Opus/WebM transcode.
+function progressive(file,pattern,frequency){
+  ffmpeg(['-f','lavfi','-i',pattern+'=size=480x270:rate=24','-f','lavfi','-i','sine=frequency='+frequency+':sample_rate=48000',
+    '-t','12','-c:v','libx264','-preset','ultrafast','-profile:v','baseline','-pix_fmt','yuv420p','-g','48','-keyint_min','48','-sc_threshold','0','-threads','1',
+    '-c:a','aac','-b:a','64k','-movflags','+faststart',file]);
+  const duration=Number(execFileSync('ffprobe',['-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',file],{encoding:'utf8'}).trim());
+  if(!(duration>11.9&&duration<12.1))throw Error('Invalid test clip duration: '+duration);
+  console.log('Progressive fixture',file,duration);
+}
+progressive('.test-media/fixture.mp4','testsrc2',440);
+progressive('.test-media/fixture-bunny.mp4','smptebars',660);
 ffmpeg(['-i','.test-media/fixture.mp4','-c','copy','-f','hls','-hls_time','2','-hls_playlist_type','vod','-hls_segment_type','fmp4','.test-media/hls/index.m3u8']);
 ffmpeg(['-i','.test-media/fixture.mp4','-c','copy','-f','dash','-seg_duration','2','-use_template','1','-use_timeline','1','-adaptation_sets','id=0,streams=v id=1,streams=a','.test-media/dash/index.mpd']);
 
