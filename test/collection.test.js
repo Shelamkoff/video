@@ -1,0 +1,103 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
+import {createVideoCollection} from '../src/collection.js';
+import {createVideoSeries} from '../src/series.js';
+import {createAutoAdvancePlugin} from '../src/plugins/auto-advance.js';
+import {PlaylistDestroyedError} from '../src/playlist.js';
+
+const item=id=>({id,title:id,source:{kind:'custom',src:id},poster:'/poster/'+id});
+const input=()=>({id:'catalog',groups:[{id:'one',items:[item('a'),item('b')]},{id:'empty',items:[]},{id:'two',items:[item('c')]}]});
+const seriesInput=()=>({id:'show',seasons:[
+  {id:'one',number:1,episodes:[{...item('a'),number:1},{...item('b'),number:2}]},
+  {id:'two',number:2,episodes:[{...item('c'),number:1}]}
+]});
+function fixture(load){
+  const calls=[],listeners=new Set();
+  let ended=false,plays=0;
+  const emit=()=>{for(const listener of listeners)listener()};
+  const player=createVideoPlayer({getState:()=>({ended}),subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener)},
+    play(){plays++},pause(){},loadSource(source){calls.push(source.src);ended=false;emit();return load?.(source)}});
+  return {player,calls,plays:()=>plays,end(){ended=true;emit()}};
+}
+async function flush(){for(let i=0;i<48;i++)await Promise.resolve()}
+
+test('collection adopts existing media and navigates ordered groups, skipping empty groups',async()=>{
+  const f=fixture(),data=input(),list=createVideoCollection(f.player,data,{initialItemId:'a'});
+  data.groups[0].items[0].source.src='changed';
+  assert.equal(list.getState().currentItem.source.src,'a');
+  assert.equal(Object.isFrozen(list.getState().collection.groups[0].items),true);
+  assert.equal(Object.isFrozen(list.getState().currentItem.source),true);
+  assert.deepEqual(f.calls,[]);
+  await list.next();assert.equal(list.getState().currentItem.id,'b');
+  await list.selectGroup('one');assert.deepEqual(f.calls,['b']);
+  await assert.rejects(list.selectGroup('empty'),RangeError);
+  await list.next({play:true});assert.equal(list.getState().currentGroup.id,'two');
+  assert.equal(f.plays(),1);
+  await list.previous();assert.equal(list.getState().currentItem.id,'b');
+  assert.deepEqual(f.calls,['b','c','b']);
+  list.destroy();f.player.destroy();
+});
+
+test('collection projects pending selection, serialized navigation and failed loads',async()=>{
+  let resolve;
+  const wait=new Promise(r=>{resolve=r});
+  const f=fixture(source=>source.src==='b'?wait:source.src==='c'?Promise.reject(Error('load failed')):undefined);
+  const list=createVideoCollection(f.player,input(),{initialItemId:'a'});
+  const snapshots=[];
+  const off=list.subscribe(state=>snapshots.push([state.currentItem?.id,state.pendingItem?.id]));
+  const first=list.next(),second=list.next();
+  assert.equal(list.getState().pendingGroup.id,'one');
+  assert.equal(list.getState().pendingItem.id,'b');
+  const failure=assert.rejects(second,/load failed/);
+  resolve();await first;await failure;
+  assert.equal(list.getState().currentItem,null);
+  assert.equal(list.getState().pendingItem,null);
+  assert.deepEqual(snapshots,[['a','b'],['b',undefined],['b','c'],[undefined,undefined]]);
+  off();list.destroy();f.player.destroy();
+});
+
+test('collection rejects ambiguous identities and invalid selection without loading',async()=>{
+  const f=fixture();
+  const data=input();
+  assert.throws(()=>createVideoCollection(f.player,{...data,groups:[data.groups[0],data.groups[0]]}),TypeError);
+  assert.throws(()=>createVideoCollection(f.player,{...data,groups:[data.groups[0],{id:'new',items:[item('a')]}]}),TypeError);
+  assert.throws(()=>createVideoCollection(f.player,input(),{initialItemId:'unknown'}),RangeError);
+  const list=createVideoCollection(f.player,input());
+  await assert.rejects(list.selectItem('unknown'),RangeError);
+  await assert.rejects(list.selectGroup('unknown'),RangeError);
+  assert.throws(()=>list.subscribe(null),TypeError);
+  assert.deepEqual(f.calls,[]);
+  list.destroy();await assert.rejects(list.next(),PlaylistDestroyedError);
+  f.player.destroy();
+});
+
+test('series supplies season and episode projections and reuses playlist auto-advance',async()=>{
+  const f=fixture(),data=seriesInput(),series=createVideoSeries(f.player,data,{initialItemId:'b'});
+  data.seasons[0].episodes[1].number=99;
+  assert.equal(series.getCurrentEpisode().number,2);
+  assert.equal(series.getCurrentSeason().number,1);
+  assert.equal(Object.isFrozen(series.getState().series.seasons[0].episodes[0]),true);
+  const off=f.player.use(createAutoAdvancePlugin(series,{play:false}));
+  await flush();f.end();await flush();
+  assert.equal(series.getCurrentSeason().number,2);
+  assert.equal(series.getCurrentEpisode().id,'c');
+  assert.deepEqual(f.calls,['c']);
+  off();
+  assert.equal((await series.previousEpisode()).currentEpisode.id,'b');
+  assert.equal((await series.selectSeason('two')).currentEpisode.id,'c');
+  assert.equal((await series.selectEpisode('a')).currentEpisode.id,'a');
+  series.destroy();f.player.destroy();
+});
+
+test('series rejects duplicate season and episode numbers, permits specials season zero',()=>{
+  const f=fixture(),data=seriesInput();
+  assert.throws(()=>createVideoSeries(f.player,{...data,seasons:[...data.seasons,{id:'three',number:1,episodes:[]}]}),TypeError);
+  data.seasons[0].episodes[1].number=1;
+  assert.throws(()=>createVideoSeries(f.player,data),TypeError);
+  data.seasons[0].episodes[1].number=0;
+  assert.throws(()=>createVideoSeries(f.player,data),RangeError);
+  const list=createVideoSeries(f.player,{id:'specials',seasons:[{id:'specials',number:0,episodes:[]}]});
+  assert.equal(list.getState().series.seasons[0].number,0);
+  list.destroy();f.player.destroy();
+});

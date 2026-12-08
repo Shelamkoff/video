@@ -79,6 +79,14 @@
     "./cast": {
       "types": "./types/cast.d.ts",
       "import": "./src/cast.js"
+    },
+    "./collection": {
+      "types": "./types/collection.d.ts",
+      "import": "./src/collection.js"
+    },
+    "./series": {
+      "types": "./types/series.d.ts",
+      "import": "./src/series.js"
     }
   },
   "files": [

@@ -141,6 +141,34 @@ await playlist.next({ play: true });
 
 The demo uses the playlist and the optional auto-advance plugin. The playlist borrows a source-capable player and serializes its navigation commands (up to 32 waiting requests). Items and snapshots are immutable. By default no item is selected; `initialIndex` adopts a source the caller already loaded. `repeat` wraps navigation, and `select(index)`, `next()`, `previous()` return snapshots after acceptance of the source and optional playback request. A boundary or reselect is a no-op (reselect can still request play). `subscribe(listener)` delivers changed selection/pending snapshots; returns an unsubscriber; observer exceptions are sent to `onListenerError` (defaults to console.error). `getState()` reads the current snapshot including `currentIndex`, `pendingIndex`, `current`, `canNext`, `canPrevious`, and `revision`. Pass `expectedRevision` in navigation options to make a queued command a no-op if another source load has begun in the meantime. A source load rejected before admission preserves the confirmed selection; a provider load rejected after admission clears the uncertain selection. Rejected playback does not undo an accepted source. Autoplay and user activation restrictions remain in effect. Do not issue direct source loads while the playlist owns selection. `destroy()` rejects active/queued navigation waits and prevents late notifications or follow-up playback, but does not cancel an already accepted provider load or destroy the player. For optional auto-advance, install `createAutoAdvancePlugin(playlist, { play: true, onError })` from `@shelamkoff/video/plugins/auto-advance` (or `./src/plugins/auto-advance.js` in a checkout) with `player.use(...)`. The plugin observes end transitions only after seeing a non-ended, non-loading, non-seeking observation which is not explicitly paused. Confirmed live streams do not advance. Stale asynchronous reads from previous selections are detached, so even a pending SDK promise cannot block observations of a new selection. It advances once per observed end, respects playlist wrapping, and does not retry failed playback automatically. The provider must report end state reliably; source acceptance itself does not prove readiness. Uninstall it before destroying its playlist.
 
+
+## Media collections and series
+
+Use `createVideoCollection(player, {id, groups})` from `@shelamkoff/video/collection` for ordered groups of playable items. A collection owns an internal playlist and exposes the same serialized navigation API, plus `selectGroup(id)` and `selectItem(id)`. Empty groups are visible in metadata but skipped during sequential navigation. The currently selected item is retained when selecting its group again.
+
+```js
+import { createVideoSeries } from '@shelamkoff/video/series';
+
+const series = createVideoSeries(player, {
+  id: 'show',
+  seasons: [
+    { id: 's1', number: 1, episodes: [
+      { id: 's1e1', number: 1, title: 'Pilot',
+        source: { kind: 'native', src: '/s1e1.mp4' } }
+    ] },
+    { id: 's2', number: 2, episodes: [
+      { id: 's2e1', number: 1,
+        source: { kind: 'native', src: '/s2e1.mp4' } }
+    ] }
+  ]
+});
+await series.selectSeason('s1');
+await series.nextEpisode({ play: true });
+series.destroy();
+```
+
+Season and episode order follows input order; IDs are unique, season numbers are unique, and episode numbers are unique within each season. Season zero may represent specials. State includes immutable catalog, current and pending season/episode, and the flat playlist revision. `initialItemId` adopts a source already loaded. Existing auto-advance accepts either collection or series. Both borrow the player and require compatible source kinds. Catalog updates, multiple providers per item, remote progress storage and a rendered catalog selector are not part of this initial API.
+
 ## Live and DVR
 
 `getState().live` distinguishes confirmed live content from known VOD (`false`) and unknown status (`null`). It is independent of numeric duration. HLS uses playlist details, Shaka uses its live classification, Cast uses the receiver stream type, and native playback recognizes unbounded duration. YouTube does not provide a reliable live flag through the IFrame API, so finite elapsed duration is not treated as proof of VOD. `goLive()` requests the provider's current live target when `capabilities.goLive` is true; it rejects for unavailable or non-live streams. HLS uses the SDK's live sync position, Shaka delegates to `goToLive` (or its seek range), and native playback seeks to its latest available range end. The view displays LIVE and limits DVR seeking to the latest available range instead of assuming a zero-based timeline. The resume plugin refuses confirmed live content; when classification is unknown, the application must use it only for known VOD.

@@ -98,3 +98,15 @@ const conflict = new SourceCommandInProgressError(['seek']);
 const operation: string | undefined = conflict.operations[0];
 // @ts-expect-error Conflict operations are immutable.
 conflict.operations.push('play');
+
+import {createVideoCollection} from '@shelamkoff/video/collection';
+import {createVideoSeries} from '@shelamkoff/video/series';
+const catalog = createVideoCollection(sourcePlayer,{id:'course',groups:[{id:'module',items:[{id:'lesson',source:{kind:'native',src:'/lesson.mp4'}}]}]});
+const catalogItem = (await catalog.selectGroup('module')).currentItem;
+const stopCatalogAdvance=sourcePlayer.use(createAutoAdvancePlugin(catalog));
+stopCatalogAdvance();catalog.destroy();
+const serial=createVideoSeries(sourcePlayer,{id:'show',seasons:[{id:'s1',number:1,episodes:[{id:'e1',number:1,source:{kind:'native',src:'/e1.mp4'}}]}]});
+const serialEpisode=(await serial.selectSeason('s1')).currentEpisode;
+const serialNumber: number | undefined=serialEpisode?.number;
+const stopSerialAdvance=sourcePlayer.use(createAutoAdvancePlugin(serial));
+stopSerialAdvance();serial.destroy();
