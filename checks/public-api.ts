@@ -83,3 +83,9 @@ import { createYouTubeSourceFactory, createVimeoSourceFactory, type YouTubeEmbed
 declare const YoutubeConstructor: new(element:HTMLElement,options:YouTubeEmbedConfiguration)=>YouTubePlayer & {destroy():void};
 declare const VimeoConstructor: new(element:HTMLElement,options:VimeoEmbedConfiguration)=>VimeoPlayer & {ready():Promise<void>;destroy():Promise<void>};
 const embedFactories={youtube:createYouTubeSourceFactory(YoutubeConstructor,{container:root}),vimeo:createVimeoSourceFactory(VimeoConstructor,{container:root})};
+
+import { createVideoAnalytics } from '@shelamkoff/video/plugins/analytics';
+const analytics = createVideoAnalytics(sourcePlayer);
+const removeAnalytics = sourcePlayer.use(analytics.plugin);
+const observedSeconds: number = analytics.getMetrics().observedPlayingSeconds;
+removeAnalytics();

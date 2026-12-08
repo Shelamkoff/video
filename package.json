@@ -71,6 +71,10 @@
     "./remote-playback": {
       "types": "./types/remote-playback.d.ts",
       "import": "./src/remote-playback.js"
+    },
+    "./plugins/analytics": {
+      "types": "./types/plugins/analytics.d.ts",
+      "import": "./src/plugins/analytics.js"
     }
   },
   "files": [

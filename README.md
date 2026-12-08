@@ -168,6 +168,19 @@ view.setMetadata({title: 'Movie', thumbnails});
 
 The parser accepts a WebVTT image-thumbnail subset: a cue with one HTTP(S) image URL or a relative URL, optionally ending in `#xywh=x,y,width,height` (pixel sprite regions). Cues are immutable, non-overlapping, half-open intervals; use `thumbnails.at(seconds)` to look up a frame. Gaps display time only. Malformed input, unsupported schemes/fragments, oversized manifests and overlapping cues reject. The view requests images lazily on pointer hover and uses the sprite region without drawing to canvas. When a thumbnail index is supplied, no second preview video is loaded. Clear thumbnails or pass new metadata when changing media. Serve the VTT and images from trusted origins; fetching the VTT is the application's responsibility.
 
+## Playback analytics
+
+```js
+import { createVideoAnalytics } from '@shelamkoff/video/plugins/analytics';
+
+const analytics = createVideoAnalytics(player, { onSnapshot: metrics => console.log(metrics) });
+const remove = player.use(analytics.plugin);
+const metrics = analytics.getMetrics();
+// remove();
+```
+
+Metrics contain the current source revision, sampled phase, position, observed playback/loading/buffering intervals, phase transitions and error severity counts. A source change resets metrics. Durations attribute time to the preceding observed phase and discard observation gaps above `maxGapMs` (default 2000); the optional monotonic `now` clock returns milliseconds. These are local, sampled metrics, not exact frame-rendering, QoE, bandwidth or unique viewing-time measurements. No data is sent anywhere by the library. `onSnapshot` receives immutable observations; `onError` handles observation failures. Removing the plugin stops observations and leaves its last metrics readable.
+
 ## Remote playback
 
 Use `createRemotePlayback(video)` from `@shelamkoff/video/remote-playback` for the browser's route picker, connection state and availability. It uses the standard Remote Playback API or Safari's AirPlay picker if available. `prompt()` must be called in direct response to user interaction; `subscribe(listener)` monitors only while subscribed and returns an unsubscriber; `destroy()` releases monitoring without disconnecting the borrowed media. An unknown availability (`null`) is not a proof of absence. Browser support and actual receiver compatibility vary.
