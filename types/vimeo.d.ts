@@ -2,6 +2,14 @@ import type { VideoProvider } from './index.js';
 /** The documented subset of an initialized Vimeo Player SDK instance. */
 export interface VimeoPlayer {
   getCurrentTime(): Promise<number>;
+  getBuffered?(): Promise<ReadonlyArray<readonly [number, number]>>;
+  getSeekable?(): Promise<ReadonlyArray<readonly [number, number]>>;
+  getFullscreen?(): Promise<boolean>;
+  getPictureInPicture?(): Promise<boolean>;
+  requestFullscreen?(): Promise<void>;
+  exitFullscreen?(): Promise<void>;
+  requestPictureInPicture?(): Promise<void>;
+  exitPictureInPicture?(): Promise<void>;
   getDuration(): Promise<number>;
   getPaused(): Promise<boolean>;
   getEnded(): Promise<boolean>;

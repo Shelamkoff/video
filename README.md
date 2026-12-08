@@ -33,6 +33,8 @@ const vimeo = createVideoPlayer(createVimeoProvider(vimeoSdk));
 
 The YouTube adapter polls observed state only while subscribed (250 ms by default; configure `pollInterval` from 100 to 60000 ms). The native and Vimeo adapters subscribe to media events. Vimeo reads several SDK properties asynchronously, so its snapshots are not atomic. YouTube volume is rounded to a whole percentage and seeking status is unknown; live duration reported by YouTube may represent elapsed stream time. Keep YouTube's native player visible and do not obscure it.
 
+Native fullscreen can target a containing element via `createNativeProvider(video, { fullscreenTarget })`. The target must belong to the same document. Native exit operations do nothing when another element owns the respective display mode. Call display-entry operations in response to a user gesture; browser restrictions still apply. YouTube display modes remain under its native controls.
+
 All three adapters borrow their media element or SDK instance. Destroying the controller removes its subscriptions, but does not stop or remove the borrowed player. The caller manages SDK initialization, autoplay policy, source selection, and SDK destruction.
 
 A custom `VideoProvider` may implement the [public contract](types/index.d.ts). The player owns the supplied adapter; do not share one adapter between controllers.
@@ -48,6 +50,10 @@ A custom `VideoProvider` may implement the [public contract](types/index.d.ts). 
 | `setVolume(volume)`, `setMuted(muted)` | Request volume in [0,1] or a boolean mute state. |
 | `setPlaybackRate(rate)` | Request a positive finite playback rate; the provider decides supported rates. |
 | `capabilities` | Immutable flags indicating optional operations exposed by this adapter, not per-media or browser guarantees. |
+| `getTimeline()` | Frozen buffered and seekable time ranges in seconds; native and Vimeo. |
+| `getDisplayState()` | Observed fullscreen and picture-in-picture status; unknown values are null. |
+| `requestFullscreen()`, `exitFullscreen()` | Request or exit fullscreen when supported. |
+| `requestPictureInPicture()`, `exitPictureInPicture()` | Request or exit picture-in-picture when supported. |
 | `destroy()` | Synchronously unsubscribe and release the adapter; idempotent, including after a cleanup error. |
 
 Commands and state reads reject after destruction. Unsupported optional operations reject with `UnsupportedOperationError`; invalid values reject without calling the provider. Provider errors propagate. Concurrent requests are not serialized or cancelled by the controller; pending requests may settle after destruction. Subscriptions stop delivering after unsubscription or destruction. Listeners should not throw. Adapter authors must implement independent subscriptions and release their owned resources; the controller does not own borrowed media elements or SDK instances unless the adapter contract says otherwise.

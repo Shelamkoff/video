@@ -12,13 +12,17 @@ export function createVideoPlayer(provider) {
     seek:typeof provider.seek==="function",
     volume:typeof provider.setVolume==="function",
     mute:typeof provider.setMuted==="function",
-    playbackRate:typeof provider.setPlaybackRate==="function"
+    playbackRate:typeof provider.setPlaybackRate==="function",
+    timeline:typeof provider.getTimeline==="function",
+    displayState:typeof provider.getDisplayState==="function",
+    fullscreen:typeof provider.requestFullscreen==="function"&&typeof provider.exitFullscreen==="function",
+    pictureInPicture:typeof provider.requestPictureInPicture==="function"&&typeof provider.exitPictureInPicture==="function"
   });
   const assertActive=()=>{if(destroyed)throw new Error("Video player has been destroyed")};
   const invoke=async(name,...args)=>{
     assertActive();
     if(typeof provider[name]!=="function")throw new UnsupportedOperationError(name);
-    await provider[name](...args);
+    return await provider[name](...args);
   };
   const requireNumber=(value,min,max,name)=>{
     if(!Number.isFinite(value)||value<min||value>max)throw new RangeError(`${name} is outside the supported numeric range`);
@@ -34,6 +38,19 @@ export function createVideoPlayer(provider) {
         muted:state.muted,playbackRate:state.playbackRate
       });
     },
+    async getTimeline(){
+      const timeline=await invoke("getTimeline");
+      const copy=ranges=>Object.freeze(ranges.map(([start,end])=>Object.freeze([start,end])));
+      return Object.freeze({buffered:copy(timeline.buffered),seekable:copy(timeline.seekable)});
+    },
+    async getDisplayState(){
+      const state=await invoke("getDisplayState");
+      return Object.freeze({fullscreen:state.fullscreen,pictureInPicture:state.pictureInPicture});
+    },
+    requestFullscreen:()=>invoke("requestFullscreen"),
+    exitFullscreen:()=>invoke("exitFullscreen"),
+    requestPictureInPicture:()=>invoke("requestPictureInPicture"),
+    exitPictureInPicture:()=>invoke("exitPictureInPicture"),
     subscribe(listener){
       assertActive();
       if(typeof listener!=="function")throw new TypeError("Listener must be a function");
