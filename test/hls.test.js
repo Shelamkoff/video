@@ -64,7 +64,12 @@ test("HLS: subtitle updates invalidate observations and old source subtitle ids 
   const before=await p.getTextTracks();
   let count=0;p.subscribe(()=>count++);
   hls.emit("hlsSubtitleTracksUpdated");hls.emit("hlsSubtitleTrackSwitch");equal(count,2);
+  const sourceNotices=[];
+  const unsubscribe=p.subscribe(()=>sourceNotices.push([p.sourceRevision,p.sourceLoading]));
   await p.loadSource({kind:"hls",src:"https://cdn.example/next.m3u8"});
+  equal(count,4);
+  equal(JSON.stringify(sourceNotices),JSON.stringify([[1,true],[1,false]]));
   await rejects(()=>p.setTextTrack(before[0].id),RangeError);
-  p.destroy();hls.emit("hlsSubtitleTrackSwitch");equal(count,2);
+  unsubscribe();
+  p.destroy();hls.emit("hlsSubtitleTrackSwitch");equal(count,4);
 });
