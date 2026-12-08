@@ -20,11 +20,11 @@ function createNativeDisplayFeatures(video,target){
       };
     }
   };
-  if(document&&typeof target.requestFullscreen==="function"&&typeof document.exitFullscreen==="function"){
+  if(document&&document.fullscreenEnabled!==false&&typeof target.requestFullscreen==="function"&&typeof document.exitFullscreen==="function"){
     provider.requestFullscreen=async()=>{if(document.fullscreenElement!==target)await target.requestFullscreen()};
     provider.exitFullscreen=async()=>{if(document.fullscreenElement===target)await document.exitFullscreen()};
   }
-  if(document&&typeof video.requestPictureInPicture==="function"&&typeof document.exitPictureInPicture==="function"){
+  if(document&&document.pictureInPictureEnabled!==false&&typeof video.requestPictureInPicture==="function"&&typeof document.exitPictureInPicture==="function"){
     provider.requestPictureInPicture=async()=>{if(document.pictureInPictureElement!==video)await video.requestPictureInPicture()};
     provider.exitPictureInPicture=async()=>{if(document.pictureInPictureElement===video)await document.exitPictureInPicture()};
   }

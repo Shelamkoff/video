@@ -1,9 +1,11 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
-let fixture;
-test.beforeAll(async () => {
-  fixture = await readFile(new URL('../.test-media/fixture.webm', import.meta.url));
+let fixture, fixtureType;
+test.beforeAll(async ({browserName}) => {
+  const extension=browserName==='webkit'?'mp4':'webm';
+  fixtureType='video/'+extension;
+  fixture = await readFile(new URL('../.test-media/fixture.'+extension, import.meta.url));
 });
 
 test.beforeEach(async ({ page }) => {
@@ -13,7 +15,7 @@ test.beforeEach(async ({ page }) => {
   }));
   await page.route('https://media.w3.org/**/trailer.mp4', async route => {
     const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
-    const headers = { 'accept-ranges': 'bytes', 'content-type': 'video/webm', 'cache-control': 'no-store' };
+    const headers = { 'accept-ranges': 'bytes', 'content-type': fixtureType, 'cache-control': 'no-store' };
     if (!range) return route.fulfill({ status: 200, headers, body: fixture });
     const start = Number(range[1]);
     const end = Math.min(range[2] ? Number(range[2]) : fixture.length - 1, fixture.length - 1);
@@ -83,10 +85,15 @@ test('navigation, playlist dialog, keyboard and fullscreen', async ({ page }) =>
   await expect.poll(() => video.evaluate(el => el.muted)).toBe(true);
   await page.keyboard.press('ArrowRight');
   await expect.poll(() => video.evaluate(el => el.currentTime)).toBeGreaterThan(4);
-  await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe('player');
-  await page.getByRole('button', { name: 'Exit fullscreen', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+  const fullscreenAvailable=await page.evaluate(()=>document.fullscreenEnabled!==false&&typeof document.querySelector('#player').requestFullscreen==='function'&&typeof document.exitFullscreen==='function');
+  if(fullscreenAvailable){
+    await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe('player');
+    await page.getByRole('button', { name: 'Exit fullscreen', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+  }else{
+    await expect(page.getByRole('button',{name:'Fullscreen',exact:true})).toBeHidden();
+  }
 });
 
 test('responsive controls stay inside player and settings remain usable', async ({ page }, testInfo) => {

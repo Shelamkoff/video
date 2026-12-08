@@ -39,3 +39,10 @@ test("native: picture-in-picture exit is scoped to the video", async()=>{const {
 test("native: unsupported display APIs are explicit", async()=>{const {video,document}=nativeFixture();delete video.requestPictureInPicture;delete video.requestFullscreen;delete document.pictureInPictureElement;const p=createVideoPlayer(createNativeProvider(video));equal(p.capabilities.pictureInPicture,false);equal((await p.getDisplayState()).pictureInPicture,null);await rejects(()=>p.requestPictureInPicture(),UnsupportedOperationError);p.destroy()});
 
 test("vimeo: timeline and display state use SDK observations and immutable copies", async()=>{const {sdk,buffered}=vimeoFixture();const p=createVideoPlayer(createVimeoProvider(sdk));const t=await p.getTimeline();buffered[0][0]=5;equal(t.buffered[0][0],0);await p.requestFullscreen();await p.requestPictureInPicture();const s=await p.getDisplayState();equal(s.fullscreen,true);equal(s.pictureInPicture,true);await p.exitFullscreen();await p.exitPictureInPicture();equal((await p.getDisplayState()).fullscreen,false);equal((await p.getDisplayState()).pictureInPicture,false);p.destroy()});
+
+test('native display capabilities honor explicit browser permissions',async()=>{
+  const document={fullscreenEnabled:false,pictureInPictureEnabled:false,exitFullscreen(){throw Error('disabled')},exitPictureInPicture(){throw Error('disabled')}};
+  const video={ownerDocument:document,requestFullscreen(){throw Error('disabled')},requestPictureInPicture(){throw Error('disabled')}};
+  const provider=createNativeProvider(video);
+  if(provider.requestFullscreen!==undefined||provider.requestPictureInPicture!==undefined)throw Error('Disabled display capability exposed');
+});
