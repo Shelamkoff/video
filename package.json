@@ -89,7 +89,7 @@
   ],
   "scripts": {
     "test": "node --test",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.sdk.json",
+    "typecheck": "tsc -p tsconfig.json && node scripts/sdk-typecheck.mjs",
     "test:browser": "node scripts/browser-fixture.mjs && playwright test",
     "test:mutation": "node scripts/mutation-check.mjs",
     "test:package": "node scripts/package-smoke.mjs"
