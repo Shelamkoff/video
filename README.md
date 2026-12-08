@@ -147,6 +147,25 @@ const manager = createVideoSessionManager({openSource});
 
 The application supplies the finite plan, error policy and equivalent authorized sources. Failed attempts are disposed before retry. Cancellation and uncertain resource cleanup never trigger fallback. `manager.source` remains the logical source and `manager.resolvedSource` identifies the concrete transport. The optional readiness helper verifies positive duration or confirmed live metadata, not decoded frames. It has a bounded timeout and detaches its observers. Opening does not start playback.
 
+### Recover the current playback
+
+```js
+import { capturePlaybackCheckpoint, recoverVideoPlayback } from '@shelamkoff/video/recovery';
+
+// Keep a checkpoint from the current playable media generation.
+const checkpoint = await capturePlaybackCheckpoint(player);
+if (checkpoint) {
+  // Invoke after a host-classified recoverable failure.
+  await recoverVideoPlayback(player, {
+    checkpoint, playlist: series, timeoutMs: 10000,
+    blocked: () => ads.getState().busy || countdown.getState().phase === 'waiting',
+    resume: () => ads.play()
+  });
+}
+```
+
+`reloadSource()` reopens a previously accepted logical source; `playlist.reload()` retains the current item and updates its source binding. The technical media revision advances while the logical content revision and consumed ad breaks remain unchanged. Recovery restores a known positive position only within the new seekable VOD range, resumes only previously playing content, and discards stale work after a source change. Use a recovering opener for bounded retry/fallback during the reload. Automatic runtime error classification is not enabled by this explicit helper.
+
 ## YouTube and Vimeo embeds
 
 ```js

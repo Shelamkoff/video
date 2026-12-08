@@ -5,9 +5,7 @@ function abortError(signal){
   return signal?.reason??Object.assign(new Error('Source recovery cancelled'),{name:'AbortError'});
 }
 function assertCurrent(signal){if(signal?.aborted)throw abortError(signal)}
-function terminal(error,signal){
-  return signal?.aborted||error?.name==='AbortError'||error instanceof AggregateError;
-}
+function terminal(error,signal){return signal?.aborted||error?.name==='AbortError'}
 function delay(ms,signal){
   assertCurrent(signal);
   if(ms===0)return Promise.resolve();
@@ -71,7 +69,7 @@ export function createRecoveringSessionOpener(openSource,{plan,shouldRetry,verif
         }
         // Uncertain teardown is more important than a concurrent cancellation.
         if(error instanceof VideoSessionCleanupError)throw error;
-        if(error instanceof AggregateError)throw new VideoSessionCleanupError([error],'Recovery opener reported an aggregate failure');
+        if(error instanceof AggregateError&&!(error instanceof VideoRecoveryExhaustedError))throw new VideoSessionCleanupError([error],'Recovery opener reported an aggregate failure');
         assertCurrent(signal);
         if(terminal(error,signal)||error instanceof InvalidRecoverySessionError)throw error;
         failures.push(error);
@@ -87,9 +85,10 @@ export function createRecoveringSessionOpener(openSource,{plan,shouldRetry,verif
 }
 
 /** Wait for positive duration or confirmed live metadata; not decoder readiness. */
-export function waitForVideoReady(player,{timeoutMs,signal}={}){
+export function waitForVideoReady(player,{timeoutMs,signal,position}={}){
   if(!player||typeof player.getState!=='function'||typeof player.subscribe!=='function')return Promise.reject(new TypeError('Expected a video player'));
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>2147483647)return Promise.reject(new RangeError('Invalid readiness timeout'));
+  if(position!==undefined&&(!Number.isFinite(position)||position<0))return Promise.reject(new RangeError('Invalid readiness position'));
   if(signal?.aborted)return Promise.reject(abortError(signal));
   if(player.destroyed)return Promise.reject(new Error('Video player has been destroyed'));
   const revision=player.sourceRevision;
@@ -123,7 +122,15 @@ export function waitForVideoReady(player,{timeoutMs,signal}={}){
         try{
           const state=await player.getState();
           if(!checkCurrent())return;
-          if(!player.sourceLoading&&state.loading!==true&&(state.live===true||Number.isFinite(state.duration)&&state.duration>0))finish(undefined,state);
+          if(player.sourceLoading||state.loading===true||!(state.live===true||Number.isFinite(state.duration)&&state.duration>0))return;
+          if(position!==undefined){
+            if(state.live===true||!Number.isFinite(state.duration)||position>=state.duration){finish(new RangeError('Saved position is outside the recovered VOD'));return}
+            if(!player.capabilities.seek||!player.capabilities.timeline){finish(new Error('Recovered source does not expose a seekable timeline'));return}
+            const timeline=await player.getTimeline();
+            if(!checkCurrent())return;
+            if(!timeline.seekable.some(([start,end])=>position>=start&&position<end))return;
+          }
+          finish(undefined,state);
         }catch(error){finish(error??new Error('Video readiness observation failed'))}
         finally{running=false;if(!settled&&dirty)refresh()}
       })();
@@ -143,4 +150,74 @@ export function waitForVideoReady(player,{timeoutMs,signal}={}){
     if(pending)finish(pending.error,pending.state);
     else refresh();
   });
+}
+
+
+const recoveringPlayers=new WeakSet();
+
+/** Capture playback intent and position for precisely one media generation. */
+export async function capturePlaybackCheckpoint(player){
+  if(player.destroyed||player.sourceLoading)return null;
+  const sourceRevision=player.sourceRevision,contentRevision=player.contentRevision;
+  const state=await player.getState();
+  if(player.destroyed||player.sourceLoading||player.sourceRevision!==sourceRevision||state.loading===true||state.seeking===true||state.ended===true)return null;
+  const position=state.live!==true&&Number.isFinite(state.duration)&&state.duration>0&&Number.isFinite(state.currentTime)&&state.currentTime>=0&&state.currentTime<state.duration?state.currentTime:null;
+  return Object.freeze({sourceRevision,contentRevision,position,resume:state.paused===false&&state.ended===false});
+}
+
+/**
+ * Explicit same-content recovery. The application supplies the ad-aware
+ * playback command and excludes ad/countdown ownership via blocked().
+ */
+export async function recoverVideoPlayback(player,{
+  checkpoint,playlist,timeoutMs,signal,blocked=()=>false,resume=()=>player.play()
+}={}){
+  if(!player||typeof player.reloadSource!=='function'||typeof blocked!=='function'||typeof resume!=='function')throw new TypeError('Expected a reload-capable player and recovery callbacks');
+  if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>2147483647)throw new RangeError('Invalid recovery readiness timeout');
+  if(!checkpoint||!Number.isSafeInteger(checkpoint.sourceRevision)||checkpoint.sourceRevision<0||
+    !Number.isSafeInteger(checkpoint.contentRevision)||checkpoint.contentRevision<0||
+    typeof checkpoint.resume!=='boolean'||(checkpoint.position!==null&&(!Number.isFinite(checkpoint.position)||checkpoint.position<0)))throw new TypeError('Invalid playback checkpoint');
+  if(playlist&&(typeof playlist.reload!=='function'||typeof playlist.getState!=='function'))throw new TypeError('Expected a reload-capable playlist');
+  const {sourceRevision,contentRevision,position,resume:shouldResume}=checkpoint;
+  let restored=null,resumed=false;
+  const result=status=>Object.freeze({status,restoredPosition:restored,resumed});
+  const current=revision=>!player.destroyed&&!signal?.aborted&&!blocked()&&!player.sourceLoading&&player.sourceRevision===revision&&player.contentRevision===contentRevision;
+  if(!current(sourceRevision))return result('cancelled');
+  if(recoveringPlayers.has(player))throw new Error('Playback recovery is already in progress');
+  recoveringPlayers.add(player);
+  let expected=sourceRevision;
+  try{
+    if(playlist){
+      const selection=playlist.getState();
+      if(!selection.current||selection.pendingIndex!==null||selection.currentSourceRevision!==sourceRevision)return result('cancelled');
+      const accepted=await playlist.reload({expectedRevision:selection.revision,play:false});
+      expected=sourceRevision+1;
+      const fresh=playlist.getState();
+      if(accepted.current?.id!==selection.current.id||accepted.revision!==selection.revision+1||
+        fresh.revision!==accepted.revision||fresh.currentSourceRevision!==expected||fresh.pendingIndex!==null)return result('cancelled');
+    }else{
+      await player.reloadSource();
+      expected=sourceRevision+1;
+    }
+    if(!current(expected))return result('cancelled');
+    const seek=position!==null&&position>0;
+    try{
+      await waitForVideoReady(player,{timeoutMs,signal,...(seek?{position}:{})});
+    }catch(error){if(!current(expected))return result('cancelled');throw error}
+    if(!current(expected))return result('cancelled');
+    if(seek){
+      // A newer range observation may invalidate readiness before admission.
+      const timeline=await player.getTimeline();
+      if(!current(expected))return result('cancelled');
+      if(!timeline.seekable.some(([start,end])=>position>=start&&position<end))throw new RangeError('Recovered position is no longer seekable');
+      await player.seek(position);
+      restored=position;
+    }
+    if(!current(expected))return result('cancelled');
+    if(shouldResume){
+      await resume();
+      resumed=true;
+    }
+    return result(current(expected)?'recovered':'cancelled');
+  }finally{recoveringPlayers.delete(player)}
 }

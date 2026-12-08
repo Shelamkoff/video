@@ -100,7 +100,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
   if(typeof dynamicCapabilities!=="boolean")throw new TypeError("dynamicCapabilities must be boolean");
   let destroyed=false;
   let loadingSource=false;
-  let sourceRevision=0;
+  let sourceRevision=0,contentRevision=0,acceptedSource=null;
   const subscriptions=new Set();
   const stateListeners=new Set();
   const sourceCommands=new Map();
@@ -199,9 +199,28 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     localListeners?.add(notify);
     return unsubscribe;
   };
+  // A transport reload invalidates media observations but not logical content.
+  async function loadAcceptedSource(request,reload){
+      if(loadingSource)throw new SourceLoadInProgressError();
+      if(!getCapabilities().source)throw new UnsupportedOperationError("loadSource");
+      if(sourceCommands.size)throw new SourceCommandInProgressError([...sourceCommands.keys()]);
+      loadingSource=true;
+      sourceRevision++;
+      if(!reload)contentRevision++;
+      acceptedSource=null;
+      try{
+        invalidateState();
+        await invoke("loadSource",request);
+        if(!destroyed)acceptedSource=request;
+      }finally{
+        loadingSource=false;
+        invalidateState();
+      }
+  }
   const player={
     get capabilities(){return getCapabilities()},
     get sourceRevision(){return sourceRevision},
+    get contentRevision(){return contentRevision},
     get sourceLoading(){return loadingSource&&!destroyed},
     get destroyed(){return destroyed},
     async getState(){
@@ -322,21 +341,12 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
         installingPlugin=false;
       }
     },
-    async loadSource(source){
+    async loadSource(source){assertActive();return loadAcceptedSource(normalizeVideoSource(source),false)},
+    async reloadSource(){
       assertActive();
-      const request=normalizeVideoSource(source);
       if(loadingSource)throw new SourceLoadInProgressError();
-      if(!getCapabilities().source)throw new UnsupportedOperationError("loadSource");
-      if(sourceCommands.size)throw new SourceCommandInProgressError([...sourceCommands.keys()]);
-      loadingSource=true;
-      sourceRevision++;
-      try{
-        invalidateState();
-        await invoke("loadSource",request);
-      }finally{
-        loadingSource=false;
-        invalidateState();
-      }
+      if(!acceptedSource)throw new Error('No accepted source to reload');
+      return loadAcceptedSource(acceptedSource,true);
     },
     goLive:()=>invokeSourceCommand("goLive"),
     play:()=>invokeSourceCommand("play"),

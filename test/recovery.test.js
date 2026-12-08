@@ -2,7 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createVideoPlayer} from '../src/index.js';
 import {createVideoSessionManager,VideoSessionCleanupError} from '../src/session.js';
-import {createRecoveringSessionOpener,VideoRecoveryExhaustedError,waitForVideoReady} from '../src/recovery.js';
+import {createRecoveringSessionOpener,VideoRecoveryExhaustedError,waitForVideoReady,capturePlaybackCheckpoint,recoverVideoPlayback} from '../src/recovery.js';
+
+import {createVideoSeries} from '../src/series.js';
+import {createAdController} from '../src/ads.js';
 
 const source=src=>({kind:'native',src});
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
@@ -138,4 +141,89 @@ test('readiness timeout and abort are independent of stalled provider observatio
   const aborted=assert.rejects(next,{name:'AbortError'});controller.abort();await aborted;
   hold.reject(Error('late read'));await flush();assert.equal(f.count(),0);
   await f.session.destroy();
+});
+
+
+function playbackFixture(){
+  const calls=[],listeners=new Set();
+  let state={duration:100,currentTime:0,paused:true,ended:false},ranges=[[0,100]];
+  const emit=()=>{for(const listener of [...listeners])listener()};
+  const player=createVideoPlayer({
+    getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    play(){calls.push('play');state={...state,paused:false};emit()},
+    pause(){state={...state,paused:true};emit()},
+    loadSource(request){calls.push('load:'+request.src);state={duration:100,currentTime:0,paused:true,ended:false};emit()},
+    seek(value){calls.push('seek:'+value);state={...state,currentTime:value};emit()},
+    getTimeline:()=>({buffered:[],seekable:ranges})
+  });
+  const series=createVideoSeries(player,{id:'show',seasons:[{id:'one',number:1,episodes:[
+    {id:'a',number:1,source:source('a')},{id:'b',number:2,source:source('b')}
+  ]}]});
+  return {player,series,calls,update(patch){state={...state,...patch};emit()},ranges(value){ranges=value;emit()}};
+}
+
+test('recovery reloads the same episode, restores the seekable position and does not repeat consumed pre-roll',async()=>{
+  const f=playbackFixture();
+  const shown=[];
+  const ads=createAdController(f.player,{schedule:[{id:'pre',position:'pre'}],providers:[{id:'ad',playBreak(ctx){shown.push(ctx.break.id);ctx.markStarted();return 'completed'}}]});
+  f.player.use(ads.plugin);
+  await f.series.selectEpisode('a');await ads.play();f.update({currentTime:30});
+  const checkpoint=await capturePlaybackCheckpoint(f.player);
+  assert.equal(checkpoint.resume,true);assert.equal(checkpoint.position,30);
+  const oldContent=f.player.contentRevision;
+  const result=await recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,timeoutMs:1000,blocked:()=>ads.getState().busy,resume:()=>ads.play()});
+  assert.deepEqual(result,{status:'recovered',restoredPosition:30,resumed:true});
+  assert.deepEqual(f.calls,['load:a','play','load:a','seek:30','play']);
+  assert.deepEqual(shown,['pre']);
+  assert.equal(f.player.sourceRevision,2);assert.equal(f.player.contentRevision,oldContent);
+  assert.equal(f.series.getState().currentSourceRevision,2);
+  assert.equal(f.series.getCurrentEpisode().id,'a');
+  await f.series.selectEpisode('b');await ads.play();assert.deepEqual(shown,['pre','pre']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('same-content recovery preserves paused intent and rejects obsolete checkpoints',async()=>{
+  const f=playbackFixture();await f.series.selectEpisode('a');f.update({currentTime:20});
+  const checkpoint=await capturePlaybackCheckpoint(f.player);
+  const recovered=await recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,timeoutMs:1000});
+  assert.deepEqual(recovered,{status:'recovered',restoredPosition:20,resumed:false});
+  assert.deepEqual(f.calls,['load:a','load:a','seek:20']);
+  const stale=await recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,timeoutMs:1000});
+  assert.equal(stale.status,'cancelled');
+  f.player.destroy();f.series.destroy();
+});
+
+test('recovery waits for a seekable range and cancellation prevents late seek or resume',async()=>{
+  const f=playbackFixture();await f.series.selectEpisode('a');await f.player.play();f.update({currentTime:25});
+  const checkpoint=await capturePlaybackCheckpoint(f.player);
+  f.ranges([]);
+  const controller=new AbortController();
+  const pending=recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,timeoutMs:1000,signal:controller.signal});
+  await flush();assert.deepEqual(f.calls,['load:a','play','load:a']);
+  controller.abort();
+  assert.equal((await pending).status,'cancelled');
+  f.ranges([[0,100]]);await flush();
+  assert.deepEqual(f.calls,['load:a','play','load:a']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('a same-source reload requires an accepted descriptor; a normal load starts a new content revision',async()=>{
+  const f=playbackFixture();
+  await assert.rejects(f.player.reloadSource(),/No accepted source/);
+  await assert.rejects(f.series.reload(),/No current committed/);
+  await f.player.loadSource(source('a'));
+  assert.equal(f.player.contentRevision,1);await f.player.reloadSource();
+  assert.equal(f.player.sourceRevision,2);assert.equal(f.player.contentRevision,1);
+  await f.player.loadSource(source('a'));assert.equal(f.player.contentRevision,2);
+  f.player.destroy();f.series.destroy();
+});
+
+test('blocked recovery and invalid checkpoints cannot issue a reload',async()=>{
+  const f=playbackFixture();await f.series.selectEpisode('a');f.update({currentTime:10});
+  const checkpoint=await capturePlaybackCheckpoint(f.player);
+  assert.equal((await recoverVideoPlayback(f.player,{checkpoint,timeoutMs:1000,blocked:()=>true})).status,'cancelled');
+  await assert.rejects(recoverVideoPlayback(f.player,{checkpoint:{...checkpoint,position:-1},timeoutMs:1000}),TypeError);
+  f.update({seeking:true});assert.equal(await capturePlaybackCheckpoint(f.player),null);
+  assert.deepEqual(f.calls,['load:a']);
+  f.player.destroy();f.series.destroy();
 });

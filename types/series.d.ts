@@ -36,6 +36,7 @@ export interface VideoSeries extends VideoCollection {
   select(index: number, options?: PlaylistNavigationOptions): Promise<VideoSeriesState>;
   selectGroup(id: string, options?: PlaylistNavigationOptions): Promise<VideoSeriesState>;
   selectItem(id: string, options?: PlaylistNavigationOptions): Promise<VideoSeriesState>;
+  reload(options?: PlaylistNavigationOptions): Promise<VideoSeriesState>;
   next(options?: PlaylistNavigationOptions): Promise<VideoSeriesState>;
   previous(options?: PlaylistNavigationOptions): Promise<VideoSeriesState>;
   selectSeason(id: string, options?: PlaylistNavigationOptions): Promise<VideoSeriesState>;

@@ -194,3 +194,9 @@ const recoveryManager=createVideoSessionManager({openSource:recoveringOpener});
 await recoveryManager.open('/movie.mp4');
 const resolvedTransport=recoveryManager.resolvedSource;
 await recoveryManager.destroy();
+
+import {capturePlaybackCheckpoint,recoverVideoPlayback} from '@shelamkoff/video/recovery';
+const checkpoint=await capturePlaybackCheckpoint(stablePlayer);
+if(checkpoint)await recoverVideoPlayback(stablePlayer,{checkpoint,playlist:mixedPlaylist,timeoutMs:10000});
+await serial.reload({play:false});
+const logicalRevision:number=sourcePlayer.contentRevision;

@@ -53,6 +53,7 @@ export function createVideoSeries(player,input,options){
     selectSeason:selectGroup,selectEpisode:selectItem,nextEpisode:next,previousEpisode:previous,
     getCurrentSeason:()=>snapshot(collection.getState()).currentSeason,
     getCurrentEpisode:()=>snapshot(collection.getState()).currentEpisode,
+    reload:async options=>snapshot(await collection.reload(options)),
     destroy:()=>collection.destroy()
   });
 }

@@ -44,7 +44,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
   const mid=breaks.filter(value=>typeof value.position==='number').sort((a,b)=>a.position-b.position);
   const pre=breaks.filter(value=>value.position==='pre'),post=breaks.filter(value=>value.position==='post');
   const attempted=new Set(),listeners=new Set();
-  let revision=player.sourceRevision,installed=false,disposed=false,operation=null,armed=false,readToken=null,dirty=false,completion=null;
+  let revision=player.sourceRevision,contentRevision=player.contentRevision,installed=false,disposed=false,operation=null,armed=false,readToken=null,dirty=false,completion=null;
   function snapshot(){
     const visible=operation?.revision===revision&&!operation.controller.signal.aborted?operation:null;
     return Object.freeze({sourceRevision:revision,installed,busy:installed&&operation!==null,phase:disposed?'disposed':visible?(visible.attempt?.started?'playing':'preparing'):operation?'cancelling':'idle',
@@ -70,7 +70,9 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
   }
   function syncRevision(){
     if(revision===player.sourceRevision)return;
-    revision=player.sourceRevision;attempted.clear();armed=false;readToken=null;dirty=false;
+    revision=player.sourceRevision;
+    if(contentRevision!==player.contentRevision){contentRevision=player.contentRevision;attempted.clear()}
+    armed=false;readToken=null;dirty=false;
     operation?.controller.abort(cancellation('Content source changed'));
     const previousCompletion=completion;completion=null;
     previousCompletion?.abort(cancellation('Content source changed'));

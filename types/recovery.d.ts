@@ -1,6 +1,7 @@
 import type {VideoPlayer,VideoSource,VideoState} from './index.js';
 import type {VideoSourceSession} from './browser.js';
 import type {VideoSessionOpener} from './session.js';
+import type {VideoPlaylist} from './playlist.js';
 
 export interface SourceRecoveryAttempt {
   readonly source:VideoSource;
@@ -21,4 +22,26 @@ export interface RecoveringSessionOptions {
 export class VideoRecoveryExhaustedError extends AggregateError {constructor(errors:Iterable<unknown>)}
 export function createRecoveringSessionOpener(openSource:VideoSessionOpener,options:RecoveringSessionOptions):VideoSessionOpener;
 /** Wait for VOD duration or confirmed live metadata (not decoded frames). */
-export function waitForVideoReady(player:VideoPlayer,options:{readonly timeoutMs:number;readonly signal?:AbortSignal}):Promise<VideoState>;
+export function waitForVideoReady(player:VideoPlayer,options:{readonly timeoutMs:number;readonly signal?:AbortSignal;readonly position?:number}):Promise<VideoState>;
+
+export interface PlaybackCheckpoint {
+  readonly sourceRevision:number;
+  readonly contentRevision:number;
+  readonly position:number|null;
+  readonly resume:boolean;
+}
+export interface PlaybackRecoveryResult {
+  readonly status:'recovered'|'cancelled';
+  /** Position accepted by the replacement provider, not a decoded frame. */
+  readonly restoredPosition:number|null;
+  readonly resumed:boolean;
+}
+export function capturePlaybackCheckpoint(player:VideoPlayer):Promise<PlaybackCheckpoint|null>;
+export function recoverVideoPlayback(player:VideoPlayer,options:{
+  readonly checkpoint:PlaybackCheckpoint;
+  readonly playlist?:VideoPlaylist;
+  readonly timeoutMs:number;
+  readonly signal?:AbortSignal;
+  readonly blocked?:()=>boolean;
+  readonly resume?:()=>void|Promise<void>;
+}):Promise<PlaybackRecoveryResult>;

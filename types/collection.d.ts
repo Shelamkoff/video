@@ -51,6 +51,7 @@ export interface VideoCollection extends VideoPlaylist {
   selectItem(id: string, options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;
   /** Select the first item, or retain the current item in the requested group. */
   selectGroup(id: string, options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;
+  reload(options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;
   next(options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;
   previous(options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;
 }

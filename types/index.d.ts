@@ -101,6 +101,8 @@ export interface VideoPlayer {
   readonly capabilities: Readonly<{source: boolean; errors: boolean; seek: boolean; goLive: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
   /** Advances at the start of each accepted source command, even on provider failure. */
   readonly sourceRevision: number;
+  /** Logical content generation; unchanged by an explicit same-source reload. */
+  readonly contentRevision: number;
   /** Whether a source command is pending, not whether media is ready. */
   readonly sourceLoading: boolean;
   /** True after synchronous destruction begins. */
@@ -109,6 +111,8 @@ export interface VideoPlayer {
   subscribe(listener: () => void): () => void;
   subscribeErrors(listener: (error: VideoPlaybackError) => void): () => void;
   loadSource(source: VideoSource): Promise<void>;
+  /** Reload the last successfully accepted source, preserving logical content identity. */
+  reloadSource(): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
   seek(seconds: number): Promise<void>;

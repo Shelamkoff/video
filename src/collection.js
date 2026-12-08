@@ -73,6 +73,7 @@ export function createVideoCollection(player,input,{initialItemId=null,repeat=fa
     },
     async next(options){return snapshot(await playlist.next(options))},
     async previous(options){return snapshot(await playlist.previous(options))},
+    reload:async options=>snapshot(await playlist.reload(options)),
     destroy:()=>playlist.destroy()
   });
 }

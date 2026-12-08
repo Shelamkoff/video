@@ -77,15 +77,16 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
   async function process(job) {
     try {
       if (job.expectedRevision !== undefined && job.expectedRevision !== revision) return snapshot();
-      const index = job.index ?? target(job.direction);
+      if(job.reload && (player.sourceRevision!==job.expectedSourceRevision || currentSourceRevision!==job.expectedSourceRevision))return snapshot();
+      const index = job.reload ? currentIndex : job.index ?? target(job.direction);
       if (index === null) return snapshot();
-      if (index !== currentIndex) {
+      if (index !== currentIndex || job.reload) {
         revision++;
         pendingIndex = index;
         notify();
         if (destroyed) throw new PlaylistDestroyedError();
         const previousSourceRevision = player.sourceRevision;
-        try { await player.loadSource(items[index].source); }
+        try { if(job.reload)await player.reloadSource();else await player.loadSource(items[index].source); }
         catch (error) {
           if (!destroyed) {
             // A provider rejection after admission can leave its media uncertain.
@@ -125,14 +126,15 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
     });
   }
 
-  function enqueue(index, direction, options = {}) {
+  function enqueue(index, direction, options = {}, reload = false) {
     if (destroyed) return Promise.reject(new PlaylistDestroyedError());
-    const { play = false, expectedRevision } = options;
+    const { play = false, expectedRevision = reload ? revision : undefined } = options;
+    if(reload&&(currentIndex===null||pendingIndex!==null||currentSourceRevision!==player.sourceRevision))return Promise.reject(new Error('No current committed playlist source to reload'));
     if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) return Promise.reject(new TypeError('Expected revision must be a nonnegative safe integer'));
     if (typeof play !== 'boolean') return Promise.reject(new TypeError('Play must be boolean'));
     if (queue.length >= 32) return Promise.reject(new RangeError('Playlist navigation queue is full'));
     return new Promise((resolve, reject) => {
-      queue.push({ index, direction, play, expectedRevision, resolve, reject });
+      queue.push({ index, direction, play, expectedRevision, reload, expectedSourceRevision:reload?currentSourceRevision:undefined, resolve, reject });
       pump();
     });
   }
@@ -154,6 +156,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
       if (!isIndex(index)) throw new RangeError('Invalid playlist index');
       return enqueue(index, 0, options);
     },
+    async reload(options) { return enqueue(null, 0, options, true); },
     async next(options) { return enqueue(null, 1, options); },
     async previous(options) { return enqueue(null, -1, options); },
     destroy() {

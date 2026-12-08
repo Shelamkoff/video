@@ -34,6 +34,8 @@ export interface VideoPlaylist {
   getState(): VideoPlaylistState;
   subscribe(listener: (state: VideoPlaylistState) => void): () => void;
   select(index: number, options?: PlaylistNavigationOptions): Promise<VideoPlaylistState>;
+  /** Reopen the current accepted source without changing logical content. */
+  reload(options?: PlaylistNavigationOptions): Promise<VideoPlaylistState>;
   next(options?: PlaylistNavigationOptions): Promise<VideoPlaylistState>;
   previous(options?: PlaylistNavigationOptions): Promise<VideoPlaylistState>;
   destroy(): void;
