@@ -157,8 +157,13 @@ export function mountVideoView(root, player, options) {
   let display = null;
   let bounds = null;
   let scrubbing = false;
-  let readToken = null;
-  let dirty = false;
+  const pendingReads = new Map();
+  const dirtyReads = new Set();
+  let latestState = null, latestTimeline = null, latestDisplay = null;
+  let renderTicket = null;
+  const readers = new Map([['state',()=>player.getState()]]);
+  if(player.capabilities.timeline)readers.set('timeline',()=>player.getTimeline());
+  if(player.capabilities.displayState)readers.set('display',()=>player.getDisplayState());
   let refreshFrame = null;
   let mediaEpoch = 0;
   let observedRevision = player.sourceRevision;
@@ -548,7 +553,8 @@ export function mountVideoView(root, player, options) {
     if(!active)return;
     mediaEpoch++;
     // Detach the previous read; an SDK promise can remain pending indefinitely.
-    readToken=null;
+    pendingReads.clear();dirtyReads.clear();renderTicket=null;
+    latestState=null;latestTimeline=null;latestDisplay=null;
     observedRevision=player.sourceRevision;
     state=null;display=null;bounds=null;scrubbing=false;
     resetGesture();hidePreview();
@@ -568,43 +574,72 @@ export function mountVideoView(root, player, options) {
     showControls();
   }
 
-  function requestRefresh() {
-    if(!active)return;
-    if(observedRevision!==player.sourceRevision)invalidateMedia();
-    dirty=true;
-    if(readToken!==null||refreshFrame!==null)return;
+  function scheduleRead() {
+    if(!active||refreshFrame!==null||![...dirtyReads].some(key=>!pendingReads.has(key)))return;
     refreshFrame=window.requestAnimationFrame(()=>{
       refreshFrame=null;
-      void refresh();
+      refresh();
     });
   }
 
-  async function refresh() {
+  function requestRefresh() {
     if(!active)return;
     if(observedRevision!==player.sourceRevision)invalidateMedia();
-    if(readToken!==null)return;
+    for(const key of readers.keys())dirtyReads.add(key);
+    scheduleRead();
+  }
+
+  function publishObservation() {
+    if(!active||!latestState||renderTicket)return;
     const token={};
-    readToken=token;dirty=false;
-    const revision=player.sourceRevision, epoch=mediaEpoch;
-    const currentSource=()=>active&&readToken===token&&revision===player.sourceRevision&&epoch===mediaEpoch;
-    try {
-      const c=player.capabilities;
-      const [result,nextTimeline,nextDisplay]=await Promise.allSettled([
-        player.getState(),
-        c.timeline?player.getTimeline():null,
-        c.displayState?player.getDisplayState():null
-      ]);
-      if(!active)return;
-      if(!currentSource())return;
-      if(result.status==='rejected'){report(result.reason);return}
-      render(result.value,nextTimeline.status==='fulfilled'?nextTimeline.value:null,nextDisplay.status==='fulfilled'?nextDisplay.value:null);
-    }catch(error){
-      if(currentSource())report(error);
-    }finally{
-      if(readToken===token){
-        readToken=null;
-        if(dirty||observedRevision!==player.sourceRevision)requestRefresh();
-      }
+    renderTicket=token;
+    window.queueMicrotask(()=>{
+      if(renderTicket!==token||!active)return;
+      renderTicket=null;
+      if(observedRevision!==player.sourceRevision){requestRefresh();return}
+      if(latestState)render(latestState,latestTimeline,latestDisplay);
+    });
+  }
+
+  function refresh() {
+    if(!active)return;
+    if(observedRevision!==player.sourceRevision){
+      invalidateMedia();
+      for(const key of readers.keys())dirtyReads.add(key);
+    }
+    const revision=player.sourceRevision,epoch=mediaEpoch;
+    for(const [key,read] of readers){
+      if(!dirtyReads.has(key)||pendingReads.has(key))continue;
+      dirtyReads.delete(key);
+      const token={};
+      pendingReads.set(key,token);
+      const current=()=>active&&pendingReads.get(key)===token&&revision===player.sourceRevision&&epoch===mediaEpoch;
+      void (async()=>{
+        try{
+          const value=await read();
+          if(!current())return;
+          if(key==='state')latestState=value;
+          else if(key==='timeline')latestTimeline=value;
+          else latestDisplay=value;
+          publishObservation();
+        }catch(error){
+          if(!current())return;
+          if(key==='state')report(error);
+          else {
+            // Auxiliary failures are isolated. Do not retain obsolete ranges
+            // or invent a display state after a rejected observation.
+            if(key==='timeline')latestTimeline=null;
+            else latestDisplay=null;
+            publishObservation();
+          }
+        }finally{
+          if(pendingReads.get(key)===token){
+            pendingReads.delete(key);
+            if(observedRevision!==player.sourceRevision)requestRefresh();
+            else scheduleRead();
+          }
+        }
+      })();
     }
   }
 
@@ -728,7 +763,7 @@ export function mountVideoView(root, player, options) {
     stopMenuRefresh();pendingSettings.clear();settingReads.clear();
     clearHide();
     if(refreshFrame!==null)window.cancelAnimationFrame(refreshFrame);
-    refreshFrame=null;readToken=null;dirty=false;
+    refreshFrame=null;pendingReads.clear();dirtyReads.clear();renderTicket=null;
     resetGesture();
     hidePreview();
     previewImg.removeAttribute('src');
@@ -862,7 +897,8 @@ export function mountVideoView(root, player, options) {
     unsubscribe = player.subscribe(requestRefresh);
     if (player.capabilities.errors) unsubscribeErrors = player.subscribeErrors(error => { if (error.fatal !== false) report(error.message,error.fatal===true); });
     if (video.error) report(video.error.message || 'Video could not be loaded',true);
-    void refresh();
+    for(const key of readers.keys())dirtyReads.add(key);
+    refresh();
   } catch (error) {
     try { destroy(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Video view initialization failed'); }
     throw error;

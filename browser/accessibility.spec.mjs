@@ -193,3 +193,43 @@ test('fatal playback error remains visible through unrelated commands and clears
   });
   expect(result).toEqual({afterMute:{message:'Fatal decode failure',visible:true},afterRejectedCommand:{message:'Fatal decode failure',visible:true},afterRecoverable:'Fatal decode failure',recovered:true,sourceCleared:true,subscriptions:0});
 });
+
+test('pending timeline and display queries do not block playback, and stale auxiliary results cannot cross sources',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.style.width='640px';root.append(video);document.body.append(root);
+    let resolveTimeline,resolveDisplay,revision=0,time=10,paused=true,failTimeline=false;
+    const oldTimeline=new Promise(r=>{resolveTimeline=r}),oldDisplay=new Promise(r=>{resolveDisplay=r});
+    const listeners=new Set();
+    const counts={state:0,timeline:0,display:0};
+    const emit=()=>{for(const listener of listeners)listener()};
+    const p=createVideoPlayer({
+      getState(){counts.state++;return {paused,ended:false,currentTime:time,duration:100,volume:1,muted:false,playbackRate:1}},
+      getTimeline(){counts.timeline++;if(failTimeline)throw Error('timeline unavailable');return revision===0?oldTimeline:{buffered:[[0,20]],seekable:[[0,100]]}},
+      getDisplayState(){counts.display++;return revision===0?oldDisplay:{fullscreen:false,pictureInPicture:false}},
+      subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},loadSource(){revision++;time=4;paused=true;emit()},
+      play(){paused=false;emit()},pause(){paused=true;emit()},seek(value){time=value;emit()},requestFullscreen(){},exitFullscreen(){}
+    });
+    const view=mountVideoView(root,p,{video,autoChapters:false,hideDelay:0});
+    const frame=()=>new Promise(r=>requestAnimationFrame(r)),settle=async()=>{await frame();await frame();await frame()};
+    await settle();
+    const current=root.querySelector('[data-vp=current]'),play=root.querySelector('[data-vp=play]'),seek=root.querySelector('[data-vp=seek]'),fullscreen=root.querySelector('[data-vp=fullscreen]');
+    const initial={time:current.textContent,play:play.getAttribute('aria-label'),seek:!seek.disabled};
+    play.click();time=27;
+    for(let i=0;i<1000;i++)emit();
+    await settle();
+    const during={time:current.textContent,play:play.getAttribute('aria-label'),timelineReads:counts.timeline,displayReads:counts.display};
+    await p.loadSource({kind:'custom',src:'next'});await settle();
+    const updated={time:current.textContent,segments:root.querySelector('[data-vp=buffered]').children.length,fullscreen:fullscreen.getAttribute('aria-label')};
+    resolveTimeline({buffered:[[0,99],[100,101]],seekable:[[0,101]]});
+    resolveDisplay({fullscreen:true,pictureInPicture:true});
+    await settle();
+    const late={time:current.textContent,segments:root.querySelector('[data-vp=buffered]').children.length,fullscreen:fullscreen.getAttribute('aria-label')};
+    failTimeline=true;time=18;emit();await settle();
+    const failure={time:current.textContent,segments:root.querySelector('[data-vp=buffered]').children.length,enabled:!seek.disabled};
+    view.destroy();p.destroy();root.remove();
+    return {initial,during,updated,late,failure,subscriptions:listeners.size};
+  });
+  expect(result).toEqual({initial:{time:'0:10',play:'Play',seek:true},during:{time:'0:27',play:'Pause',timelineReads:1,displayReads:1},updated:{time:'0:04',segments:1,fullscreen:'Fullscreen'},late:{time:'0:04',segments:1,fullscreen:'Fullscreen'},failure:{time:'0:18',segments:0,enabled:true},subscriptions:0});
+});
