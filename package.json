@@ -63,6 +63,10 @@
     "./thumbnails": {
       "types": "./types/thumbnails.d.ts",
       "import": "./src/thumbnails.js"
+    },
+    "./embeds": {
+      "types": "./types/embeds.d.ts",
+      "import": "./src/embeds.js"
     }
   },
   "files": [

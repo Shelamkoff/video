@@ -92,7 +92,24 @@ await session.player.play();
 // await session.destroy();
 ```
 
-`resolveVideoSource(input, {baseURL}?)` recognizes YouTube video URLs, Vimeo video URLs, HLS manifests and DASH manifests; other media URLs use the native provider. Explicit descriptors override guessing. No network request or SDK download is performed during resolution. You can provide source factories by kind to `openVideoSource`; `createHlsSourceFactory` and `createShakaSourceFactory` own and initialize the supplied SDK constructors. Native playback works without a factory, including native HLS where advertised. The native HLS fallback continues accepting HLS source descriptors for subsequent loads. For YouTube/Vimeo, supply your own factory that initializes the official SDK and returns `{provider, dispose?}`. The opening promise resolves after the provider accepts the load (not necessarily after buffering); the session owns its controller and factory cleanup. `session.destroy()` is idempotent and awaits engine cleanup. Optional abort signals are checked before/after asynchronous opening steps, not used to forcibly stop third-party SDK operations. Factories must release any resources they allocate before rejecting. Do not simultaneously open multiple sessions on the same media element.
+`resolveVideoSource(input, {baseURL}?)` recognizes YouTube video URLs, Vimeo video URLs, HLS manifests and DASH manifests; other media URLs use the native provider. Explicit descriptors override guessing. No network request or SDK download is performed during resolution. You can provide source factories by kind to `openVideoSource`; `createHlsSourceFactory` and `createShakaSourceFactory` own and initialize the supplied SDK constructors. Native playback works without a factory, including native HLS where advertised. The native HLS fallback continues accepting HLS source descriptors for subsequent loads. For YouTube/Vimeo, use the built-in embed factories below or register a custom factory that returns `{provider, dispose?}`. The opening promise resolves after the provider accepts the load (not necessarily after buffering); the session owns its controller and factory cleanup. `session.destroy()` is idempotent and awaits engine cleanup. Optional abort signals are checked before/after asynchronous opening steps, not used to forcibly stop third-party SDK operations. Factories must release any resources they allocate before rejecting. Do not simultaneously open multiple sessions on the same media element.
+
+### YouTube and Vimeo embeds
+
+```js
+import { openVideoSource } from '@shelamkoff/video/browser';
+import { createYouTubeSourceFactory, createVimeoSourceFactory } from '@shelamkoff/video/embeds';
+
+// YT.Player and Vimeo.Player are official SDK constructors already loaded by the application.
+const factories = {
+  youtube: createYouTubeSourceFactory(YT.Player, {container}),
+  vimeo: createVimeoSourceFactory(Vimeo.Player, {container})
+};
+const session = await openVideoSource(videoURL, {factories});
+await session.destroy();
+```
+
+The factories create and own only their own embed wrapper, wait for SDK readiness, and clean it up on failure or session destruction. The default readiness timeout is 15 seconds (configurable via `timeoutMs`); abort signals also stop the readiness wait. YouTube retains its official controls and requires a viewport of at least 200 × 200 pixels; use a larger viewport for controls. Do not mount the native overlay on embedded providers. The app supplies the already-loaded SDK constructors and is responsible for consent, script loading and the surrounding layout. YouTube embed errors are forwarded through the factory's error subscription.
 
 ## Change the source
 

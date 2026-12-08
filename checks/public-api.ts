@@ -78,3 +78,8 @@ await openedSession.destroy();
 import { parseVideoThumbnails } from '@shelamkoff/video/thumbnails';
 const thumbs = parseVideoThumbnails('WEBVTT\n\n',{baseURL:'https://example.com/preview.vtt'});
 const thumbUrl: string | undefined = thumbs.at(1)?.url;
+
+import { createYouTubeSourceFactory, createVimeoSourceFactory, type YouTubeEmbedConfiguration, type VimeoEmbedConfiguration } from '@shelamkoff/video/embeds';
+declare const YoutubeConstructor: new(element:HTMLElement,options:YouTubeEmbedConfiguration)=>YouTubePlayer & {destroy():void};
+declare const VimeoConstructor: new(element:HTMLElement,options:VimeoEmbedConfiguration)=>VimeoPlayer & {ready():Promise<void>;destroy():Promise<void>};
+const embedFactories={youtube:createYouTubeSourceFactory(YoutubeConstructor,{container:root}),vimeo:createVimeoSourceFactory(VimeoConstructor,{container:root})};
