@@ -4,7 +4,7 @@ test.beforeEach(async({page})=>{
   await page.goto('/browser/streaming.html');
 });
 
-async function checkPlayback(page) {
+async function checkPlayback(page, {hls=false}={}) {
   const video=page.locator('#media');
   await expect.poll(()=>video.evaluate(el=>el.readyState),{timeout:20000}).toBeGreaterThanOrEqual(2);
   await page.evaluate(async()=>{await window.session.player.play()});
@@ -19,7 +19,8 @@ async function checkPlayback(page) {
   const quality=await page.evaluate(()=>window.session.player.getQualities());
   expect(quality.find(item=>item.id==='auto')).toBeTruthy();
   expect(quality.some(item=>item.label.includes('270p'))).toBe(true);
-  const manual=quality.find(item=>item.label.includes('270p'));
+  if(hls)expect(quality.some(item=>item.label.includes('180p'))).toBe(true);
+  const manual=quality.find(item=>item.label.includes(hls?'180p':'270p'));
   await page.evaluate(id=>window.session.player.setQuality(id),manual.id);
   await expect.poll(()=>page.evaluate(async()=> (await window.session.player.getQualities()).find(q=>q.id==='auto').active)).toBe(false);
   await page.evaluate(()=>window.session.player.setQuality('auto'));
@@ -35,9 +36,9 @@ test('real HLS.js initializes through a source factory and plays local fMP4 HLS'
   expect(supported).toBe(true);
   await page.evaluate(async()=>{
     const {openVideoSource,createHlsSourceFactory}=await import('/src/browser.js');
-    window.session=await openVideoSource('/.test-media/hls/index.m3u8',{video:document.querySelector('#media'),factories:{hls:createHlsSourceFactory(window.Hls,{enableWorker:false})}});
+    window.session=await openVideoSource('/.test-media/hls/master.m3u8',{video:document.querySelector('#media'),factories:{hls:createHlsSourceFactory(window.Hls,{enableWorker:false})}});
   });
-  await checkPlayback(page);
+  await checkPlayback(page,{hls:true});
 });
 
 test('real Shaka initializes through a source factory and plays local MPEG-DASH',async({page})=>{
