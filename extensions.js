@@ -10,6 +10,7 @@ import {createVideoHistory} from './src/history.js';
 import {createSegmentSkip} from './src/segments.js';
 import {createNextItemCountdown} from './src/countdown.js';
 import {createVideoPreferences} from './src/preferences.js';
+import {createVideoMediaSession} from './src/media-session.js';
 
 const stage=document.querySelector('#extension-stage'),root=document.querySelector('#player');
 const video=document.querySelector('#media'),adVideo=document.querySelector('#ad-media');
@@ -79,6 +80,36 @@ const selector=mountCollectionSelector(document.querySelector('#series-controls'
 let currentId=series.getCurrentEpisode()?.id,priorFocus=null,continuing=false,nextItem=null,starting=false,preferenceRevision=null;
 let segmentSession=null,segmentBinding=null,segmentRead=null,segmentFrame=null,segmentDirty=false,segmentCandidate=null,segmentSkipping=false;
 const gated=()=>continuing||starting||ads.getState().busy;
+const systemGated=()=>gated()||series.getState().pendingIndex!==null;
+async function systemNavigate(direction){
+  if(events.signal.aborted||systemGated())return;
+  const before=series.getState();
+  if(direction===1?!before.canNext:!before.canPrevious)return;
+  countdown.cancel();
+  const accepted=await (direction===1?series.nextEpisode():series.previousEpisode());
+  if(events.signal.aborted)return;
+  const current=series.getState();
+  if(accepted.revision!==before.revision+1||current.revision!==accepted.revision||
+    current.pendingIndex!==null||!current.currentEpisode||current.currentSourceRevision!==player.sourceRevision||
+    current.currentEpisode.id!==accepted.currentEpisode?.id)return;
+  await startPlayback();
+}
+const systemMedia=createVideoMediaSession(player,{
+  onPlay:startPlayback,blocked:systemGated,
+  onNext:()=>systemNavigate(1),onPrevious:()=>systemNavigate(-1),
+  async onSkipAd(){await ads.skip()},
+  onError:error=>console.warn('Media Session:',error)
+});
+function publishSystemMetadata(state){
+  const item=state.currentEpisode;
+  systemMedia.setMetadata(item&&state.currentSourceRevision===player.sourceRevision?{
+    title:item.title,album:state.series.title,
+    artwork:item.poster?[{src:item.poster}]:[]
+  }:null);
+}
+publishSystemMetadata(series.getState());
+const removeSystemMedia=player.use(systemMedia.plugin);
+let lastSystemGate=null;
 function timeLabel(seconds){
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
@@ -94,7 +125,8 @@ function renderHistory(){
   updateGate();
 }
 function updateGate(){
-  const blocked=gated();
+  const blocked=gated(),systemBlocked=systemGated();
+  if(systemBlocked!==lastSystemGate){lastSystemGate=systemBlocked;systemMedia.refresh()}
   if(blocked&&!root.inert&&root.contains(document.activeElement))priorFocus=document.activeElement;
   root.inert=blocked;
   selector.setDisabled(blocked);
@@ -140,6 +172,7 @@ const stopSeries=series.subscribe(state=>{
     currentId=state.currentEpisode?.id;
     video.poster=state.currentEpisode?.poster??'';
     view.setMetadata(metadata(state));
+    publishSystemMetadata(state);
   }
   renderHistory();
 });
@@ -254,7 +287,7 @@ window.addEventListener('pagehide',event=>{
   events.abort();
   if(segmentFrame!==null)cancelAnimationFrame(segmentFrame);
   segmentSession?.destroy();
-  for(const destroy of [stopCountdown,countdown.destroy,stopAds,stopSeries,stopContent,selector.destroy,removeAds,removeHistory,view.destroy,series.destroy,player.destroy]){
+  for(const destroy of [stopCountdown,countdown.destroy,stopAds,stopSeries,stopContent,removeSystemMedia,selector.destroy,removeAds,removeHistory,view.destroy,series.destroy,player.destroy]){
     try{destroy()}catch(error){console.error(error)}
   }
 });

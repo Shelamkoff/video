@@ -262,3 +262,35 @@ test('real native failure falls back to authorized local media and recovery rest
   await page.evaluate(async()=>{const t=window.recoveryTest; t.playlist.destroy();await t.manager.destroy()});
   await expect(video).toHaveCount(0);
 });
+
+
+test('real browser MediaSession receives metadata, playback state and cleanup',async({page})=>{
+  await page.goto('/extensions.html');
+  expect(await page.evaluate(()=>!!navigator.mediaSession&&typeof MediaMetadata==='function')).toBe(true);
+  await expect.poll(()=>page.evaluate(()=>navigator.mediaSession.metadata?.title)).toBe('Sintel');
+  const content=page.locator('#media');
+  await expect.poll(()=>content.evaluate(el=>el.readyState),{timeout:15000}).toBeGreaterThanOrEqual(1);
+  const season=page.getByLabel('Season',{exact:true});
+  await season.selectOption('season-2');
+  await expect.poll(()=>page.evaluate(()=>navigator.mediaSession.metadata?.title)).toBe('Sintel — reprise');
+  await expect.poll(()=>page.evaluate(()=>navigator.mediaSession.playbackState)).toBe('paused');
+  await page.evaluate(async()=>{
+    // Exercise the real DOM implementation's ownership and cleanup independently.
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createVideoMediaSession}=await import('/src/media-session.js');
+    window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:false}));
+    if(navigator.mediaSession.metadata!==null)throw Error('Demo did not clear its metadata');
+    const player=createVideoPlayer({getState:()=>({paused:false,ended:false,currentTime:4,duration:12,playbackRate:1}),
+      subscribe:()=>()=>{},play(){},pause(){}});
+    const media=createVideoMediaSession(player);
+    media.setMetadata({title:'Independent'});
+    const off=player.use(media.plugin);
+    await player.getState();await Promise.resolve();
+    window.realMediaTest={player,off};
+  });
+  await expect.poll(()=>page.evaluate(()=>navigator.mediaSession.metadata?.title)).toBe('Independent');
+  await expect.poll(()=>page.evaluate(()=>navigator.mediaSession.playbackState)).toBe('playing');
+  await page.evaluate(()=>{window.realMediaTest.off();window.realMediaTest.player.destroy()});
+  expect(await page.evaluate(()=>navigator.mediaSession.metadata)).toBeNull();
+  expect(await page.evaluate(()=>navigator.mediaSession.playbackState)).toBe('none');
+});

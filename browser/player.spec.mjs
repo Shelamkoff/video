@@ -697,3 +697,47 @@ test('series demo captures viewer speed and restores it before the next playback
   await expect(ad).toBeHidden();await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
   await expect(page.locator('#demo-error')).toBeHidden();
 });
+
+
+test('system media action callbacks in the series demo respect pre-roll and navigate through the ad-aware start',async({page})=>{
+  test.setTimeout(60000);
+  // Deterministic system API boundary: Playwright cannot press an OS headset key.
+  await page.addInitScript(()=>{
+    const handlers=new Map();
+    const session={
+      metadata:null,playbackState:'none',position:null,
+      setActionHandler(action,handler){if(handler===null)handlers.delete(action);else handlers.set(action,handler)},
+      setPositionState(value){this.position=value??null}
+    };
+    Object.defineProperty(navigator,'mediaSession',{configurable:true,value:session});
+    Object.defineProperty(window,'MediaMetadata',{configurable:true,value:class{constructor(input){Object.assign(this,input)}}});
+    window.systemTest={session,dispatch(action,details={}){handlers.get(action)?.(details)}};
+  });
+  await page.goto('/extensions.html');
+  const content=page.locator('#media'),ad=page.locator('#advertisement'),episode=page.getByLabel('Episode',{exact:true});
+  await expect.poll(()=>page.evaluate(()=>window.systemTest.session.metadata?.title)).toBe('Sintel');
+  await page.evaluate(()=>window.systemTest.dispatch('play'));
+  await expect(ad).toBeVisible({timeout:15000});
+  expect(await content.evaluate(el=>el.paused)).toBe(true);
+  await page.evaluate(()=>{
+    window.systemTest.dispatch('nexttrack');
+    window.systemTest.dispatch('seekto',{seekTime:7});
+  });
+  await expect(episode).toHaveValue('s1e1');
+  expect(await content.evaluate(el=>el.currentTime)).toBeLessThan(1);
+  const skip=page.getByRole('button',{name:'Skip ad',exact:true});
+  await expect(skip).toBeEnabled({timeout:15000});
+  await page.evaluate(()=>window.systemTest.dispatch('skipad'));
+  await expect(ad).toBeHidden();
+  await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
+  await expect.poll(()=>page.evaluate(()=>window.systemTest.session.playbackState)).toBe('playing');
+  // Next track must load the episode and route its playback through pre-roll.
+  await page.evaluate(()=>window.systemTest.dispatch('nexttrack'));
+  await expect(episode).toHaveValue('s1e2');
+  await expect.poll(()=>page.evaluate(()=>window.systemTest.session.metadata?.title)).toBe('Big Buck Bunny');
+  await expect(ad).toBeVisible({timeout:15000});
+  await expect(skip).toBeEnabled({timeout:15000});await skip.click();
+  await expect(ad).toBeHidden();
+  await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
+  await expect(page.locator('#demo-error')).toBeHidden();
+});
