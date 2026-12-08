@@ -636,6 +636,90 @@ const mutants=[
     "if(active||reservedElements.has(video))",
     "if(active)",
     "test/linear-ads.test.js"
+  ],
+  [
+    "countdown explicit cancellation result",
+    "src/countdown.js",
+    "cancel(){return active?finish(active,false):false}",
+    "cancel(){return active?finish(active,true):false}",
+    "test/countdown.test.js"
+  ],
+  [
+    "countdown reentrant observation isolation",
+    "src/countdown.js",
+    "      if(state!==snapshot)break;",
+    "",
+    "test/countdown.test.js"
+  ],
+  [
+    "ad completion gate cancellation",
+    "src/ads/playlist.js",
+    "if(!proceed||!valid())return;",
+    "if(!valid())return;",
+    "test/ad-playlist.test.js"
+  ],
+  [
+    "ad completion fresh ended observation",
+    "src/ads/playlist.js",
+    "||state.ended!==true||state.loading===true",
+    "||state.loading===true",
+    "test/ad-playlist.test.js"
+  ],
+  [
+    "ad replay cancels previous end decision",
+    "src/ads.js",
+    "previousCompletion.abort(cancellation('Content replayed'));",
+    "",
+    "test/ad-playlist.test.js"
+  ],
+  [
+    "preferences source identity",
+    "src/preferences.js",
+    "&&player.sourceRevision===revision",
+    "",
+    "test/preferences.test.js"
+  ],
+  [
+    "preferences latest capture per field",
+    "src/preferences.js",
+    "Object.entries(patch).filter(([field])=>tickets.get(field)===ticket)",
+    "Object.entries(patch)",
+    "test/preferences.test.js"
+  ],
+  [
+    "preferences application edit invalidation",
+    "src/preferences.js",
+    "bound()&&generation===version",
+    "bound()",
+    "test/preferences.test.js"
+  ],
+  [
+    "preferences semantic track label matching",
+    "src/preferences.js",
+    "&&(!preference.label||choice.label===preference.label)",
+    "",
+    "test/preferences.test.js"
+  ],
+  [
+    "preferences unavailable manual quality",
+    "src/preferences.js",
+    "choice.id!=='auto'&&choice.label===preference.label);\n  return matching.length===1?matching[0].id:undefined;",
+    "choice.id!=='auto'&&choice.label===preference.label);\n  return matching.length>0?matching[0].id:undefined;",
+    "test/preferences.test.js"
+  ],
+  [
+    "preferences explicit captions off",
+    "src/preferences.js",
+    "value=preference===false?null:resolveTrack",
+    "value=preference===false?'':resolveTrack",
+    "test/preferences.test.js"
+  ],
+  [
+    "preferences advertised rate validation",
+    "src/preferences.js",
+    "if(c.playbackRates&&!(await player.getPlaybackRates()).includes(preference))value=undefined;",
+    "if(false)value=undefined;",
+    "test/preferences.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
