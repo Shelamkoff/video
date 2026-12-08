@@ -118,3 +118,31 @@ test("vimeo: audio tracks preserve distinguishable same-language roles and rejec
   let rejected=false;try{await p.setAudioTrack(original[1].id)}catch(error){if(!(error instanceof RangeError))throw error;rejected=true}
   equal(rejected,true);
 });
+
+test("native: a pending resource switch does not expose the previous source's terminal state or timeline",()=>{
+  const sdk=nativeFixture();
+  const ranges={length:1,start:()=>0,end:()=>90};
+  Object.assign(sdk,{src:"https://cdn.example/old.mp4",currentSrc:"https://cdn.example/old.mp4",readyState:4,networkState:1,duration:90,currentTime:90,ended:true,buffered:ranges,seekable:ranges,load(){}});
+  const provider=createNativeProvider(sdk);
+  provider.loadSource({kind:"native",src:"https://cdn.example/new.mp4"});
+  const pending=provider.getState();
+  equal(pending.loading,true);equal(pending.ended,null);equal(pending.currentTime,null);equal(pending.duration,null);
+  equal(provider.getTimeline().seekable.length,0);
+  sdk.currentSrc=sdk.src;sdk.readyState=0;
+  equal(provider.getState().loading,true);
+  sdk.readyState=1;sdk.currentTime=0;sdk.duration=120;sdk.ended=false;
+  equal(provider.getState().ended,false);equal(provider.getState().duration,120);
+  equal(provider.getTimeline().seekable.length,1);
+});
+test("native: external replacement and terminal load failure do not leave a managed transition stuck",()=>{
+  const sdk=nativeFixture();
+  Object.assign(sdk,{src:"https://cdn.example/old.mp4",currentSrc:"https://cdn.example/old.mp4",readyState:4,networkState:1,duration:90,load(){}});
+  const provider=createNativeProvider(sdk);
+  provider.loadSource({kind:"native",src:"https://cdn.example/new.mp4"});
+  equal(provider.getState().loading,true);
+  sdk.src="https://cdn.example/external.mp4";sdk.currentSrc=sdk.src;sdk.duration=150;
+  equal(provider.getState().duration,150);
+  provider.loadSource({kind:"native",src:"https://cdn.example/missing.mp4"});
+  sdk.networkState=3;sdk.error={code:4};sdk.readyState=0;sdk.duration=NaN;
+  equal(provider.getState().loading,false);
+});

@@ -123,7 +123,7 @@ Use `player.loadSource({kind, src})` with the adapter already attached to the pl
 | YouTube | `youtube` | Video id |
 | Vimeo | `vimeo` | Numeric id as a string, or full Vimeo HTTPS URL including the unlisted hash if required |
 
-The promise confirms the provider's source request; native/HLS/YouTube may still be loading or cueing. Vimeo and Shaka wait for their SDK load promises. Loading does not request playback, but underlying autoplay configuration may apply. Check `capabilities.source`; older/custom SDKs without source loading reject as unsupported. A second load while the first is pending rejects with `SourceLoadInProgressError`. A rejection may leave the provider partially changed. Switch within the existing adapter; switching between different provider kinds requires a different adapter. Source ownership and network readiness remain with the provider.
+The promise confirms the provider's source request; native/HLS/YouTube may still be loading or cueing. During a managed native source change, observations and time ranges from the previous resource are suppressed until the selected resource has metadata (or a terminal load failure is reported). Vimeo and Shaka wait for their SDK load promises. Loading does not request playback, but underlying autoplay configuration may apply. Check `capabilities.source`; older/custom SDKs without source loading reject as unsupported. A second load while the first is pending rejects with `SourceLoadInProgressError`. A rejection may leave the provider partially changed. Switch within the existing adapter; switching between different provider kinds requires a different adapter. Source ownership and network readiness remain with the provider.
 
 ## Playlists
 

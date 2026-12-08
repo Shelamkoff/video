@@ -81,12 +81,28 @@ function createNativeAudioTrackFeatures(video) {
 
 export function createNativeProvider(video,{fullscreenTarget=video}={}){
   const document=video.ownerDocument;
+  let requestedSrc=null;
+  function transitioning(){
+    // currentSrc can still refer to the previous resource after src is
+    // assigned. Do not attribute its terminal state to the new request.
+    if(requestedSrc===null||typeof video.currentSrc!=="string")return false;
+    // Direct external changes are outside the managed load contract.
+    if(video.src!==requestedSrc||video.srcObject!=null){requestedSrc=null;return false}
+    if(video.currentSrc===requestedSrc&&video.readyState>=1){requestedSrc=null;return false}
+    // Terminal media errors must remain observable without waiting forever.
+    if(video.error&&video.networkState===3){requestedSrc=null;return false}
+    return true;
+  }
   return {
     ...createNativeDisplayFeatures(video,fullscreenTarget),
     ...createNativeTextTrackFeatures(video),
     ...createNativeAudioTrackFeatures(video),
-    getTimeline(){return {buffered:timeRanges(video.buffered),seekable:timeRanges(video.seekable)}},
+    getTimeline(){return transitioning()?{buffered:[],seekable:[]}:{buffered:timeRanges(video.buffered),seekable:timeRanges(video.seekable)}},
     getState(){
+      if(transitioning())return {
+        currentTime:null,duration:null,live:null,paused:null,ended:null,seeking:null,
+        volume:video.volume,muted:video.muted,playbackRate:video.playbackRate,buffering:null,loading:true
+      };
       return {
         currentTime:Number.isFinite(video.currentTime)?video.currentTime:null,
         duration:Number.isNaN(video.duration)?null:video.duration,
@@ -120,6 +136,7 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
         if("srcObject" in video&&video.srcObject!==null)video.srcObject=null;
         // Setting src already runs HTML's media element load algorithm.
         video.src=src;
+        requestedSrc=video.src;
       }
     }:{}),
     goLive(){
