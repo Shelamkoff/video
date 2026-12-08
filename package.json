@@ -67,6 +67,10 @@
     "./embeds": {
       "types": "./types/embeds.d.ts",
       "import": "./src/embeds.js"
+    },
+    "./remote-playback": {
+      "types": "./types/remote-playback.d.ts",
+      "import": "./src/remote-playback.js"
     }
   },
   "files": [

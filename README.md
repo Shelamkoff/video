@@ -168,6 +168,12 @@ view.setMetadata({title: 'Movie', thumbnails});
 
 The parser accepts a WebVTT image-thumbnail subset: a cue with one HTTP(S) image URL or a relative URL, optionally ending in `#xywh=x,y,width,height` (pixel sprite regions). Cues are immutable, non-overlapping, half-open intervals; use `thumbnails.at(seconds)` to look up a frame. Gaps display time only. Malformed input, unsupported schemes/fragments, oversized manifests and overlapping cues reject. The view requests images lazily on pointer hover and uses the sprite region without drawing to canvas. When a thumbnail index is supplied, no second preview video is loaded. Clear thumbnails or pass new metadata when changing media. Serve the VTT and images from trusted origins; fetching the VTT is the application's responsibility.
 
+## Remote playback
+
+Use `createRemotePlayback(video)` from `@shelamkoff/video/remote-playback` for the browser's route picker, connection state and availability. It uses the standard Remote Playback API or Safari's AirPlay picker if available. `prompt()` must be called in direct response to user interaction; `subscribe(listener)` monitors only while subscribed and returns an unsubscriber; `destroy()` releases monitoring without disconnecting the borrowed media. An unknown availability (`null`) is not a proof of absence. Browser support and actual receiver compatibility vary.
+
+For the optional view button, install `player.use(createRemotePlaybackPlugin(video, view.slots.trailing))`. The plugin borrows the video and view slot and cleans up its own button and listeners. This is browser-managed routing, not a Google Cast Sender/Receiver SDK integration.
+
 ## Chapters
 
 `createVideoChapters(items)` from `@shelamkoff/video/chapters` returns sorted immutable chapter intervals and `at(seconds)` for a media-time lookup. Each entry has a nonnegative finite `start`, a nonempty `title`, and an optional exclusive `end`. Intervals must not overlap; without an explicit end a chapter extends to the next start (or Infinity for the last entry). Lookup returns null in gaps. Supply the same entries as `chapters` in the view options or `view.setMetadata({ title, chapters })` to show chapter markers, chapter names in seek previews and a chapter selector. The view resets chapters when new metadata omits them. Chapter metadata comes from the application; automatic manifest/WebVTT chapter ingestion is not implemented.
