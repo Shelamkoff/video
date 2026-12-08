@@ -28,6 +28,8 @@ export interface VideoSourceSession {
   readonly player: VideoPlayer;
   /** Initial source used to open this session, not a mutable playback observation. */
   readonly source: VideoSource;
+  /** Concrete transport source when a recovery opener resolves a fallback. */
+  readonly resolvedSource?: VideoSource;
   /** Destroy the controller immediately, then await owned SDK cleanup. */
   destroy(): Promise<void>;
 }

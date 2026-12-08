@@ -1,0 +1,141 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
+import {createVideoSessionManager,VideoSessionCleanupError} from '../src/session.js';
+import {createRecoveringSessionOpener,VideoRecoveryExhaustedError,waitForVideoReady} from '../src/recovery.js';
+
+const source=src=>({kind:'native',src});
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
+function fixture(request,log,{dispose,reader}={}){
+  let state={duration:null,paused:true},reads=0;
+  const listeners=new Set(),errors=new Set();
+  const player=createVideoPlayer({
+    getState(){reads++;return reader?reader():state},
+    subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)},
+    play(){log.push('play')},pause(){},
+    loadSource(){state={duration:null,paused:true}}
+  });
+  return {session:{player,source:request,async destroy(){player.destroy();log.push('close:'+request.src);await dispose?.()}},
+    update(patch){state={...state,...patch};for(const fn of listeners)fn()},
+    fail(fatal=true){for(const fn of errors)fn({provider:'native',code:'network',message:'Media failed',fatal})},
+    count:()=>listeners.size+errors.size,reads:()=>reads};
+}
+const signal=()=>new AbortController().signal;
+const attempts=(...values)=>()=>values.map(src=>({source:source(src)}));
+
+test('ordered retry and fallback retain logical identity and destroy failed sessions first',async()=>{
+  const log=[],errors=[],verification=Error('bad metadata');
+  const opener=createRecoveringSessionOpener(request=>{
+    log.push('open:'+request.src);
+    return fixture(request,log).session;
+  },{
+    plan:attempts('primary','primary','backup'),
+    shouldRetry(error,ctx){errors.push([error,ctx.attempt.index,ctx.next.source.src]);return true},
+    verify(session){if(session.source.src==='primary')throw verification}
+  });
+  const manager=createVideoSessionManager({openSource:opener});
+  await manager.open(source('movie'));
+  assert.deepEqual(manager.source,source('movie'));
+  assert.deepEqual(manager.resolvedSource,source('backup'));
+  assert.equal(manager.player.sourceRevision,1);
+  assert.deepEqual(log,['open:primary','close:primary','open:primary','close:primary','open:backup']);
+  assert.deepEqual(errors,[[verification,0,'primary'],[verification,1,'backup']]);
+  await manager.destroy();assert.equal(log.at(-1),'close:backup');
+});
+
+test('retry delays are abortable and do not begin an obsolete attempt',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const controller=new AbortController(),calls=[];
+  const opener=createRecoveringSessionOpener(request=>{calls.push(request.src);throw Error('offline')},{
+    plan:()=>[{source:source('a')},{source:source('b'),delayMs:1000}],shouldRetry:()=>true
+  });
+  const pending=opener(source('movie'),controller.signal),failure=assert.rejects(pending,{name:'AbortError'});
+  await flush();assert.deepEqual(calls,['a']);
+  t.mock.timers.tick(500);await flush();assert.deepEqual(calls,['a']);
+  controller.abort();await failure;t.mock.timers.tick(2000);await flush();
+  assert.deepEqual(calls,['a']);
+});
+
+test('late successful opening after abort is disposed, never verified or retried',async()=>{
+  const log=[],gate=deferred(),controller=new AbortController();
+  const opener=createRecoveringSessionOpener(async request=>{await gate.promise;return fixture(request,log).session},{
+    plan:attempts('a','b'),shouldRetry:()=>{throw Error('unexpected retry')},verify:()=>{throw Error('unexpected verification')}
+  });
+  const pending=opener(source('movie'),controller.signal),failure=assert.rejects(pending,{name:'AbortError'});
+  await flush();controller.abort();gate.resolve();await failure;
+  assert.deepEqual(log,['close:a']);
+});
+
+test('ordinary exhaustion, classifier refusal, and cancellation are distinct',async()=>{
+  const failure=Error('network'),calls=[];
+  const open=request=>{calls.push(request.src);throw failure};
+  const exhausted=createRecoveringSessionOpener(open,{plan:attempts('a','b'),shouldRetry:()=>true});
+  await assert.rejects(exhausted(source('movie'),signal()),error=>error instanceof VideoRecoveryExhaustedError&&error.errors.length===2);
+  assert.deepEqual(calls,['a','b']);
+  const refused=createRecoveringSessionOpener(open,{plan:attempts('a','b'),shouldRetry:()=>false});
+  await assert.rejects(refused(source('movie'),signal()),error=>error===failure);
+  const bad=createRecoveringSessionOpener(open,{plan:attempts('a','b'),shouldRetry:()=>undefined});
+  await assert.rejects(bad(source('movie'),signal()),TypeError);
+  const cancelled=createRecoveringSessionOpener(()=>{throw Object.assign(Error('cancelled'),{name:'AbortError'})},{plan:attempts('a','b'),shouldRetry:()=>{throw Error('not called')}});
+  await assert.rejects(cancelled(source('movie'),signal()),{name:'AbortError'});
+});
+
+test('uncertain cleanup prevents fallback and poisons the manager',async()=>{
+  const log=[],opener=createRecoveringSessionOpener(request=>{
+    log.push('open:'+request.src);return fixture(request,log,{dispose(){throw Error('cleanup failed')}}).session;
+  },{plan:attempts('a','b'),shouldRetry:()=>true,verify(){throw Error('verification failed')}});
+  const manager=createVideoSessionManager({openSource:opener});
+  await assert.rejects(manager.open(source('movie')),VideoSessionCleanupError);
+  await assert.rejects(manager.open(source('other')),/requires replacement/);
+  assert.deepEqual(log,['open:a','close:a']);
+  await manager.destroy();
+});
+
+test('invalid plans and returned session contracts are rejected without retries',async()=>{
+  const log=[],open=request=>fixture({...request,src:'wrong'},log).session;
+  assert.throws(()=>createRecoveringSessionOpener(open,{}),TypeError);
+  for(const plan of [()=>[],()=>null,()=>[{source:source('a'),delayMs:-1}],()=>[{source:null}]]){
+    const opener=createRecoveringSessionOpener(open,{plan,shouldRetry:()=>true});
+    await assert.rejects(opener(source('movie'),signal()));
+  }
+  const opener=createRecoveringSessionOpener(open,{plan:attempts('a','b'),shouldRetry:()=>true});
+  await assert.rejects(opener(source('movie'),signal()),/Invalid owned recovery session/);
+  assert.deepEqual(log,['close:wrong']);
+});
+
+test('readiness ignores zero duration and nonfatal errors and resolves confirmed metadata',async()=>{
+  const f=fixture(source('a'),[]);
+  const pending=waitForVideoReady(f.session.player,{timeoutMs:1000});
+  await flush();f.update({duration:0});f.fail(false);await flush();
+  assert.equal(f.count(),2);
+  f.update({duration:12});const ready=await pending;
+  assert.equal(ready.duration,12);assert.equal(f.count(),0);
+  await f.session.destroy();
+  const live=fixture(source('live'),[]);
+  const liveReady=waitForVideoReady(live.session.player,{timeoutMs:1000});
+  live.update({live:true,duration:Infinity});
+  assert.equal((await liveReady).live,true);assert.equal(live.count(),0);
+  await live.session.destroy();
+});
+
+test('readiness fatal error and source changes release listeners',async()=>{
+  const f=fixture(source('a'),[]);
+  const pending=waitForVideoReady(f.session.player,{timeoutMs:1000}),failed=assert.rejects(pending,/Media failed/);
+  f.fail();await failed;assert.equal(f.count(),0);
+  const next=waitForVideoReady(f.session.player,{timeoutMs:1000}),changed=assert.rejects(next,/source changed/);
+  await f.session.player.loadSource(source('b'));await changed;assert.equal(f.count(),0);
+  await f.session.destroy();
+});
+
+test('readiness timeout and abort are independent of stalled provider observations',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const hold=deferred(),f=fixture(source('a'),[],{reader:()=>hold.promise});
+  const pending=waitForVideoReady(f.session.player,{timeoutMs:50}),failure=assert.rejects(pending,/timeout/);
+  t.mock.timers.tick(50);await failure;assert.equal(f.count(),0);
+  const controller=new AbortController(),next=waitForVideoReady(f.session.player,{timeoutMs:1000,signal:controller.signal});
+  const aborted=assert.rejects(next,{name:'AbortError'});controller.abort();await aborted;
+  hold.reject(Error('late read'));await flush();assert.equal(f.count(),0);
+  await f.session.destroy();
+});

@@ -127,6 +127,10 @@
     "./session": {
       "types": "./types/session.d.ts",
       "import": "./src/session.js"
+    },
+    "./recovery": {
+      "types": "./types/recovery.d.ts",
+      "import": "./src/recovery.js"
     }
   },
   "files": [

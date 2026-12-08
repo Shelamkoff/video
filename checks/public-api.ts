@@ -183,3 +183,14 @@ await preloadManager.open('/first.mp4');
 await preloadManager.prepare('/next.mp4');
 const prepared=preloadManager.preparedSource;
 await preloadManager.open('/next.mp4');await preloadManager.clearPrepared();await preloadManager.destroy();
+
+import {createRecoveringSessionOpener,waitForVideoReady} from '@shelamkoff/video/recovery';
+const recoveringOpener=createRecoveringSessionOpener(browserOpener,{
+  plan:source=>[{source},{source,delayMs:1000},{source:{kind:'native',src:'/backup.mp4'}}],
+  shouldRetry:()=>true,
+  async verify(session,signal){await waitForVideoReady(session.player,{signal,timeoutMs:10000})}
+});
+const recoveryManager=createVideoSessionManager({openSource:recoveringOpener});
+await recoveryManager.open('/movie.mp4');
+const resolvedTransport=recoveryManager.resolvedSource;
+await recoveryManager.destroy();

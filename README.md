@@ -126,6 +126,27 @@ await manager.open('/next.mp4');    // Reuses the exact prepared session.
 
 Preparation reserves one independent hidden video and never changes the active source revision or starts playback. The matching load adopts that video; another load or `clearPrepared()` aborts and releases it. Native browser preload is advisory, not a buffer-readiness guarantee. The host chooses whether and when to prepare the next playlist item. The built-in browser preparer accepts native sources only; other kinds require an explicit independent preparer. Destroy the manager to release both active and prepared resources.
 
+### Retry and fallback while opening a source
+
+```js
+import { createRecoveringSessionOpener, waitForVideoReady } from '@shelamkoff/video/recovery';
+
+const openSource = createRecoveringSessionOpener(opener, {
+  plan: source => [
+    {source},
+    {source, delayMs: 1000},
+    {source: {kind: 'native', src: '/equivalent-backup.mp4'}}
+  ],
+  shouldRetry: error => isTransientPlaybackError(error),
+  async verify(session, signal) {
+    await waitForVideoReady(session.player, {signal, timeoutMs: 10000});
+  }
+});
+const manager = createVideoSessionManager({openSource});
+```
+
+The application supplies the finite plan, error policy and equivalent authorized sources. Failed attempts are disposed before retry. Cancellation and uncertain resource cleanup never trigger fallback. `manager.source` remains the logical source and `manager.resolvedSource` identifies the concrete transport. The optional readiness helper verifies positive duration or confirmed live metadata, not decoded frames. It has a bounded timeout and detaches its observers. Opening does not start playback.
+
 ## YouTube and Vimeo embeds
 
 ```js

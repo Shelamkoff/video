@@ -12,6 +12,7 @@ export interface VideoSessionManager {
   /** Stable controller identity; capabilities follow the active provider. */
   readonly player:VideoPlayer;
   readonly source:VideoSource|null;
+  readonly resolvedSource:VideoSource|null;
   /** Accepted speculative session, not a guarantee of decoder/buffer readiness. */
   readonly preparedSource:VideoSource|null;
   prepare(input:string|VideoSource):Promise<boolean>;
