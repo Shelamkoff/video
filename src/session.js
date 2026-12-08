@@ -21,6 +21,10 @@ function aborted(){const error=new Error('Video source session cancelled');error
 export class VideoSessionCleanupError extends AggregateError {
   constructor(errors,message='Video session resources could not be released'){super(errors,message);this.name='VideoSessionCleanupError'}
 }
+/** A prepared session became unusable before any activation side effects. */
+export class PreparedVideoSourceUnavailableError extends Error {
+  constructor(message='Prepared video source is unavailable',options){super(message,options);this.name='PreparedVideoSourceUnavailableError'}
+}
 export class NoVideoSourceError extends Error {
   constructor(){super('No video source is committed');this.name='NoVideoSourceError'}
 }
@@ -149,9 +153,23 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
         if(poisoned)throw new Error('Video session manager requires replacement after failed disposal',{cause:poisoned});
         if(entry){
           if(!valid())throw aborted();
-          await entry.session.activate();
-        }else{
+          try{await entry.session.activate()}
+          catch(error){
+            if(!(error instanceof PreparedVideoSourceUnavailableError))throw error;
+            // A failed speculative session is disposable. Only this explicit
+            // pre-activation failure permits a cold open of the same source.
+            const failed=entry;entry=null;
+            try{await dispose(failed)}catch(cleanup){
+              poisoned=cleanup;
+              throw new VideoSessionCleanupError([error,cleanup],'Prepared video cleanup failed');
+            }
+            if(!valid())throw aborted();
+            report(error);
+          }
+        }
+        if(!entry){
           if(!valid())throw aborted();
+          if(poisoned)throw new Error('Video session manager requires replacement after failed disposal',{cause:poisoned});
           const session=await openSource(source,controller.signal);
           if(session&&typeof session.destroy==='function')entry={session,removers:[]};
         }
@@ -266,20 +284,34 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
 
 /** Create a fresh owned browser surface per source, without obscuring embed controls. */
 export function createBrowserSessionOpener(container,{
-  createFactories=()=>({}),configureVideo=()=>{},fullscreenTarget
+  createFactories=()=>({}),configureVideo=()=>{},fullscreenTarget,
+  prepareKinds=['native'],verifyPrepared
 }={}){
   if(!container?.ownerDocument||typeof container.append!=='function')throw new TypeError('Expected a browser session container');
-  if(typeof createFactories!=='function'||typeof configureVideo!=='function')throw new TypeError('Expected browser session callbacks');
+  if(typeof createFactories!=='function'||typeof configureVideo!=='function'||(verifyPrepared!==undefined&&typeof verifyPrepared!=='function'))throw new TypeError('Expected browser session callbacks');
+  if(!Array.isArray(prepareKinds))throw new TypeError('Expected preparation source kinds');
+  const kinds=new Set(Array.from(prepareKinds));
+  for(const kind of kinds)if(!['native','hls','shaka'].includes(kind))throw new TypeError('Unsupported browser preparation kind: '+kind);
   async function open(source,signal,prepared=false){
-    if(prepared&&source.kind!=='native')throw new UnsupportedOperationError('prepare '+source.kind);
+    if(prepared&&!kinds.has(source.kind))throw new UnsupportedOperationError('prepare '+source.kind);
     if(signal?.aborted)throw signal.reason??aborted();
     const document=container.ownerDocument,surface=document.createElement('div');
     surface.className='vp-session-surface';
     if(prepared){surface.hidden=true;surface.inert=true}
     const video=source.kind==='youtube'||source.kind==='vimeo'?undefined:document.createElement('video');
-    let session,closing;
+    let session,closing,removePreparedErrors=null,preparedFailure=null;
+    function detachPreparedErrors(){
+      const remove=removePreparedErrors;removePreparedErrors=null;
+      remove?.();
+    }
+    function checkPrepared(){
+      if(preparedFailure)throw new PreparedVideoSourceUnavailableError('Prepared source reported a fatal playback error',{cause:preparedFailure});
+      if(video?.error)throw new PreparedVideoSourceUnavailableError('Prepared media element reported an error',{cause:video.error});
+      if(video?.paused===false)throw new PreparedVideoSourceUnavailableError('Prepared media unexpectedly started playing');
+    }
     async function release(){
       const failures=[];
+      try{detachPreparedErrors()}catch(error){failures.push(error)}
       if(video){try{video.pause()}catch(error){failures.push(error)}}
       try{await session?.destroy()}catch(error){failures.push(error)}
       if(video){
@@ -299,13 +331,29 @@ export function createBrowserSessionOpener(container,{
         surface.append(video);
       }
       container.append(surface);
-      const factories=createFactories(Object.freeze({source,surface,video}));
+      const factories=createFactories(Object.freeze({source,surface,video,prepared}));
       session=await openVideoSource(source,{
         ...(video===undefined?{}:{video}),fullscreenTarget:fullscreenTarget??surface,factories,signal
       });
+      if(prepared){
+        if(session.player.capabilities.errors)removePreparedErrors=session.player.subscribeErrors(error=>{
+          if(error.fatal===true&&!preparedFailure)preparedFailure=error;
+        });
+        checkPrepared();
+        if(verifyPrepared)await verifyPrepared(session,signal);
+        if(signal?.aborted)throw signal.reason??aborted();
+        checkPrepared();
+      }
+      let activated=!prepared;
       return Object.freeze({
         player:session.player,source:session.source,surface,video,
-        activate(){if(closing)throw new Error('Browser session is closing');surface.hidden=false;surface.inert=false},
+        activate(){
+          if(closing)throw new Error('Browser session is closing');
+          if(activated)return;
+          checkPrepared();
+          detachPreparedErrors();
+          activated=true;surface.hidden=false;surface.inert=false;
+        },
         destroy(){
           if(!closing){
             let resolve,reject;

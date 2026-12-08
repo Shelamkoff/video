@@ -225,3 +225,11 @@ const removeQoE=sourcePlayer.use(qoe.plugin);
 qoe.markPlayRequested();
 const qoeMetrics:VideoQoEMetrics=qoe.getMetrics();
 qoe.cancelPlayRequest();qoe.refresh();removeQoE();
+
+const streamingPreparer=createBrowserSessionOpener(root,{
+  prepareKinds:['native','hls','shaka'],
+  createFactories({prepared}){const speculative:boolean=prepared;return {}},
+  async verifyPrepared(session,signal){await waitForVideoReady(session.player,{timeoutMs:10000,...(signal?{signal}:{})})}
+});
+const streamManager=createVideoSessionManager({openSource:streamingPreparer,prepareSource:streamingPreparer.prepare});
+await streamManager.prepare('/next.m3u8');await streamManager.clearPrepared();await streamManager.destroy();

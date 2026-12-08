@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createVideoPlayer,SourceCommandInProgressError} from '../src/index.js';
-import {createVideoSessionManager,createBrowserSessionOpener,NoVideoSourceError,VideoSessionCleanupError} from '../src/session.js';
+import {createVideoSessionManager,createBrowserSessionOpener,NoVideoSourceError,VideoSessionCleanupError,PreparedVideoSourceUnavailableError} from '../src/session.js';
 import {createVideoPlaylist} from '../src/playlist.js';
 
 const source=(kind,src=kind)=>({kind,src});
@@ -484,5 +484,138 @@ test('stale choice and display reads cannot report the previous provider after r
   await manager.open(source('native','b'));
   for(const gate of waits)gate.reject(Error('obsolete provider'));
   assert.deepEqual(await Promise.all(pending),[[],[],[],[],{buffered:[],seekable:[]},{fullscreen:null,pictureInPicture:null}]);
+  await manager.destroy();
+});
+
+
+test('stream preparation is opt-in and factory callbacks distinguish independent speculative media',async()=>{
+  const {container}=fakeDom(),calls=[];
+  const createFactories=({source,prepared,video})=>{
+    calls.push([source.kind,prepared,video]);
+    return {[source.kind]:()=>({
+      provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){}}
+    })};
+  };
+  const ordinary=createBrowserSessionOpener(container,{createFactories});
+  for(const kind of ['hls','shaka'])await assert.rejects(ordinary.prepare(source(kind,'stream'),new AbortController().signal),{name:'UnsupportedOperationError'});
+  for(const prepareKinds of [null,'hls',['youtube'],['vimeo'],['custom']])assert.throws(()=>createBrowserSessionOpener(container,{prepareKinds}),TypeError);
+  const kinds=['native','hls','shaka'];
+  const opener=createBrowserSessionOpener(container,{createFactories,prepareKinds:kinds});
+  kinds.length=0;
+  for(const kind of ['hls','shaka']){
+    const first=await opener(source(kind,'first'),new AbortController().signal);
+    const prepared=await opener.prepare(source(kind,'next'),new AbortController().signal);
+    assert.equal(prepared.surface.hidden,true);assert.equal(prepared.surface.inert,true);
+    assert.equal(prepared.video.autoplay,false);assert.equal(prepared.video.paused,true);
+    assert.notEqual(first.video,prepared.video);
+    assert.deepEqual(calls.slice(-2).map(([name,flag])=>[name,flag]),[[kind,false],[kind,true]]);
+    await first.destroy();prepared.activate();prepared.activate();
+    assert.equal(prepared.surface.hidden,false);assert.equal(prepared.surface.inert,false);
+    await prepared.destroy();
+  }
+  assert.deepEqual(container.children,[]);
+});
+
+test('readiness verification applies only to preparation and cancellation releases its owned session',async()=>{
+  const {container,log}=fakeDom(),hold=deferred();let verified=0;
+  const opener=createBrowserSessionOpener(container,{
+    prepareKinds:['shaka'],
+    createFactories:()=>({shaka:()=>({
+      provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){}},
+      dispose(){log.push('dispose:shaka')}
+    })}),
+    async verifyPrepared(session,signal){
+      verified++;assert.equal(session.source.kind,'shaka');assert.equal(signal.aborted,false);
+      await hold.promise;
+    }
+  });
+  const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare});
+  await manager.open(source('shaka','first'));assert.equal(verified,0);
+  const pending=manager.prepare(source('shaka','next')),failure=assert.rejects(pending,{name:'AbortError'});
+  await flush();assert.equal(verified,1);assert.equal(manager.preparedSource,null);
+  assert.equal(container.children.length,2);
+  const clearing=manager.clearPrepared();
+  hold.resolve();await failure;await clearing;
+  assert.equal(container.children.length,1);assert.equal(manager.source.src,'first');
+  assert.equal(log.filter(x=>x==='dispose:shaka').length,1);
+  await manager.destroy();assert.equal(container.children.length,0);
+});
+
+test('a late fatal error in a prepared stream releases it before ordinary opening',async()=>{
+  const {container}=fakeDom(),entries=[],reports=[],log=[];
+  const opener=createBrowserSessionOpener(container,{
+    prepareKinds:['hls'],
+    createFactories({source,prepared,video}){
+      const entry={source,prepared,video,errors:new Set()};
+      entries.push(entry);log.push('open:'+source.src+':'+prepared);
+      return {hls:()=>({
+        provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){},
+          subscribeErrors(fn){entry.errors.add(fn);return()=>entry.errors.delete(fn)}},
+        dispose(){log.push('close:'+source.src+':'+prepared)}
+      })};
+    }
+  });
+  const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare,onError:error=>reports.push(error)});
+  await manager.open(source('hls','a'));await manager.prepare(source('hls','b'));
+  const active=manager.player,revision=active.sourceRevision;
+  const received=[];active.subscribeErrors(error=>received.push(error));
+  const emit=(entry,fatal)=>{for(const fn of [...entry.errors])fn({provider:'hls',code:'network',message:'failed',fatal})};
+  emit(entries[1],false);emit(entries[1],true);assert.deepEqual(received,[]);
+  assert.equal(manager.player.sourceRevision,revision);
+  await manager.open(source('hls','b'));
+  assert.equal(manager.source.src,'b');assert.equal(manager.preparedSource,null);
+  assert.equal(reports.length,1);assert.ok(reports[0] instanceof PreparedVideoSourceUnavailableError);
+  assert.deepEqual(log,['open:a:false','open:b:true','close:a:false','close:b:true','open:b:false']);
+  assert.equal(entries[1].errors.size,0);assert.equal(container.children.length,1);
+  assert.equal(container.children[0].children[0],entries[2].video);
+  emit(entries[2],true);assert.equal(received.length,1);
+  await manager.destroy();assert.equal(container.children.length,0);
+});
+
+test('a healthy staged stream releases its speculative error observer at activation',async()=>{
+  const {container}=fakeDom(),entries=[];
+  const opener=createBrowserSessionOpener(container,{prepareKinds:['shaka'],createFactories({source}){
+    const errors=new Set();entries.push(errors);
+    return {[source.kind]:()=>({provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){},
+      subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)}}})};
+  }});
+  const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare});
+  await manager.prepare(source('shaka','b'));assert.equal(entries[0].size,1);
+  for(const fn of [...entries[0]])fn({provider:'shaka',code:'retry',message:'retry',fatal:false});
+  await manager.open(source('shaka','b'));
+  assert.equal(entries.length,1);assert.equal(entries[0].size,1);
+  assert.equal(container.children[0].hidden,false);assert.equal(container.children[0].inert,false);
+  await manager.destroy();assert.equal(entries[0].size,0);
+});
+
+test('cold fallback is forbidden when unusable preparation cleanup fails',async()=>{
+  const log=[],manager=createVideoSessionManager({
+    openSource(request){log.push('open:'+request.src);return resources(request,log).session},
+    prepareSource(request){
+      const entry=resources(request,log,{dispose:()=>{throw Error('cleanup failed')}});
+      return {...entry.session,activate(){throw new PreparedVideoSourceUnavailableError()}};
+    }
+  });
+  await manager.prepare(source('hls','b'));
+  await assert.rejects(manager.open(source('hls','b')),VideoSessionCleanupError);
+  assert.deepEqual(log,['close:b']);
+  await assert.rejects(manager.open(source('hls','c')),/requires replacement/);
+  await manager.destroy();
+});
+
+test('failed verification is cleaned up without affecting the active source',async()=>{
+  const {container}=fakeDom(),log=[];
+  const opener=createBrowserSessionOpener(container,{
+    prepareKinds:['hls'],createFactories:({source})=>({[source.kind]:()=>({
+      provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){}},
+      dispose(){log.push(source.src)}
+    })}),
+    verifyPrepared(){throw Error('metadata timeout')}
+  });
+  const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare});
+  await manager.open(source('hls','a'));
+  await assert.rejects(manager.prepare(source('hls','b')),/metadata timeout/);
+  assert.equal(manager.source.src,'a');assert.equal(manager.preparedSource,null);assert.equal(container.children.length,1);
+  await manager.open(source('hls','b'));assert.deepEqual(log,['b','a']);
   await manager.destroy();
 });

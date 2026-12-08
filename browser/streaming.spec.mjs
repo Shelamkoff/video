@@ -331,3 +331,99 @@ test('native QoE measures observed startup progress and actual video diagnostics
   await expect.poll(()=>page.evaluate(()=>window.qoeTest.qoe.getMetrics().observedPlayingSeconds)).toBeGreaterThan(0);
   await page.evaluate(()=>window.qoeTest.player.destroy());
 });
+
+
+test('HLS and DASH preparation reuses real buffered engines and leaves the active media playing',async({page})=>{
+  test.setTimeout(90000);
+  await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});
+  await page.addScriptTag({url:'/node_modules/shaka-player/dist/shaka-player.compiled.js'});
+  await page.evaluate(async()=>{
+    window.shaka.polyfill.installAll();
+    const {createVideoSessionManager,createBrowserSessionOpener}=await import('/src/session.js');
+    const {createHlsSourceFactory,createShakaSourceFactory}=await import('/src/browser.js');
+    const {waitForVideoReady}=await import('/src/recovery.js');
+    const container=document.createElement('div');container.id='stream-preload';document.body.append(container);
+    const builds=[];
+    const opener=createBrowserSessionOpener(container,{
+      prepareKinds:['native','hls','shaka'],
+      configureVideo(video){video.muted=true;video.width=480;video.height=270},
+      createFactories({source,prepared,video}){
+        builds.push({kind:source.kind,prepared,video});
+        return {
+          hls:createHlsSourceFactory(window.Hls,{enableWorker:false,maxBufferLength:6,maxMaxBufferLength:12}),
+          shaka:createShakaSourceFactory(window.shaka.Player,engine=>{engine.configure({streaming:{bufferingGoal:6}})})
+        };
+      },
+      async verifyPrepared(session,signal){await waitForVideoReady(session.player,{timeoutMs:15000,signal})}
+    });
+    const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare});
+    await manager.open('/test-media/sintel/trailer.mp4');
+    window.streamingPreload={manager,container,builds,staged:null,old:null};
+  });
+  const active=page.locator('#stream-preload .vp-session-surface:not([hidden]) > video');
+  const staged=page.locator('#stream-preload .vp-session-surface[hidden] > video');
+  await expect.poll(()=>active.evaluate(el=>el.readyState),{timeout:15000}).toBeGreaterThanOrEqual(2);
+  await page.evaluate(()=>window.streamingPreload.manager.player.play());
+  await expect.poll(()=>active.evaluate(el=>el.currentTime)).toBeGreaterThan(.1);
+  for(const source of [
+    {kind:'hls',src:'/.test-media/hls/master.m3u8'},
+    {kind:'shaka',src:'/.test-media/dash/index.mpd'}
+  ]){
+    const result=await page.evaluate(async source=>{
+      const t=window.streamingPreload;
+      t.old=t.container.querySelector('.vp-session-surface:not([hidden]) video');
+      const revision=t.manager.player.sourceRevision;
+      const prepared=await t.manager.prepare(source);
+      t.staged=t.container.querySelector('[hidden] video');
+      return {prepared,sameRevision:revision===t.manager.player.sourceRevision,activePlaying:!t.old.paused,
+        stagedPaused:t.staged.paused,inert:t.staged.parentElement.inert,
+        kind:t.manager.preparedSource.kind,builds:t.builds.length};
+    },source);
+    expect(result).toMatchObject({prepared:true,sameRevision:true,activePlaying:true,stagedPaused:true,inert:true,kind:source.kind});
+    await expect(staged).toHaveCount(1);
+    await expect.poll(()=>staged.evaluate(el=>el.buffered.length),{timeout:20000}).toBeGreaterThan(0);
+    expect(await staged.evaluate(el=>el.paused)).toBe(true);
+    await page.evaluate(source=>window.streamingPreload.manager.open(source),source);
+    expect(await page.evaluate(()=>{const t=window.streamingPreload;return {
+      reused:t.container.querySelector('video')===t.staged,oldReleased:!t.old.isConnected&&t.old.paused,builds:t.builds.length
+    }})).toEqual({reused:true,oldReleased:true,builds:result.builds});
+    await expect(staged).toHaveCount(0);await expect(active).toHaveCount(1);
+    await page.evaluate(()=>window.streamingPreload.manager.player.play());
+    await expect.poll(()=>active.evaluate(el=>el.currentTime),{timeout:15000}).toBeGreaterThan(.1);
+  }
+  await page.evaluate(()=>window.streamingPreload.manager.destroy());
+  await expect(page.locator('#stream-preload video')).toHaveCount(0);
+});
+
+test('discarding a real HLS preparation preserves the current source and releases its surface',async({page})=>{
+  test.setTimeout(60000);
+  await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});
+  await page.evaluate(async()=>{
+    const {createVideoSessionManager,createBrowserSessionOpener}=await import('/src/session.js');
+    const {createHlsSourceFactory}=await import('/src/browser.js');
+    const container=document.createElement('div');container.id='discard-preload';document.body.append(container);
+    const opener=createBrowserSessionOpener(container,{
+      prepareKinds:['hls'],configureVideo(video){video.muted=true},
+      createFactories:()=>({hls:createHlsSourceFactory(window.Hls,{enableWorker:false})})
+    });
+    const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare});
+    await manager.open('/test-media/sintel/trailer.mp4');
+    window.discardTest={manager,container};
+  });
+  const active=page.locator('#discard-preload .vp-session-surface:not([hidden]) video');
+  await expect.poll(()=>active.evaluate(el=>el.readyState),{timeout:15000}).toBeGreaterThanOrEqual(2);
+  await page.evaluate(()=>window.discardTest.manager.player.play());
+  await expect.poll(()=>active.evaluate(el=>el.currentTime)).toBeGreaterThan(.1);
+  const result=await page.evaluate(async()=>{
+    const {manager,container}=window.discardTest;
+    const original=container.querySelector('video'),revision=manager.player.sourceRevision;
+    await manager.prepare('/.test-media/hls/master.m3u8');
+    const prepared=container.querySelector('[hidden] video');
+    await manager.clearPrepared();
+    return {unchanged:manager.player.sourceRevision===revision,active:container.querySelector('video')===original,
+      playing:!original.paused,released:!prepared.isConnected&&prepared.paused,prepared:manager.preparedSource};
+  });
+  expect(result).toEqual({unchanged:true,active:true,playing:true,released:true,prepared:null});
+  await expect(page.locator('#discard-preload video')).toHaveCount(1);
+  await page.evaluate(()=>window.discardTest.manager.destroy());
+});
