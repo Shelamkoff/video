@@ -30,6 +30,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
   if (typeof onListenerError !== 'function') throw new TypeError('onListenerError must be a function');
 
   let currentIndex = initialIndex;
+  let currentSourceRevision = initialIndex === null ? null : player.sourceRevision;
   let revision = 0;
   let pendingIndex = null;
   let destroyed = false;
@@ -49,6 +50,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
     return Object.freeze({
       items,
       currentIndex,
+      currentSourceRevision,
       pendingIndex,
       revision,
       current: currentIndex === null ? null : items[currentIndex],
@@ -88,7 +90,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
           if (!destroyed) {
             // A provider rejection after admission can leave its media uncertain.
             // A command barrier rejection does not change the existing source.
-            if (player.sourceRevision !== previousSourceRevision) currentIndex = null;
+            if (player.sourceRevision !== previousSourceRevision) { currentIndex = null; currentSourceRevision = null; }
             pendingIndex = null;
             notify();
           }
@@ -96,6 +98,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
         }
         if (destroyed) throw new PlaylistDestroyedError();
         currentIndex = index;
+        currentSourceRevision = previousSourceRevision + 1;
         pendingIndex = null;
         notify();
       }

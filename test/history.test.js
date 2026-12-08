@@ -1,0 +1,147 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
+import {createVideoPlaylist} from '../src/playlist.js';
+import {createVideoHistory} from '../src/history.js';
+
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
+function fixture(options={}){
+  let state={currentTime:0,duration:100,paused:true,ended:false},reader=null,ranges=[[0,100]],timelineRead=null,time=0;
+  const values=new Map(),listeners=new Set(),writes=[],seeks=[],changes=[],errors=[];
+  const storage={getItem:key=>values.get(key)??null,setItem(key,value){values.set(key,value);writes.push(key)},removeItem(key){values.delete(key);writes.push(key)}};
+  const emit=()=>{for(const listener of [...listeners])listener()};
+  const player=createVideoPlayer({
+    getState:()=>reader?reader():state,getTimeline:()=>timelineRead?timelineRead():{buffered:[],seekable:ranges},
+    subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener)},
+    play(){state={...state,paused:false,ended:false};emit()},pause(){state={...state,paused:true};emit()},
+    seek(value){seeks.push(value);state={...state,currentTime:value};emit()},
+    loadSource(){state={currentTime:0,duration:100,paused:true,ended:false};emit()}
+  });
+  const playlist=createVideoPlaylist(player,['a','b','c'].map(id=>({id,source:{kind:'custom',src:id}})),{initialIndex:0});
+  const history=createVideoHistory(player,playlist,{key:'show',storage,now:()=>++time,onChange:(record,id)=>changes.push([record,id]),onError:error=>errors.push(error),...options});
+  const off=player.use(history.plugin);
+  return {player,playlist,history,off,storage,values,writes,seeks,changes,errors,emit,
+    update(patch){state={...state,...patch};emit()},reader(fn){reader=fn;emit()},ranges(value){ranges=value},timeline(fn){timelineRead=fn},
+    destroy(){off();playlist.destroy();player.destroy()}};
+}
+const key=id=>'video.history.v1:'+JSON.stringify(['show',id]);
+
+test('history saves only after playback, throttles position changes and records pause and completion',async()=>{
+  const f=fixture();f.update({currentTime:10});await flush();
+  assert.equal(f.history.get('a'),null);
+  await f.player.play();await flush();
+  assert.equal(f.history.get('a').position,10);
+  f.update({currentTime:12});await flush();assert.equal(f.history.get('a').position,10);
+  f.update({currentTime:15});await flush();assert.equal(f.history.get('a').position,15);
+  f.update({currentTime:16,paused:true});await flush();assert.equal(f.history.get('a').position,16);
+  f.update({ended:true,currentTime:100});await flush();
+  const record=f.history.get('a');assert.equal(record.completed,true);assert.equal(record.position,100);
+  assert.equal(Object.isFrozen(record),true);assert.equal(Object.isFrozen(f.history.getHistory()),true);
+  assert.equal(f.history.getContinueItem().id,'b');
+  f.update({ended:false,currentTime:30,paused:false});await flush();
+  assert.equal(f.history.get('a').completed,true);
+  f.destroy();
+});
+
+test('each episode retains its own position; continue returns latest unfinished or the next uncompleted item',async()=>{
+  const f=fixture();assert.equal(f.history.getContinueItem().id,'a');
+  f.update({currentTime:25});await f.history.save();
+  await f.playlist.next();f.update({currentTime:42});await f.history.save();
+  assert.deepEqual(f.history.getHistory().map(record=>record.itemId),['b','a']);
+  assert.equal(f.history.getContinueItem().id,'b');
+  f.update({ended:true,currentTime:100});await f.history.save();
+  assert.equal(f.history.getContinueItem().id,'c');
+  await f.playlist.next();f.update({ended:true,currentTime:100});await f.history.save();
+  assert.equal(f.history.getContinueItem(),null);
+  assert.equal(f.history.get('a').position,25);
+  f.destroy();
+});
+
+test('restore is explicit, paused, source-bound and limited to the current seek range',async()=>{
+  const f=fixture();f.update({currentTime:25});await f.history.save();
+  f.update({currentTime:0});await flush();assert.deepEqual(f.seeks,[]);
+  f.ranges([[30,80]]);assert.equal(await f.history.restore(),null);
+  f.ranges([[0,100]]);assert.equal(await f.history.restore(),25);
+  assert.deepEqual(f.seeks,[25]);
+  await f.player.play();assert.equal(await f.history.restore(),null);
+  await f.playlist.next();assert.equal(await f.history.restore(),null);
+  f.destroy();
+});
+
+test('late reads from obsolete selections and unmanaged source loads cannot write history',async()=>{
+  const f=fixture(),held=deferred();
+  f.reader(()=>held.promise);
+  const saving=f.history.save();
+  await f.playlist.next();f.reader(null);
+  f.update({currentTime:40});await f.history.save();
+  held.resolve({duration:100,currentTime:95,paused:false,ended:false});
+  assert.equal(await saving,null);await flush();
+  assert.equal(f.history.get('a'),null);assert.equal(f.history.get('b').position,40);
+  await f.player.loadSource({kind:'custom',src:'external'});
+  f.update({currentTime:80,paused:false});await flush();
+  assert.equal(await f.history.save(),null);assert.equal(f.history.get('b').position,40);
+  await f.playlist.next();f.update({currentTime:10});await f.history.save();
+  assert.equal(f.history.get('c').position,10);
+  f.destroy();
+});
+
+test('clear and newer writes invalidate late save and restore work',async()=>{
+  const f=fixture(),old=deferred();
+  f.reader(()=>old.promise);const saving=f.history.save();
+  f.reader(null);f.update({currentTime:60});await f.history.save();
+  old.resolve({duration:100,currentTime:20,paused:true});assert.equal(await saving,null);
+  assert.equal(f.history.get('a').position,60);
+  const pending=deferred();f.timeline(()=>pending.promise);
+  const restoring=f.history.restore();await flush();f.history.clear('a');
+  pending.resolve({buffered:[],seekable:[[0,100]]});
+  assert.equal(await restoring,null);assert.deepEqual(f.seeks,[]);
+  assert.equal(f.history.get('a'),null);
+  f.destroy();
+});
+
+test('ad gating, unknown/invalid media and disposal prevent history mutation',async()=>{
+  let blocked=false;
+  const f=fixture({blocked:()=>blocked});
+  f.update({currentTime:10});await f.history.save();
+  blocked=true;f.update({currentTime:50,paused:false});await flush();
+  assert.equal(await f.history.save(),null);assert.equal(await f.history.restore(),null);
+  assert.equal(f.history.get('a').position,10);
+  blocked=false;
+  for(const patch of [{live:true},{live:false,loading:true},{loading:false,seeking:true},{seeking:false,duration:Infinity}]){
+    f.update(patch);assert.equal(await f.history.save(),null);
+  }
+  f.update({duration:100,paused:true});await flush();
+  const hold=deferred();f.reader(()=>hold.promise);const saving=f.history.save();
+  f.off();hold.resolve({duration:100,currentTime:90,paused:true});
+  assert.equal(await saving,null);
+  assert.equal(f.history.get('a').position,10);
+  assert.throws(()=>f.player.use(f.history.plugin),/cannot be reinstalled/);
+  f.destroy();
+});
+
+test('invalid persisted values, unknown item IDs and storage exceptions remain distinct',async()=>{
+  const f=fixture();
+  for(const raw of ['bad','null','{}',JSON.stringify({position:101,duration:100,completed:false,updatedAt:1}),JSON.stringify({position:10,duration:100,completed:true,updatedAt:1})]){
+    f.values.set(key('a'),raw);assert.equal(f.history.get('a'),null);
+  }
+  assert.throws(()=>f.history.get('missing'),RangeError);
+  assert.throws(()=>f.history.clear('missing'),RangeError);
+  f.storage.setItem=()=>{throw Error('quota')};
+  f.update({currentTime:30});await assert.rejects(f.history.save(),/quota/);
+  await f.player.play();await flush();assert.equal(f.errors[0].message,'quota');
+  f.destroy();
+});
+
+test('playlist snapshots preserve the source identity across successful and refused transitions',async()=>{
+  const f=fixture(),hold=deferred();
+  assert.equal(f.playlist.getState().currentSourceRevision,0);
+  await f.playlist.next();
+  assert.equal(f.playlist.getState().currentSourceRevision,1);
+  // A raw source load is not an accepted playlist selection.
+  await f.player.loadSource({kind:'custom',src:'unmanaged'});
+  assert.equal(f.playlist.getState().currentSourceRevision,1);
+  await f.playlist.next();
+  assert.equal(f.playlist.getState().currentSourceRevision,3);
+  hold.resolve();f.destroy();
+});

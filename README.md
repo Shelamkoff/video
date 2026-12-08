@@ -236,6 +236,27 @@ const stopSaving = player.use(resume.plugin);
 
 The optional plugin saves on playback observations at position changes of at least `intervalSeconds` (5 seconds by default), pause or end. It clears completed/near-end positions; the default valid range excludes the first 5 seconds and last 10 seconds. `save()` and `restore()` return the saved/requested time or null; `clear()` removes only this key. Restore is explicit, never automatically rewinds an active viewer, and checks finite duration and available seek ranges. Storage is an injected synchronous Web Storage-like object; failures propagate from explicit operations and go to `onError` during auto-save. A session is tied to `player.sourceRevision`, which advances when a source command begins, including failed provider loads. Pending saves cannot overwrite a more recent committed save, recreate a cleared key, or write after player destruction. Clear and newer restore requests invalidate older pending restores before seeking; accepted seeks cannot be cancelled. Loading observations are not persisted. Direct changes to borrowed video/SDK sources are outside this guard: uninstall before such changes. This is VOD-only and not a cross-device sync service.
 
+
+## Watch history
+
+```js
+import { createVideoHistory } from '@shelamkoff/video/history';
+
+const history = createVideoHistory(player, series, {
+  key: 'profile-42:series-7',
+  storage: localStorage,
+  blocked: () => ads.getState().busy
+});
+const removeHistory = player.use(history.plugin);
+const next = history.getContinueItem();
+if (next) await series.selectEpisode(next.id);
+// After the chosen media's metadata and seek ranges are ready, before play:
+await history.restore();
+await ads.play();
+```
+
+History records independent positions, duration, observed completion and update time for each item in a playlist, collection or series. The application supplies a unique catalog/viewing-profile namespace and synchronous storage; there is no remote tracking. Records are immutable and newest-first; completed items remain completed until cleared. `getContinueItem()` selects the most recent unfinished item, or the next unfinished item after the latest completed item (no wrapping). The plugin saves observed playback at media-time intervals, on pause and on end, but never attributes a raw source change to an old selection. Explicit `save()` and `restore()` require an installed plugin and a matching accepted source revision. Restore never starts playback. Use `blocked` to suppress observations during ads, and call `await history.save()` from the ad completion callback before advancing the playlist, so completed episodes are recorded even when ad playback suppresses observation. Remove the plugin before destroying the playlist. Clear invalidates pending writes; later playback observations may save again. Existing single-video resume keys remain independent.
+
 ## Image previews
 
 ```js

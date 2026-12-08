@@ -8,6 +8,8 @@ export interface VideoPlaylistItem {
 export interface VideoPlaylistState {
   readonly items: readonly Readonly<{ id: string; title: string; source: VideoSource }>[];
   readonly currentIndex: number | null;
+  /** Source revision associated with the accepted selection, not media readiness. */
+  readonly currentSourceRevision: number | null;
   readonly pendingIndex: number | null;
   /** Incremented whenever a different source begins loading. */
   readonly revision: number;

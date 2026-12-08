@@ -139,3 +139,10 @@ declare const imaLoader: ImaAdsLoader<{adTagUrl:string}>;
 const imaProvider: AdProvider=createImaAdProvider(ima,imaLoader,{
   createRequest:()=>({adTagUrl:'https://example.com/vast'}),getSize:()=>({width:640,height:360})
 });
+
+import {createVideoHistory,type WatchHistoryRecord} from '@shelamkoff/video/history';
+const watchHistory=createVideoHistory(sourcePlayer,serial,{key:'profile:series',storage:localStorage,blocked:()=>adController.getState().busy});
+const removeHistory=sourcePlayer.use(watchHistory.plugin);
+const savedEpisode:WatchHistoryRecord|null=await watchHistory.save();
+const resumeTime:number|null=await watchHistory.restore();
+removeHistory();

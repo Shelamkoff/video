@@ -107,6 +107,10 @@
     "./ads/ima": {
       "types": "./types/ads/ima.d.ts",
       "import": "./src/ads/ima.js"
+    },
+    "./history": {
+      "types": "./types/history.d.ts",
+      "import": "./src/history.js"
     }
   },
   "files": [
