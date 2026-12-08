@@ -1,0 +1,16 @@
+import type { VideoProvider } from './index.js';
+import type { NativeProviderOptions } from './native.js';
+export interface HlsLevel {
+  readonly height: number;
+  readonly bitrate: number;
+  readonly name?: string | undefined;
+}
+/** Structural subset of an initialized HLS.js instance. */
+export interface HlsEngine<Event extends string = string> {
+  readonly levels: readonly HlsLevel[];
+  readonly manualLevel: number;
+  nextLevel: number;
+  on(event: Event, listener: () => void): unknown;
+  off(event: Event, listener: () => void): unknown;
+}
+export function createHlsProvider<Event extends string>(video: HTMLVideoElement, engine: HlsEngine<Event>, options?: NativeProviderOptions): VideoProvider;

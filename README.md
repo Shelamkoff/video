@@ -1,6 +1,6 @@
 # Video
 
-A framework-independent JavaScript video controller with a provider contract for integrating playback engines. This initial alpha wraps native HTML video, an initialized YouTube iframe player, or an initialized Vimeo SDK player. The npm release and styled controls are not yet available.
+A framework-independent JavaScript video controller with a provider contract for integrating playback engines. This initial alpha wraps native HTML video, an initialized YouTube iframe player, or an initialized Vimeo SDK player, or an HTML video element connected to HLS.js. The npm release and styled controls are not yet available.
 
 ## Usage from the source checkout
 
@@ -39,6 +39,37 @@ All three adapters borrow their media element or SDK instance. Destroying the co
 
 A custom `VideoProvider` may implement the [public contract](types/index.d.ts). The player owns the supplied adapter; do not share one adapter between controllers.
 
+### HLS
+
+For adaptive HLS playback, initialize [HLS.js](https://github.com/video-dev/hls.js) separately and connect it to your video element. Native HLS support can also be used with the native adapter.
+
+```js
+import Hls from 'hls.js';
+import { createVideoPlayer } from './src/index.js';
+import { createHlsProvider } from './src/hls.js';
+import { createNativeProvider } from './src/native.js';
+
+// In a bundler-based app with hls.js installed, use an existing <video>.
+const video = document.querySelector('video');
+const source = '/media/stream.m3u8';
+let player;
+let engine;
+if (Hls.isSupported()) {
+  engine = new Hls();
+  engine.attachMedia(video);
+  engine.loadSource(source);
+  player = createVideoPlayer(createHlsProvider(video, engine));
+} else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+  video.src = source;
+  player = createVideoPlayer(createNativeProvider(video));
+} else {
+  throw new Error('HLS is not supported');
+}
+// On teardown: player.destroy(); engine?.destroy();
+```
+
+HLS quality selection supports `auto` and ids returned by `getQualities()`. Changes request the next level rather than forcing an immediate buffer flush. The active flag represents the selected mode or level, not proof that the corresponding frames are already rendering. The adapter borrows the HLS engine; initialize, recover and destroy it yourself.
+
 ## Public API
 
 | Operation | Contract |
@@ -52,7 +83,7 @@ A custom `VideoProvider` may implement the [public contract](types/index.d.ts). 
 | `capabilities` | Immutable flags indicating optional operations exposed by this adapter, not per-media or browser guarantees. |
 | `getPlaybackRates()` | Frozen list of provider-advertised rates; YouTube. |
 | `getTextTracks()`, `setTextTrack(id)` | Enumerate captions/subtitles and select an id from the current list, or pass null to disable them; native and Vimeo. |
-| `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo, subject to video/account availability. |
+| `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo (subject to availability) and HLS.js. |
 | `getTimeline()` | Frozen buffered and seekable time ranges in seconds; native and Vimeo. |
 | `getDisplayState()` | Observed fullscreen and picture-in-picture status; unknown values are null. |
 | `requestFullscreen()`, `exitFullscreen()` | Request or exit fullscreen when supported. |

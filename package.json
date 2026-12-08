@@ -21,6 +21,10 @@
     "./vimeo": {
       "types": "./types/vimeo.d.ts",
       "import": "./src/vimeo.js"
+    },
+    "./hls": {
+      "types": "./types/hls.d.ts",
+      "import": "./src/hls.js"
     }
   },
   "files": [
