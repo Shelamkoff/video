@@ -110,3 +110,23 @@ test("rejected promise returned by subscription registration is observed before 
   await Promise.resolve();
   p.destroy();
 });
+
+test("provider-originated state and error notifications isolate failing observers",async()=>{
+  const stateListeners=new Set(),errorListeners=new Set(),failures=[],received=[];
+  const player=createVideoPlayer({
+    getState:()=>({}),subscribe(fn){stateListeners.add(fn);return()=>stateListeners.delete(fn)},
+    subscribeErrors(fn){errorListeners.add(fn);return()=>errorListeners.delete(fn)},
+    play(){for(const fn of stateListeners)fn()},
+    pause(){}
+  },{onListenerError:error=>{failures.push(error.message)}});
+  player.subscribe(()=>{throw Error("state observer")});
+  player.subscribe(()=>received.push("state"));
+  player.subscribeErrors(()=>{throw Error("error observer")});
+  player.subscribeErrors(error=>received.push(error.code));
+  await player.play();
+  for(const fn of errorListeners)fn({provider:"fixture",code:"E",message:"error",fatal:false});
+  assert.deepEqual(received,["state","E"]);
+  assert.deepEqual(failures,["state observer","error observer"]);
+  player.destroy();
+  assert.equal(stateListeners.size+errorListeners.size,0);
+});

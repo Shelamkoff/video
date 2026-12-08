@@ -337,13 +337,6 @@ const mutants=[
     "test/analytics.test.js"
   ],
   [
-    "analytics superseded first observation",
-    "src/plugins/analytics.js",
-    "const superseded=firstAfterSwitch&&dirty;",
-    "const superseded=false;",
-    "test/analytics.test.js"
-  ],
-  [
     "resume destroyed player guard",
     "src/resume.js",
     "const current = () => !player.destroyed && player.sourceRevision === revision;",
@@ -398,6 +391,13 @@ const mutants=[
     "return loadingSource?fallback:await provider[name]();",
     "return await provider[name]();",
     "test/source.test.js"
+  ],
+  [
+    "provider observer failure isolation",
+    "src/index.js",
+    "      }catch(error){reportListenerError(error)}",
+    "      }catch(error){throw error}",
+    "test/plugins.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

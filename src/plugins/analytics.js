@@ -64,7 +64,6 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
       if(owner!==player)throw new TypeError('Analytics belongs to a different player');
       let active=true,readToken=null,dirty=false;
       let observedRevision=player.sourceRevision;
-      let firstAfterSwitch=false;
       resetIfChanged();
       previous=null;
       onCleanup(()=>{active=false;readToken=null;dirty=false;previous=null});
@@ -73,7 +72,6 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
         if(observedRevision!==player.sourceRevision){
           observedRevision=player.sourceRevision;
           readToken=null;
-          firstAfterSwitch=true;
           resetIfChanged();
         }
         dirty=true;
@@ -85,13 +83,7 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
         const current=()=>active&&readToken===token&&revision===player.sourceRevision;
         try{
           const state=await player.getState();
-          if(!current())return;
-          // If the first read during a switch was superseded, take one newer
-          // sample before attributing a phase to this source. Limit this to
-          // one read so frequent invalidations cannot starve the observer.
-          const superseded=firstAfterSwitch&&dirty;
-          firstAfterSwitch=false;
-          if(!superseded)observe(state,now());
+          if(current())observe(state,now());
         }catch(error){if(current())report(error)}
         finally{
           if(readToken===token){

@@ -102,3 +102,30 @@ test('unsettled previous source observation cannot block analytics for the new s
   assert.equal(f.snapshots.length,publications);
   f.player.destroy();
 });
+
+test('silent source commands expose a loading phase and reset the old metrics before settlement',async()=>{
+  let state={currentTime:20,paused:false,ended:false};
+  let time=0;
+  const wait=deferred();
+  const snapshots=[];
+  const player=createVideoPlayer({
+    getState:()=>state,subscribe:()=>()=>{},play(){},pause(){},
+    async loadSource(){await wait.promise;state={currentTime:0,paused:true,ended:false}}
+  });
+  const analytics=createVideoAnalytics(player,{now:()=>time,onSnapshot:m=>snapshots.push(m)});
+  player.use(analytics.plugin);
+  await flush();
+  assert.equal(analytics.getMetrics().phase,'playing');
+  const request=player.loadSource({kind:'custom',src:'next'});
+  await flush();
+  assert.equal(analytics.getMetrics().phase,'loading');
+  assert.equal(analytics.getMetrics().sourceRevision,1);
+  assert.equal(analytics.getMetrics().lastPosition,null);
+  time=500;wait.resolve();await request;await flush();
+  assert.equal(analytics.getMetrics().phase,'paused');
+  assert.equal(analytics.getMetrics().lastPosition,0);
+  assert.equal(analytics.getMetrics().observedLoadingSeconds,.5);
+  assert.equal(analytics.getMetrics().observedPlayingSeconds,0);
+  assert.ok(snapshots.some(m=>m.sourceRevision===1&&m.phase==='loading'));
+  player.destroy();
+});
