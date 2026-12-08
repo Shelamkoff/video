@@ -162,6 +162,9 @@ export async function capturePlaybackCheckpoint(player){
   const sourceRevision=player.sourceRevision,contentRevision=player.contentRevision;
   const state=await player.getState();
   if(player.destroyed||player.sourceLoading||player.sourceRevision!==sourceRevision||state.loading===true||state.seeking===true||state.ended===true)return null;
+  return checkpointOf(state,sourceRevision,contentRevision);
+}
+function checkpointOf(state,sourceRevision,contentRevision){
   const position=state.live!==true&&Number.isFinite(state.duration)&&state.duration>0&&Number.isFinite(state.currentTime)&&state.currentTime>=0&&state.currentTime<state.duration?state.currentTime:null;
   return Object.freeze({sourceRevision,contentRevision,position,resume:state.paused===false&&state.ended===false});
 }
@@ -226,4 +229,128 @@ export async function recoverVideoPlayback(player,{
     }
     return result(current(expected)?'recovered':'cancelled');
   }finally{recoveringPlayers.delete(player)}
+}
+
+
+/**
+ * Automatic recovery is opt-in. The host supplies the error classifier and
+ * the maximum number of recovery admissions per logical content generation.
+ */
+export function createPlaybackRecovery(player,{
+  playlist,timeoutMs,maxRecoveries,shouldRecover,blocked=()=>false,
+  resume=()=>player.play(),onError=error=>console.error(error),onResult=()=>{}
+}={}){
+  if(!player?.capabilities?.errors||typeof player.reloadSource!=='function')throw new TypeError('Automatic recovery requires a reload-capable player with playback errors');
+  if(!Number.isSafeInteger(maxRecoveries)||maxRecoveries<1)throw new RangeError('maxRecoveries must be a positive safe integer');
+  if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>2147483647)throw new RangeError('Invalid recovery readiness timeout');
+  if([shouldRecover,blocked,resume,onError,onResult].some(fn=>typeof fn!=='function'))throw new TypeError('Expected recovery callbacks');
+  if(playlist&&(typeof playlist.reload!=='function'||typeof playlist.getState!=='function'))throw new TypeError('Expected a reload-capable playlist');
+  let active=false,disposed=false,sourceRevision=player.sourceRevision,contentRevision=player.contentRevision;
+  let attempts=0,job=null,checkpoint=null,readToken=null,dirty=false,lastOutcome=null;
+  const listeners=new Set();
+  function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Host observers do not own recovery. */}}
+  function call(fn,value){try{Promise.resolve(fn(value)).catch(report)}catch(error){report(error)}}
+  const snapshot=()=>Object.freeze({sourceRevision,contentRevision,attempts,maxRecoveries,
+    busy:!!job,phase:disposed?'disposed':job?'recovering':'idle',lastOutcome});
+  function notify(){
+    const value=snapshot();
+    for(const listener of [...listeners])if(listeners.has(listener))call(listener,value);
+  }
+  function sync(){
+    if(sourceRevision===player.sourceRevision&&contentRevision===player.contentRevision)return;
+    const changedContent=contentRevision!==player.contentRevision;
+    sourceRevision=player.sourceRevision;contentRevision=player.contentRevision;
+    checkpoint=null;readToken=null;dirty=false;
+    if(changedContent){attempts=0;lastOutcome=null}
+    if(job&&(changedContent||sourceRevision>job.checkpoint.sourceRevision+1))job.controller.abort();
+    notify();
+  }
+  function observe(){
+    if(!active)return;
+    sync();
+    if(job||player.sourceLoading)return;
+    dirty=true;
+    if(readToken)return;
+    const token={revision:sourceRevision};readToken=token;dirty=false;
+    const valid=()=>active&&readToken===token&&!job&&!player.sourceLoading&&player.sourceRevision===token.revision;
+    void (async()=>{
+      try{
+        if(blocked())return;
+        const state=await player.getState();
+        if(!valid()||blocked())return;
+        if(state.ended===true||state.seeking===true){checkpoint=null;return}
+        // Retain the last usable snapshot during buffering/unknown metadata.
+        if(state.loading===true||state.ended!==false||state.paused===null)return;
+        const candidate=checkpointOf(state,token.revision,contentRevision);
+        if(candidate.position!==null||state.live===true)checkpoint=candidate;
+      }catch(error){if(valid())report(error)}
+      finally{if(readToken===token){readToken=null;if(dirty&&!job&&active)observe()}}
+    })();
+  }
+  function failed(error){
+    if(!active)return;
+    sync();
+    if(job||attempts>=maxRecoveries||!checkpoint||player.sourceLoading)return;
+    const saved=checkpoint;
+    if(saved.sourceRevision!==player.sourceRevision||saved.contentRevision!==player.contentRevision)return;
+    let permitted;
+    try{
+      if(blocked())return;
+      // The classifier is synchronous and must explicitly authorize the error.
+      permitted=shouldRecover(error,saved);
+      if(typeof permitted!=='boolean')throw new TypeError('Recovery classifier must return a boolean');
+      if(!permitted||!active||player.sourceRevision!==saved.sourceRevision||job||blocked())return;
+    }catch(error){report(error);return}
+    const controller=new AbortController(),operation={checkpoint:saved,controller};
+    job=operation;attempts++;lastOutcome=null;checkpoint=null;readToken=null;dirty=false;
+    notify();
+    void (async()=>{
+      try{
+        const result=await recoverVideoPlayback(player,{
+          checkpoint:saved,playlist,timeoutMs,signal:controller.signal,blocked,resume
+        });
+        if(active&&job===operation&&player.contentRevision===saved.contentRevision){
+          lastOutcome=result.status;call(onResult,result);
+        }
+      }catch(error){
+        if(active&&job===operation){
+          if(player.contentRevision===saved.contentRevision)lastOutcome='failed';
+          if(!controller.signal.aborted||error instanceof VideoSessionCleanupError)report(error);
+        }
+      }finally{
+        if(job===operation){
+          job=null;
+          if(active){sync();notify();observe()}
+        }
+      }
+    })();
+  }
+  const plugin=Object.freeze({
+    id:'video.recovery',
+    setup({player:owner,onCleanup}){
+      if(owner!==player)throw new TypeError('Recovery belongs to a different player');
+      if(active||disposed)throw new Error('Recovery cannot be reinstalled');
+      active=true;
+      onCleanup(()=>{
+        active=false;disposed=true;readToken=null;checkpoint=null;dirty=false;
+        job?.controller.abort();notify();listeners.clear();
+      });
+      onCleanup(player.subscribe(observe));
+      onCleanup(player.subscribeErrors(failed));
+      sync();observe();
+    }
+  });
+  return Object.freeze({
+    plugin,getState:snapshot,
+    subscribe(listener){
+      if(disposed)throw new Error('Recovery has been disposed');
+      if(typeof listener!=='function')throw new TypeError('Expected a recovery listener');
+      const subscription=state=>listener(state);
+      listeners.add(subscription);return()=>listeners.delete(subscription);
+    },
+    cancel(){
+      if(!job||job.controller.signal.aborted)return false;
+      job.controller.abort();return true;
+    }
+  });
 }

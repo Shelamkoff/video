@@ -1,4 +1,4 @@
-import type {VideoPlayer,VideoSource,VideoState} from './index.js';
+import type {VideoPlayer,VideoSource,VideoState,VideoPlaybackError,VideoPlugin} from './index.js';
 import type {VideoSourceSession} from './browser.js';
 import type {VideoSessionOpener} from './session.js';
 import type {VideoPlaylist} from './playlist.js';
@@ -45,3 +45,29 @@ export function recoverVideoPlayback(player:VideoPlayer,options:{
   readonly blocked?:()=>boolean;
   readonly resume?:()=>void|Promise<void>;
 }):Promise<PlaybackRecoveryResult>;
+
+export interface AutomaticRecoveryState {
+  readonly sourceRevision:number;
+  readonly contentRevision:number;
+  readonly attempts:number;
+  readonly maxRecoveries:number;
+  readonly busy:boolean;
+  readonly phase:'idle'|'recovering'|'disposed';
+  readonly lastOutcome:'recovered'|'cancelled'|'failed'|null;
+}
+export interface PlaybackRecoveryController {
+  readonly plugin:VideoPlugin;
+  getState():AutomaticRecoveryState;
+  subscribe(listener:(state:AutomaticRecoveryState)=>void|Promise<void>):()=>void;
+  cancel():boolean;
+}
+export function createPlaybackRecovery(player:VideoPlayer,options:{
+  readonly playlist?:VideoPlaylist;
+  readonly timeoutMs:number;
+  readonly maxRecoveries:number;
+  readonly shouldRecover:(error:VideoPlaybackError,checkpoint:PlaybackCheckpoint)=>boolean;
+  readonly blocked?:()=>boolean;
+  readonly resume?:()=>void|Promise<void>;
+  readonly onError?:(error:unknown)=>void|Promise<void>;
+  readonly onResult?:(result:PlaybackRecoveryResult)=>void|Promise<void>;
+}):PlaybackRecoveryController;

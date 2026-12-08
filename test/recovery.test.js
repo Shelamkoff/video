@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createVideoPlayer} from '../src/index.js';
 import {createVideoSessionManager,VideoSessionCleanupError} from '../src/session.js';
-import {createRecoveringSessionOpener,VideoRecoveryExhaustedError,waitForVideoReady,capturePlaybackCheckpoint,recoverVideoPlayback} from '../src/recovery.js';
+import {createRecoveringSessionOpener,VideoRecoveryExhaustedError,waitForVideoReady,capturePlaybackCheckpoint,recoverVideoPlayback,createPlaybackRecovery} from '../src/recovery.js';
 
 import {createVideoSeries} from '../src/series.js';
 import {createAdController} from '../src/ads.js';
@@ -145,11 +145,12 @@ test('readiness timeout and abort are independent of stalled provider observatio
 
 
 function playbackFixture(){
-  const calls=[],listeners=new Set();
+  const calls=[],listeners=new Set(),errors=new Set();
   let state={duration:100,currentTime:0,paused:true,ended:false},ranges=[[0,100]];
   const emit=()=>{for(const listener of [...listeners])listener()};
   const player=createVideoPlayer({
     getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)},
     play(){calls.push('play');state={...state,paused:false};emit()},
     pause(){state={...state,paused:true};emit()},
     loadSource(request){calls.push('load:'+request.src);state={duration:100,currentTime:0,paused:true,ended:false};emit()},
@@ -159,7 +160,8 @@ function playbackFixture(){
   const series=createVideoSeries(player,{id:'show',seasons:[{id:'one',number:1,episodes:[
     {id:'a',number:1,source:source('a')},{id:'b',number:2,source:source('b')}
   ]}]});
-  return {player,series,calls,update(patch){state={...state,...patch};emit()},ranges(value){ranges=value;emit()}};
+  return {player,series,calls,update(patch){state={...state,...patch};emit()},ranges(value){ranges=value;emit()},
+    fail(fatal=true){for(const fn of [...errors])fn({provider:'native',code:'network',message:'Network failure',fatal})}};
 }
 
 test('recovery reloads the same episode, restores the seekable position and does not repeat consumed pre-roll',async()=>{
@@ -247,4 +249,79 @@ test('a queued stale reload cannot be confused with a successful same-item repla
   assert.equal((await recovering).status,'cancelled');
   assert.deepEqual(calls,['load:a','load:a']);
   series.destroy();player.destroy();
+});
+
+
+test('automatic recovery coalesces error bursts, preserves ads and limits admissions per content',async()=>{
+  const f=playbackFixture(),results=[],shown=[];
+  const ads=createAdController(f.player,{schedule:[{id:'pre',position:'pre'}],providers:[{id:'ad',playBreak(ctx){shown.push(ctx.break.id);ctx.markStarted();return 'completed'}}]});
+  f.player.use(ads.plugin);
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:1,
+    shouldRecover:error=>error.fatal===true,blocked:()=>ads.getState().busy,resume:()=>ads.play(),onResult:result=>results.push(result)});
+  f.player.use(recovery.plugin);
+  await f.series.selectEpisode('a');await ads.play();f.update({currentTime:40});await flush();
+  f.fail(false);await flush();assert.equal(recovery.getState().attempts,0);
+  f.fail();f.fail();f.fail();await flush();
+  assert.equal(recovery.getState().busy,false);assert.equal(recovery.getState().attempts,1);
+  assert.deepEqual(results,[{status:'recovered',restoredPosition:40,resumed:true}]);
+  assert.deepEqual(shown,['pre']);
+  assert.deepEqual(f.calls,['load:a','play','load:a','seek:40','play']);
+  f.fail();await flush();assert.equal(results.length,1);
+  await f.series.selectEpisode('b');await ads.play();f.update({currentTime:12});await flush();
+  assert.equal(recovery.getState().attempts,0);f.fail();await flush();
+  assert.equal(results.length,2);assert.equal(results[1].restoredPosition,12);
+  assert.deepEqual(shown,['pre','pre']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('blocked, ended or seeking observations do not initiate automatic recovery',async()=>{
+  const f=playbackFixture();let blocked=false,classified=0;
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:2,blocked:()=>blocked,shouldRecover(){classified++;return true}});
+  f.player.use(recovery.plugin);
+  await f.series.selectEpisode('a');await f.player.play();f.update({currentTime:10});await flush();
+  blocked=true;f.fail();await flush();assert.equal(classified,0);
+  blocked=false;f.update({seeking:true});await flush();f.fail();await flush();assert.equal(classified,0);
+  f.update({seeking:false,ended:true,paused:true});await flush();f.fail();await flush();assert.equal(classified,0);
+  assert.equal(recovery.getState().attempts,0);assert.deepEqual(f.calls,['load:a','play']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('automatic recovery can be cancelled during readiness without late seek or resume',async()=>{
+  const f=playbackFixture(),results=[];
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:2,shouldRecover:()=>true,onResult:result=>results.push(result)});
+  f.player.use(recovery.plugin);
+  await f.series.selectEpisode('a');await f.player.play();f.update({currentTime:20});await flush();
+  f.ranges([]);f.fail();await flush();
+  assert.equal(recovery.getState().busy,true);assert.equal(recovery.cancel(),true);assert.equal(recovery.cancel(),false);
+  await flush();f.ranges([[0,100]]);await flush();
+  assert.deepEqual(results,[{status:'cancelled',restoredPosition:null,resumed:false}]);
+  assert.deepEqual(f.calls,['load:a','play','load:a']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('manual source selection cancels an older automatic recovery without altering the new episode',async()=>{
+  const f=playbackFixture(),results=[];
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:2,shouldRecover:()=>true,onResult:result=>results.push(result)});
+  f.player.use(recovery.plugin);
+  await f.series.selectEpisode('a');await f.player.play();f.update({currentTime:20});await flush();
+  f.ranges([]);f.fail();await flush();assert.equal(recovery.getState().busy,true);
+  await f.series.selectEpisode('b');f.ranges([[0,100]]);await flush();
+  assert.equal(recovery.getState().busy,false);assert.equal(recovery.getState().attempts,0);
+  assert.deepEqual(results,[]);assert.deepEqual(f.calls,['load:a','play','load:a','load:b']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('invalid classifier and disposal are isolated; unavailable error channel is rejected',async()=>{
+  const f=playbackFixture(),errors=[];
+  assert.throws(()=>createPlaybackRecovery(f.player,{timeoutMs:100,maxRecoveries:0,shouldRecover:()=>true}),RangeError);
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:1,shouldRecover:()=>null,onError:error=>errors.push(error)});
+  const off=f.player.use(recovery.plugin);
+  await f.series.selectEpisode('a');await f.player.play();f.update({currentTime:10});await flush();f.fail();await flush();
+  assert.equal(errors.length,1);assert.match(errors[0].message,/boolean/);assert.equal(recovery.getState().attempts,0);
+  off();assert.equal(recovery.getState().phase,'disposed');assert.throws(()=>recovery.subscribe(()=>{}),/disposed/);
+  assert.throws(()=>f.player.use(recovery.plugin),/cannot be reinstalled/);
+  f.player.destroy();f.series.destroy();
+  const minimal=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){}});
+  assert.throws(()=>createPlaybackRecovery(minimal,{timeoutMs:100,maxRecoveries:1,shouldRecover:()=>true}),TypeError);
+  minimal.destroy();
 });

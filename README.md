@@ -164,7 +164,26 @@ if (checkpoint) {
 }
 ```
 
-`reloadSource()` reopens a previously accepted logical source; `playlist.reload()` retains the current item and updates its source binding. The technical media revision advances while the logical content revision and consumed ad breaks remain unchanged. Recovery restores a known positive position only within the new seekable VOD range, resumes only previously playing content, and discards stale work after a source change. Use a recovering opener for bounded retry/fallback during the reload. Automatic runtime error classification is not enabled by this explicit helper.
+`reloadSource()` reopens a previously accepted logical source; `playlist.reload()` retains the current item and updates its source binding. The technical media revision advances while the logical content revision and consumed ad breaks remain unchanged. Recovery restores a known positive position only within the new seekable VOD range, resumes only previously playing content, and discards stale work after a source change. Use a recovering opener for bounded retry/fallback during the reload. For opt-in automatic error recovery, install the separate controller below.
+
+### Automatic runtime recovery
+
+```js
+import { createPlaybackRecovery } from '@shelamkoff/video/recovery';
+
+const recovery = createPlaybackRecovery(player, {
+  playlist: series,
+  timeoutMs: 10000,
+  maxRecoveries: 2,
+  shouldRecover: error => error.fatal === true && isTransientPlaybackError(error),
+  blocked: () => ads.getState().busy || countdown.getState().phase === 'waiting',
+  resume: () => ads.play()
+});
+const uninstall = player.use(recovery.plugin);
+// Render recovery.getState().busy; recovery.cancel() cancels follow-up work.
+```
+
+The optional plugin captures the last usable playback checkpoint, coalesces error bursts, and bounds recovery admissions per logical content generation. It never classifies provider errors itself. Cancel or uninstall to prevent late seek/resume; previously accepted source commands are not undone. Keep user commands gated during recovery and exclude ad/countdown ownership through the host predicate. A failed recovery does not recursively retry: the opener's finite plan owns retries.
 
 ## YouTube and Vimeo embeds
 

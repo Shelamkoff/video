@@ -200,3 +200,8 @@ const checkpoint=await capturePlaybackCheckpoint(stablePlayer);
 if(checkpoint)await recoverVideoPlayback(stablePlayer,{checkpoint,playlist:mixedPlaylist,timeoutMs:10000});
 await serial.reload({play:false});
 const logicalRevision:number=sourcePlayer.contentRevision;
+
+import {createPlaybackRecovery} from '@shelamkoff/video/recovery';
+const autoRecovery=createPlaybackRecovery(stablePlayer,{playlist:mixedPlaylist,timeoutMs:10000,maxRecoveries:2,shouldRecover:error=>error.fatal===true});
+const removeRecovery=stablePlayer.use(autoRecovery.plugin);
+autoRecovery.getState();autoRecovery.cancel();removeRecovery();
