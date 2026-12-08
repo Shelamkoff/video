@@ -26,3 +26,16 @@ for (const adapter of adapters) {
   unsubscribe();
   player.destroy();
 }
+
+import { mountVideoView, type VideoViewOptions } from '@shelamkoff/video/view';
+import '@shelamkoff/video/styles.css';
+declare const root: HTMLElement;
+const viewOptions: VideoViewOptions = { video, title: 'Trailer', previewSource: '/trailer.mp4' };
+const controller = createVideoPlayer(createNativeProvider(video, { fullscreenTarget: root }));
+const view = mountVideoView(root, controller, viewOptions);
+const remove = controller.use({ id: 'extension', setup({ player, onCleanup }) { onCleanup(player.subscribe(() => {})); } });
+view.slots.trailing.append(document.createElement('button'));
+view.setMetadata({ title: 'Another trailer', previewSource: null });
+remove();
+view.destroy();
+controller.destroy();

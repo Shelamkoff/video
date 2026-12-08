@@ -2,6 +2,8 @@
 
 A framework-independent JavaScript video controller with a provider contract for integrating playback engines. This initial alpha wraps native HTML video, an initialized YouTube iframe player, or an initialized Vimeo SDK player, or an HTML video element connected to HLS.js. The npm release is not yet available.
 
+[Demo (GitHub Pages)](https://shelamkoff.github.io/video/) — the root `index.html` also works from an ordinary static web server.
+
 ## Usage from the source checkout
 
 Use a native video element with its browser controls:

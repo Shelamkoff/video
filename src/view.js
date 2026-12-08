@@ -49,7 +49,7 @@ function createOption(document, value, label) {
  */
 export function mountVideoView(root, player, options) {
   const { video, onBack, onPrevious, onNext, hideDelay = 3000 } = options;
-  if (!root || !video || !root.contains(video) || video.localName !== 'video') {
+  if (!root || !video || video.parentElement !== root || video.localName !== 'video') {
     throw new TypeError('The root must contain the supplied video element');
   }
   if (mounted.has(root)) throw new Error('A video view is already mounted here');
@@ -271,7 +271,8 @@ export function mountVideoView(root, player, options) {
 
   function renderTime(time) {
     current.textContent = formatTime(time);
-    if (!bounds) {
+    if (!bounds || !Number.isFinite(time)) {
+      seek.setAttribute('aria-valuetext', 'Unknown');
       played.style.width = '0%';
       return;
     }
@@ -304,7 +305,7 @@ export function mountVideoView(root, player, options) {
     setLabel(play, playing ? 'pause' : 'play', playing ? 'Pause' : 'Play');
     setLabel(mute, state.muted || state.volume === 0 ? 'mute' : 'volume', state.muted ? 'Unmute' : 'Mute');
     mute.setAttribute('aria-pressed', String(state.muted === true));
-    if (document.activeElement !== volume) volume.value = String(state.volume ?? 1);
+    if (!volume.matches(':active')) volume.value = String(state.volume ?? 1);
     volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
     setLabel(fullscreen, display?.fullscreen ? 'minimize' : 'fullscreen', display?.fullscreen ? 'Exit fullscreen' : 'Fullscreen');
     pip.textContent = display?.pictureInPicture ? 'Exit picture in picture' : 'Picture in picture';
