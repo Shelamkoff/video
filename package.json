@@ -43,6 +43,10 @@
     "./plugins/auto-advance": {
       "types": "./types/plugins/auto-advance.d.ts",
       "import": "./src/plugins/auto-advance.js"
+    },
+    "./shaka": {
+      "types": "./types/shaka.d.ts",
+      "import": "./src/shaka.js"
     }
   },
   "files": [

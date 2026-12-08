@@ -53,3 +53,9 @@ const autoList = createVideoPlaylist(sourcePlayer, []);
 const removeAutoAdvance = sourcePlayer.use(createAutoAdvancePlugin(autoList, { play: false }));
 removeAutoAdvance();
 autoList.destroy();
+
+import { createShakaProvider, type ShakaEngine } from '@shelamkoff/video/shaka';
+declare const shaka: ShakaEngine;
+const dashPlayer = createVideoPlayer(createShakaProvider(video, shaka));
+await dashPlayer.loadSource({kind:'shaka',src:'/manifest.mpd'});
+dashPlayer.destroy();

@@ -72,6 +72,12 @@ if (Hls.isSupported()) {
 
 HLS quality selection supports `auto` and ids returned by `getQualities()`. Changes request the next level rather than forcing an immediate buffer flush. The active flag represents the selected mode or level, not proof that the corresponding frames are already rendering. The adapter borrows the HLS engine; initialize, recover and destroy it yourself.
 
+### DASH and encrypted streams
+
+Attach an initialized [Shaka Player](https://shaka-project.github.io/shaka-player/docs/api/tutorial-basic-usage.html) to the same native video element, then wrap it with `createShakaProvider(video, engine, options?)` from `@shelamkoff/video/shaka`. Use `player.loadSource({ kind: 'shaka', src: '/stream.mpd' })` for DASH (Shaka also supports HLS). Configure license servers and authentication on the Shaka engine before loading protected streams using its [DRM configuration](https://shaka-project.github.io/shaka-player/docs/api/tutorial-drm-config.html). The adapter does not implement a DRM system or hold license credentials. Browser CDM, content and license-server compatibility still determine playback.
+
+Quality choices preserve the selected audio stream when its id is available; manual selection disables ABR, and `auto` re-enables it. Subtitles are controlled through Shaka, not native text tracks. The caller owns attachment, DRM/network configuration, recovery and engine destruction. The adapter does not destroy the engine.
+
 ## Change the source
 
 Use `player.loadSource({kind, src})` with the adapter already attached to the player:
@@ -80,10 +86,11 @@ Use `player.loadSource({kind, src})` with the adapter already attached to the pl
 | --- | --- | --- |
 | HTML video | `native` | Relative or HTTP(S)/blob URL |
 | HLS.js | `hls` | Relative or HTTP(S) manifest URL |
+| Shaka | `shaka` | Relative or HTTP(S) manifest URL |
 | YouTube | `youtube` | Video id |
 | Vimeo | `vimeo` | Numeric id as a string, or full Vimeo HTTPS URL including the unlisted hash if required |
 
-The promise confirms the provider's source request; native/HLS/YouTube may still be loading or cueing. Vimeo waits for the SDK's load promise. Loading does not request playback, but underlying autoplay configuration may apply. Check `capabilities.source`; older/custom SDKs without source loading reject as unsupported. A second load while the first is pending rejects with `SourceLoadInProgressError`. A rejection may leave the provider partially changed. Switch within the existing adapter; switching between different provider kinds requires a different adapter. Source ownership and network readiness remain with the provider.
+The promise confirms the provider's source request; native/HLS/YouTube may still be loading or cueing. Vimeo and Shaka wait for their SDK load promises. Loading does not request playback, but underlying autoplay configuration may apply. Check `capabilities.source`; older/custom SDKs without source loading reject as unsupported. A second load while the first is pending rejects with `SourceLoadInProgressError`. A rejection may leave the provider partially changed. Switch within the existing adapter; switching between different provider kinds requires a different adapter. Source ownership and network readiness remain with the provider.
 
 ## Playlists
 
