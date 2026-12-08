@@ -258,7 +258,7 @@ Setup must return undefined. Duplicate ids reject; failed setup rolls back regis
 
 | Operation | Contract |
 | --- | --- |
-| `getState()` | Fresh immutable snapshot of provider observations; unknown fields are null. Includes loading and buffering where available. Command rejections remain separate from asynchronous playback errors. |
+| `getState()` | Fresh immutable snapshot of provider observations; missing or invalid observations are null (infinite live duration is preserved). Includes loading and buffering where available. Command rejections remain separate from asynchronous playback errors. |
 | `subscribeErrors(listener)` | Subscribe to normalized asynchronous provider errors (code, message, provider, fatal/null); supported native, HLS.js, Shaka, Vimeo. Returns unsubscriber. |
 | `subscribe(listener)` | Notify that state may have changed; returns an idempotent unsubscribe function. No initial notification is guaranteed. |
 | `play()`, `pause()` | Request playback or pause; a resolved promise means the adapter accepted or completed the request, not that playback has necessarily started. |

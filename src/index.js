@@ -8,6 +8,11 @@ export class SourceLoadInProgressError extends Error {
   constructor(){super("A source load is already in progress");this.name="SourceLoadInProgressError";}
 }
 
+function observedNumber(value,min,max=Infinity,allowInfinity=false){
+  return (Number.isFinite(value)||allowInfinity&&value===Infinity)&&value>=min&&value<=max?value:null;
+}
+function observedBoolean(value){return typeof value==="boolean"?value:null}
+
 export function createVideoPlayer(provider) {
   let destroyed=false;
   let loadingSource=false;
@@ -65,11 +70,18 @@ export function createVideoPlayer(provider) {
     async getState(){
       assertActive();
       const state=await provider.getState();
+      if(!state||typeof state!=="object")throw new TypeError("Provider must return a video state object");
       return Object.freeze({
-        currentTime:state.currentTime,duration:state.duration,paused:state.paused,
-        ended:state.ended,seeking:state.seeking,volume:state.volume,
-        muted:state.muted,playbackRate:state.playbackRate,
-        buffering:state.buffering??null,loading:state.loading??null
+        currentTime:observedNumber(state.currentTime,0),
+        duration:observedNumber(state.duration,0,Infinity,true),
+        paused:observedBoolean(state.paused),
+        ended:observedBoolean(state.ended),
+        seeking:observedBoolean(state.seeking),
+        volume:observedNumber(state.volume,0,1),
+        muted:observedBoolean(state.muted),
+        playbackRate:observedNumber(state.playbackRate,Number.MIN_VALUE),
+        buffering:observedBoolean(state.buffering),
+        loading:observedBoolean(state.loading)
       });
     },
     async getPlaybackRates(){
