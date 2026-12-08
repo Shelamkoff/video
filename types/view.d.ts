@@ -16,6 +16,8 @@ export interface VideoViewOptions extends VideoMetadata {
   readonly onPrevious?: () => void | Promise<void>;
   readonly onNext?: () => void | Promise<void>;
   readonly hideDelay?: number;
+  /** Seconds per double tap on a side of the video; defaults to 10, 0 disables seeking. */
+  readonly doubleTapSeek?: number;
 }
 export interface VideoView {
   setMetadata(metadata?: VideoMetadata): void;

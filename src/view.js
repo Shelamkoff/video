@@ -50,12 +50,13 @@ function createOption(document, value, label) {
  * Do not mount over third-party embeds that prohibit overlays.
  */
 export function mountVideoView(root, player, options) {
-  const { video, onBack, onPrevious, onNext, hideDelay = 3000 } = options;
+  const { video, onBack, onPrevious, onNext, hideDelay = 3000, doubleTapSeek = 10 } = options;
   if (!root || !video || video.parentElement !== root || video.localName !== 'video') {
     throw new TypeError('The root must contain the supplied video element');
   }
   if (mounted.has(root)) throw new Error('A video view is already mounted here');
   if (!Number.isFinite(hideDelay) || hideDelay < 0) throw new RangeError('hideDelay must be nonnegative and finite');
+  if (!Number.isFinite(doubleTapSeek) || doubleTapSeek < 0) throw new RangeError('doubleTapSeek must be finite and nonnegative');
   const document = root.ownerDocument;
   const window = document.defaultView;
   const events = new window.AbortController();
@@ -71,6 +72,7 @@ export function mountVideoView(root, player, options) {
     </div>
     <div class="vp-status" data-vp="status" role="status" aria-live="polite" hidden></div>
     <div class="vp-loading" data-vp="loading" role="status" aria-live="polite" hidden><span class="vp-spinner" aria-hidden="true"></span><span class="vp-sr-only">Loading video</span></div>
+    <div class="vp-gesture" data-vp="gesture" aria-hidden="true" hidden></div>
     <div class="vp-bottom">
       <div class="vp-timeline" data-vp="timeline">
         <div class="vp-times"><span data-vp="current">0:00</span><span data-vp="duration">–:––</span></div>
@@ -146,6 +148,11 @@ export function mountVideoView(root, player, options) {
   let chapterSignature = '';
   let chapters = createVideoChapters();
   let hovering = false;
+  let touchStart = null;
+  let lastTap = null;
+  let lastTouchEnd = -Infinity;
+  let gestureTimer;
+  const gesture = find('gesture');
 
   function report(error) {
     if (!active) return;
@@ -447,6 +454,67 @@ export function mountVideoView(root, player, options) {
     updateChapters();
   }
 
+  function resetGesture() {
+    touchStart = null;
+    lastTap = null;
+    lastTouchEnd = -Infinity;
+    window.clearTimeout(gestureTimer);
+    gesture.hidden = true;
+  }
+
+  function touchDown(event) {
+    if (event.pointerType !== 'touch') {
+      // A genuine mouse click after touch should not be swallowed.
+      lastTouchEnd = -Infinity;
+      return;
+    }
+    if (!event.isPrimary) {
+      touchStart = null;
+      lastTap = null;
+      return;
+    }
+    touchStart = {id:event.pointerId,x:event.clientX,y:event.clientY,time:window.performance.now()};
+  }
+
+  function touchUp(event) {
+    if (event.pointerType !== 'touch') return;
+    const start=touchStart;
+    touchStart=null;
+    const now=window.performance.now();
+    lastTouchEnd=now;
+    if (!start || start.id!==event.pointerId || now-start.time>400 ||
+        Math.hypot(start.x-event.clientX,start.y-event.clientY)>18) {
+      lastTap=null;
+      return;
+    }
+    showControls();
+    // Single tap reveals controls; it never pauses or resumes on a touch device.
+    if (!doubleTapSeek || !player.capabilities.seek || !bounds) {lastTap=null;return;}
+    const box=video.getBoundingClientRect();
+    const fraction=(event.clientX-box.left)/box.width;
+    const side=fraction<.4?-1:fraction>.6?1:0;
+    if (!side) {lastTap=null;return;}
+    if (!lastTap || lastTap.side!==side || now-lastTap.time>330 ||
+        Math.hypot(lastTap.x-event.clientX,lastTap.y-event.clientY)>64) {
+      lastTap={side,time:now,x:event.clientX,y:event.clientY};
+      return;
+    }
+    lastTap=null;
+    const position=Number.isFinite(video.currentTime)?video.currentTime:state?.currentTime;
+    if (!Number.isFinite(position))return;
+    const target=clamp(position+side*doubleTapSeek,bounds.start,bounds.end);
+    const delta=target-position;
+    if (!delta)return;
+    const revision=player.sourceRevision;
+    // Keep the visual cue tied to this source; a later load clears it.
+    gesture.dataset.side=side<0?'left':'right';
+    gesture.textContent=(delta>0?'+':'−')+Number(Math.abs(delta).toFixed(1))+' s';
+    gesture.hidden=false;
+    window.clearTimeout(gestureTimer);
+    gestureTimer=window.setTimeout(()=>{if(active&&player.sourceRevision===revision)gesture.hidden=true},650);
+    run(()=>player.seek(target));
+  }
+
   function togglePlayback() {
     if (state?.paused === false && !state.ended) return player.pause();
     return player.play();
@@ -465,6 +533,7 @@ export function mountVideoView(root, player, options) {
     try { unsubscribeErrors(); } catch (error) { failures.push(error); }
     events.abort();
     clearHide();
+    resetGesture();
     hidePreview();
     previewImg.removeAttribute('src');
     previewVideo.removeAttribute('src');
@@ -502,7 +571,15 @@ export function mountVideoView(root, player, options) {
   listen(previous, 'click', () => run(onPrevious));
   listen(next, 'click', () => run(onNext));
   listen(play, 'click', () => run(togglePlayback));
-  listen(video, 'click', () => { showControls(); run(togglePlayback); });
+  listen(video, 'pointerdown', touchDown);
+  listen(video, 'pointerup', touchUp);
+  listen(video, 'pointercancel', event => { if(event.pointerType==='touch'){touchStart=null;lastTap=null;} });
+  listen(video, 'click', event => {
+    showControls();
+    // PointerEvent on modern browsers, recent pointerup for legacy MouseEvent.
+    if(event.pointerType==='touch'||(!event.pointerType&&window.performance.now()-lastTouchEnd<650))return;
+    run(togglePlayback);
+  });
   listen(mute, 'click', () => run(() => player.setMuted(!(state?.muted ?? false))));
   listen(volume, 'input', () => {
     volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
@@ -548,7 +625,7 @@ export function mountVideoView(root, player, options) {
   listen(previewVideo, 'seeked', updatePreviewFrame);
   listen(previewVideo, 'error', () => { previewVideo.hidden = true; });
   if (!player.capabilities.errors) listen(video, 'error', () => report(new Error(video.error?.message || 'Video could not be loaded')));
-  listen(video, 'loadstart', () => { status.hidden = true; showControls(); });
+  listen(video, 'loadstart', () => { resetGesture(); status.hidden = true; showControls(); });
   listen(root, 'pointermove', showControls);
   listen(root, 'focusin', showControls);
   listen(root, 'focusout', () => { window.queueMicrotask(showControls); });

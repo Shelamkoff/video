@@ -102,3 +102,8 @@
 
 .vp-player .vp-preview-image { width:100%; overflow:hidden; position:relative; border:1px solid #ffffff80; border-radius:9px; margin-bottom:5px; background:#14141b; }
 .vp-player .vp-preview-image img { position:absolute; display:block; max-width:none; max-height:none; object-fit:fill; }
+
+.vp-player > video { touch-action: manipulation; }
+.vp-player .vp-gesture { position:absolute; top:50%; transform:translate(-50%,-50%); pointer-events:none; padding:16px 21px; border-radius:999px; background:#0809129e; color:var(--vp-color); font-weight:550; font-size:clamp(14px,2.2vw,24px); font-variant-numeric:tabular-nums; z-index:2; }
+.vp-player .vp-gesture[data-side="left"] { left:24%; }
+.vp-player .vp-gesture[data-side="right"] { left:76%; }

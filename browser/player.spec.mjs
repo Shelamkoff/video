@@ -234,3 +234,25 @@ test('WebVTT sprites crop the correct image region without starting another vide
   await expect(root.locator('.vp-preview-image')).toBeHidden();
   await page.evaluate(()=>{window.spriteTest.view.destroy();window.spriteTest.player.destroy();});
 });
+
+test.describe('touch gestures',()=>{
+  test.use({hasTouch:true,viewport:{width:900,height:900}});
+  test('single tap reveals controls, double tap seeks without toggling playback',async({page})=>{
+    const video=page.locator('#media');
+    const box=await video.boundingBox();
+    const tap=async(fraction)=>page.touchscreen.tap(box.x+box.width*fraction,box.y+box.height*.5);
+    await tap(.75);
+    await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(true);
+    await tap(.75);
+    await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(10,0);
+    await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(true);
+    await expect(page.locator('.vp-gesture')).toHaveText('+10 s');
+    await tap(.25);await tap(.25);
+    await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(0,0);
+    await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(true);
+    await tap(.5);await tap(.5);
+    await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(0,0);
+    await page.getByRole('button',{name:'Play',exact:true}).click();
+    await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(false);
+  });
+});
