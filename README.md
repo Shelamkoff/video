@@ -126,6 +126,21 @@ await manager.open('/next.mp4');    // Reuses the exact prepared session.
 
 Preparation reserves one independent hidden video and never changes the active source revision or starts playback. The matching load adopts that video; another load or `clearPrepared()` aborts and releases it. Native browser preload is advisory, not a buffer-readiness guarantee. The host chooses whether and when to prepare the next playlist item. By default the built-in browser preparer accepts native sources. Explicitly pass `prepareKinds: ['native', 'hls', 'shaka']` to enable independent streaming engines, with the appropriate factories. The factory context's `prepared` flag lets the host choose speculative buffer/network settings. Optional `verifyPrepared(session, signal)` can wait for metadata or a host-defined readiness criterion. A known fatal failure before activation causes disposal and ordinary opening; cleanup failure prevents another open. No hidden YouTube/Vimeo embeds are prepared. Buffer targets are advisory, not a byte budget; the host controls eligibility and resource policy. Destroy the manager to release both active and prepared resources.
 
+### Automatically prepare the next playlist item
+
+```js
+import { createPlaylistPreload } from '@shelamkoff/video/plugins/preload';
+
+const preload = createPlaylistPreload(manager, series, {
+  leadSeconds: 15,
+  shouldPrepare: ({ next }) => next.source.kind === 'native' || next.source.kind === 'hls',
+  blocked: () => ads.getState().busy
+});
+const removePreload = manager.player.use(preload.plugin);
+```
+
+The optional plugin requests one preparation near the end of confirmed playing VOD. The application supplies the lead time and explicit network/eligibility policy. Use it with a manager configured to prepare the chosen kinds. It never advances the playlist or starts video/ads; the normal navigation command adopts the prepared source. Call `refresh()` when external policy changes, or `cancel()` to discard the slot and suppress further attempts for this media revision. During installation, exclusively delegate the preparation slot to this plugin; do not interleave manual preparations. Uninstall initiates cleanup; await `manager.clearPrepared()` after removal or destroy the manager to await release.
+
 ### Retry and fallback while opening a source
 
 ```js

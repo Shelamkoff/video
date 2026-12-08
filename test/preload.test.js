@@ -1,0 +1,134 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
+import {createVideoSessionManager} from '../src/session.js';
+import {createVideoPlaylist} from '../src/playlist.js';
+import {createPlaylistPreload} from '../src/plugins/preload.js';
+
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+async function flush(){for(let i=0;i<120;i++)await Promise.resolve()}
+const items=['a','b','c'].map(id=>({id,title:'Item '+id,source:{kind:'native',src:id}}));
+function fixture({hold,fail=false,repeat=false,options={}}={}){
+  const sessions=[],calls=[],errors=[],prepared=[];
+  function make(source,staged){
+    let state={duration:100,currentTime:0,paused:true,ended:false,live:false,loading:false,seeking:false};
+    let reader=null;
+    const listeners=new Set();
+    const emit=()=>{for(const fn of [...listeners])fn()};
+    const player=createVideoPlayer({
+      getState:()=>reader?reader():state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+      play(){state={...state,paused:false};calls.push('play:'+source.src);emit()},pause(){}
+    });
+    const session={source,player,activate(){calls.push('activate:'+source.src)},
+      async destroy(){player.destroy();calls.push('close:'+source.src)}};
+    sessions.push({source,staged,session,update(patch){state={...state,...patch};emit()},reader(fn){reader=fn;emit()}});
+    return session;
+  }
+  const manager=createVideoSessionManager({
+    openSource(source){calls.push('open:'+source.src);return make(source,false)},
+    async prepareSource(source,signal){
+      calls.push('prepare:'+source.src);
+      if(hold)await hold.promise;
+      if(fail)throw Error('prepare failed');
+      return make(source,true);
+    }
+  });
+  const playlist=createVideoPlaylist(manager.player,items,{repeat});
+  const preload=createPlaylistPreload(manager,playlist,{leadSeconds:10,shouldPrepare:()=>true,
+    onError:error=>errors.push(error),onPrepared:value=>prepared.push(value),...options});
+  const current=()=>sessions.filter(entry=>!entry.session.player.destroyed&&!entry.staged).at(-1)??sessions.findLast(entry=>!entry.session.player.destroyed);
+  return {manager,playlist,preload,calls,errors,prepared,sessions,current,
+    async destroy(){playlist.destroy();await manager.destroy()}};
+}
+
+test('near-end observations prepare the next item once and matching navigation adopts it',async()=>{
+  const f=fixture();f.manager.player.use(f.preload.plugin);
+  await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:89});await flush();assert.deepEqual(f.calls,['open:a','play:a']);
+  f.current().update({currentTime:90});await flush();
+  assert.equal(f.preload.getState().phase,'prepared');assert.equal(f.preload.getState().nextItemId,'b');
+  assert.equal(f.manager.preparedSource.src,'b');assert.equal(f.prepared[0].remainingSeconds,10);
+  f.current().update({currentTime:95});await flush();assert.equal(f.calls.filter(x=>x==='prepare:b').length,1);
+  await f.playlist.next();await flush();
+  assert.deepEqual(f.calls,['open:a','play:a','prepare:b','close:a','activate:b']);
+  assert.equal(f.manager.preparedSource,null);assert.equal(f.preload.getState().phase,'idle');
+  assert.equal(f.playlist.getState().current.id,'b');await f.destroy();
+});
+
+test('policy, playback state and host gate prevent speculative network work',async()=>{
+  let blocked=false,allowed=false,checks=0;
+  const f=fixture({options:{blocked:()=>blocked,shouldPrepare(){checks++;return allowed}}});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next();await flush();
+  f.current().update({currentTime:95});await flush();assert.equal(checks,0);
+  for(const patch of [{paused:false,live:true},{live:null},{live:false,seeking:true},{seeking:false,loading:true},{loading:false,ended:true},{ended:false,paused:true}]){
+    f.current().update(patch);await flush();
+  }
+  assert.equal(checks,0);
+  blocked=true;f.current().update({paused:false});await flush();assert.equal(checks,0);
+  blocked=false;f.preload.refresh();await flush();assert.equal(checks,1);
+  allowed=true;f.preload.refresh();await flush();assert.equal(f.manager.preparedSource.src,'b');
+  assert.equal(f.calls.filter(x=>x.startsWith('prepare:')).length,1);
+  await f.destroy();
+});
+
+test('a late read from an obsolete selection cannot initiate preparation',async()=>{
+  const f=fixture(),held=deferred();
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().reader(()=>held.promise);await flush();
+  await f.playlist.select(2,{play:true});await flush();
+  held.resolve({duration:100,currentTime:99,paused:false,ended:false,live:false});await flush();
+  assert.equal(f.calls.some(x=>x.startsWith('prepare:')),false);
+  assert.equal(f.preload.getState().nextItemId,null);await f.destroy();
+});
+
+test('cancel aborts a pending preparation, waits for disposal and suppresses further attempts',async()=>{
+  const hold=deferred(),f=fixture({hold});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();
+  assert.equal(f.preload.getState().phase,'preparing');
+  const clearing=f.preload.cancel();hold.resolve();await clearing;await flush();
+  assert.equal(f.preload.getState().phase,'idle');assert.equal(f.manager.preparedSource,null);
+  assert.deepEqual(f.calls,['open:a','play:a','prepare:b','close:b']);
+  f.current().update({currentTime:98});await flush();assert.equal(f.calls.filter(x=>x==='prepare:b').length,1);
+  await f.destroy();
+});
+
+test('a failed speculative open is reported once and ordinary navigation remains usable',async()=>{
+  const f=fixture({fail:true});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();
+  assert.equal(f.preload.getState().phase,'failed');assert.equal(f.errors[0].message,'prepare failed');
+  f.current().update({currentTime:97});await flush();assert.equal(f.calls.filter(x=>x==='prepare:b').length,1);
+  await f.playlist.next();assert.equal(f.manager.source.src,'b');await f.destroy();
+});
+
+test('manual selection of a different item discards the prepared candidate, repeat wraps only when enabled',async()=>{
+  const f=fixture({repeat:true});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();assert.equal(f.manager.preparedSource.src,'b');
+  await f.playlist.select(2,{play:true});await flush();
+  assert.ok(f.calls.indexOf('close:b')<f.calls.indexOf('open:c'));
+  f.current().update({currentTime:95});await flush();assert.equal(f.manager.preparedSource.src,'a');
+  await f.destroy();
+});
+
+test('uninstall releases the owned slot and obsolete callbacks cannot initiate new work',async()=>{
+  const f=fixture(),off=f.manager.player.use(f.preload.plugin);
+  await f.playlist.next({play:true});await flush();f.current().update({currentTime:95});await flush();
+  off();await f.manager.clearPrepared();await flush();
+  assert.equal(f.preload.getState().phase,'disposed');assert.equal(f.manager.preparedSource,null);
+  f.current().update({currentTime:98});await flush();assert.equal(f.calls.filter(x=>x==='prepare:b').length,1);
+  assert.throws(()=>f.manager.player.use(f.preload.plugin),/cannot be reinstalled/);
+  await f.destroy();
+});
+
+test('configuration and classifier output validation do not issue preparation',async()=>{
+  const f=fixture({options:{shouldPrepare:()=>undefined}});
+  assert.throws(()=>createPlaylistPreload(null,f.playlist,{}),TypeError);
+  assert.throws(()=>createPlaylistPreload(f.manager,f.playlist,{leadSeconds:0,shouldPrepare:()=>true}),RangeError);
+  assert.throws(()=>createPlaylistPreload(f.manager,f.playlist,{leadSeconds:10}),TypeError);
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();
+  assert.equal(f.preload.getState().phase,'failed');assert.match(f.errors[0].message,/boolean/);
+  assert.equal(f.calls.some(x=>x.startsWith('prepare:')),false);await f.destroy();
+});

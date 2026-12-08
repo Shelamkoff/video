@@ -139,6 +139,10 @@
     "./plugins/qoe": {
       "types": "./types/plugins/qoe.d.ts",
       "import": "./src/plugins/qoe.js"
+    },
+    "./plugins/preload": {
+      "types": "./types/plugins/preload.d.ts",
+      "import": "./src/plugins/preload.js"
     }
   },
   "files": [

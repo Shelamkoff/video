@@ -233,3 +233,9 @@ const streamingPreparer=createBrowserSessionOpener(root,{
 });
 const streamManager=createVideoSessionManager({openSource:streamingPreparer,prepareSource:streamingPreparer.prepare});
 await streamManager.prepare('/next.m3u8');await streamManager.clearPrepared();await streamManager.destroy();
+
+import {createPlaylistPreload,type PlaylistPreloadState} from '@shelamkoff/video/plugins/preload';
+const preload=createPlaylistPreload(streamManager,mixedPlaylist,{leadSeconds:15,shouldPrepare:context=>context.next.source.kind==='hls'});
+const stopPreload=streamManager.player.use(preload.plugin);
+const preloadState:PlaylistPreloadState=preload.getState();
+preload.refresh();await preload.cancel();stopPreload();
