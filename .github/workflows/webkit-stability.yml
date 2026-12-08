@@ -1,0 +1,30 @@
+name: WebKit media transition stability
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/webkit-stability.yml'
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx playwright install --with-deps webkit
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: node scripts/browser-fixture.mjs
+      - name: Repeat native baseline and managed source transitions
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native HTTP clips expose positive metadata duration|native provider changes progressive sources repeatedly'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: webkit-transition-evidence-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: ignore
