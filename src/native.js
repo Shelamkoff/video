@@ -1,7 +1,7 @@
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { subscribeEvents } from './media-events.js';
 
-const nativeEvents = ["loadedmetadata","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","ratechange","emptied","waiting","error","progress"];
+const nativeEvents = ["loadedmetadata","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","ratechange","emptied","loadstart","loadeddata","canplay","canplaythrough","stalled","suspend","waiting","error","progress"];
 
 function timeRanges(ranges){
   const result=[];
@@ -91,8 +91,17 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
         currentTime:Number.isFinite(video.currentTime)?video.currentTime:null,
         duration:Number.isNaN(video.duration)?null:video.duration,
         paused:video.paused,ended:video.ended,seeking:video.seeking,
-        volume:video.volume,muted:video.muted,playbackRate:video.playbackRate
+        volume:video.volume,muted:video.muted,playbackRate:video.playbackRate,
+        buffering:typeof video.readyState==="number"?!video.paused&&!video.ended&&video.readyState<3:null,
+        loading:typeof video.networkState==="number"?video.networkState===2&&video.readyState===0:null
       };
+    },
+    subscribeErrors(listener){
+      const onError=()=>{
+        if(video.error)listener({provider:"native",code:String(video.error.code),message:video.error.message||"Video playback error",fatal:true});
+      };
+      video.addEventListener("error",onError);
+      return()=>video.removeEventListener("error",onError);
     },
     subscribe(listener){
       const events=[...nativeEvents,"enterpictureinpicture","leavepictureinpicture"];

@@ -68,6 +68,7 @@ export function mountVideoView(root, player, options) {
       <div class="vp-heading"><div class="vp-title" data-vp="title"></div><div class="vp-subtitle" data-vp="subtitle"></div></div>
     </div>
     <div class="vp-status" data-vp="status" role="status" aria-live="polite" hidden></div>
+    <div class="vp-loading" data-vp="loading" role="status" aria-live="polite" hidden><span class="vp-spinner" aria-hidden="true"></span><span class="vp-sr-only">Loading video</span></div>
     <div class="vp-bottom">
       <div class="vp-timeline" data-vp="timeline">
         <div class="vp-times"><span data-vp="current">0:00</span><span data-vp="duration">–:––</span></div>
@@ -110,7 +111,7 @@ export function mountVideoView(root, player, options) {
   const back = find('back'), previous = find('previous'), next = find('next');
   const play = find('play'), mute = find('mute'), volume = find('volume'), fullscreen = find('fullscreen');
   const seek = find('seek'), played = find('played'), buffered = find('buffered');
-  const current = find('current'), duration = find('duration'), status = find('status');
+  const current = find('current'), duration = find('duration'), status = find('status'), loading = find('loading');
   const menu = find('menu'), settings = find('settings'), pip = find('pip');
   const rate = find('rate'), quality = find('quality'), captions = find('captions'), audio = find('audio');
   const preview = find('preview'), previewVideo = find('preview-video'), previewTime = find('preview-time');
@@ -118,6 +119,7 @@ export function mountVideoView(root, player, options) {
   const listen = (target, type, listener) => target.addEventListener(type, listener, { signal: events.signal });
   let active = true;
   let unsubscribe = () => {};
+  let unsubscribeErrors = () => {};
   let state = null;
   let display = null;
   let bounds = null;
@@ -137,6 +139,7 @@ export function mountVideoView(root, player, options) {
     if (!active) return;
     status.textContent = error instanceof Error ? error.message : String(error);
     status.hidden = false;
+    loading.hidden = true;
     showControls();
   }
 
@@ -293,6 +296,7 @@ export function mountVideoView(root, player, options) {
     const changedPlayback = state?.paused !== nextState.paused || state?.ended !== nextState.ended;
     state = nextState;
     display = nextDisplay;
+    loading.hidden = !status.hidden || !(state.loading === true || state.buffering === true);
     const c = player.capabilities;
     const seekable = nextTimeline?.seekable ?? [];
     const live = state.duration === Infinity;
@@ -374,6 +378,7 @@ export function mountVideoView(root, player, options) {
     mounted.delete(root);
     const failures = [];
     try { unsubscribe(); } catch (error) { failures.push(error); }
+    try { unsubscribeErrors(); } catch (error) { failures.push(error); }
     events.abort();
     clearHide();
     hidePreview();
@@ -449,7 +454,7 @@ export function mountVideoView(root, player, options) {
   listen(previewVideo, 'loadeddata', updatePreviewFrame);
   listen(previewVideo, 'seeked', updatePreviewFrame);
   listen(previewVideo, 'error', () => { previewVideo.hidden = true; });
-  listen(video, 'error', () => report(new Error(video.error?.message || 'Video could not be loaded')));
+  if (!player.capabilities.errors) listen(video, 'error', () => report(new Error(video.error?.message || 'Video could not be loaded')));
   listen(video, 'loadstart', () => { status.hidden = true; showControls(); });
   listen(root, 'pointermove', showControls);
   listen(root, 'focusin', showControls);
@@ -480,6 +485,8 @@ export function mountVideoView(root, player, options) {
     mounted.add(root);
     setMetadata(options);
     unsubscribe = player.subscribe(() => { void refresh(); });
+    if (player.capabilities.errors) unsubscribeErrors = player.subscribeErrors(error => { if (error.fatal !== false) report(error.message); });
+    if (video.error) report(video.error.message || 'Video could not be loaded');
     void refresh();
   } catch (error) {
     try { destroy(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Video view initialization failed'); }

@@ -70,6 +70,11 @@ export function createVimeoProvider(player){
       ]);
       return {currentTime,duration,paused,ended,seeking,volume,muted,playbackRate};
     },
+    subscribeErrors(listener){
+      const onError=error=>listener({provider:"vimeo",code:String(error?.name??"error"),message:String(error?.message??"Vimeo playback error"),fatal:null});
+      player.on("error",onError);
+      return()=>player.off("error",onError);
+    },
     subscribe(listener){return subscribeEvents(vimeoEvents,(event,fn)=>player.on(event,fn),(event,fn)=>player.off(event,fn),listener)},
     async play(){await player.play()},
     async pause(){await player.pause()},

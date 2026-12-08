@@ -40,6 +40,21 @@ export function createHlsProvider(video,hls,options){
         hls.audioTrack=index;
       }
     }:{}),
+    subscribeErrors(listener){
+      const removeNative=native.subscribeErrors(listener);
+      const onError=(_event,data)=>listener({provider:"hls",code:String(data?.details??data?.type??"error"),message:String(data?.error?.message??data?.details??"HLS playback error"),fatal:typeof data?.fatal==="boolean"?data.fatal:null});
+      try{hls.on("hlsError",onError)}
+      catch(error){
+        try{removeNative()}catch(cleanup){throw new AggregateError([error,cleanup],"HLS error subscription failed")}
+        throw error;
+      }
+      return()=>{
+        const failures=[];
+        try{hls.off("hlsError",onError)}catch(error){failures.push(error)}
+        try{removeNative()}catch(error){failures.push(error)}
+        if(failures.length)throw new AggregateError(failures,"HLS error subscription cleanup failed");
+      };
+    },
     getQualities(){
       const levels=hls.levels;
       return [

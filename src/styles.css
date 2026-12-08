@@ -89,3 +89,9 @@
   .vp-player .vp-menu { max-height: 105px; }
 }
 @media (prefers-reduced-motion: reduce) { .vp-player .vp-top, .vp-player .vp-bottom { transition: none; } }
+
+.vp-player .vp-loading { position:absolute; inset:50% auto auto 50%; transform:translate(-50%,-50%); display:grid; place-items:center; pointer-events:none; z-index:2; }
+.vp-player .vp-spinner { width:42px; height:42px; border:3px solid rgba(255,255,255,.25); border-top-color:var(--vp-accent); border-radius:50%; animation:vp-spin .85s linear infinite; }
+.vp-player .vp-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+@keyframes vp-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .vp-player .vp-spinner { animation:none; border-color:var(--vp-accent); } }

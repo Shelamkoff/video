@@ -19,6 +19,7 @@ export function createVideoPlayer(provider) {
   }
   const capabilities=Object.freeze({
     source:typeof provider.loadSource==="function",
+    errors:typeof provider.subscribeErrors==="function",
     seek:typeof provider.seek==="function",
     volume:typeof provider.setVolume==="function",
     mute:typeof provider.setMuted==="function",
@@ -44,6 +45,19 @@ export function createVideoPlayer(provider) {
   const requireNumber=(value,min,max,name)=>{
     if(!Number.isFinite(value)||value<min||value>max)throw new RangeError(`${name} is outside the supported numeric range`);
   };
+  const subscribeOwned=(register,listener)=>{
+    assertActive();
+    if(typeof listener!=="function")throw new TypeError("Listener must be a function");
+    let active=true;
+    const remove=register((...args)=>{if(active&&!destroyed)listener(...args)});
+    const unsubscribe=()=>{
+      if(!active)return;
+      active=false;subscriptions.delete(unsubscribe);remove();
+    };
+    if(destroyed){unsubscribe();return unsubscribe}
+    subscriptions.add(unsubscribe);
+    return unsubscribe;
+  };
   const player={
     capabilities,
     async getState(){
@@ -52,7 +66,8 @@ export function createVideoPlayer(provider) {
       return Object.freeze({
         currentTime:state.currentTime,duration:state.duration,paused:state.paused,
         ended:state.ended,seeking:state.seeking,volume:state.volume,
-        muted:state.muted,playbackRate:state.playbackRate
+        muted:state.muted,playbackRate:state.playbackRate,
+        buffering:state.buffering??null,loading:state.loading??null
       });
     },
     async getPlaybackRates(){
@@ -96,17 +111,15 @@ export function createVideoPlayer(provider) {
     requestPictureInPicture:()=>invoke("requestPictureInPicture"),
     exitPictureInPicture:()=>invoke("exitPictureInPicture"),
     subscribe(listener){
+      return subscribeOwned(notify=>provider.subscribe(notify),listener);
+    },
+    subscribeErrors(listener){
       assertActive();
+      if(typeof provider.subscribeErrors!=="function")throw new UnsupportedOperationError("subscribeErrors");
       if(typeof listener!=="function")throw new TypeError("Listener must be a function");
-      let active=true;
-      const remove=provider.subscribe(()=>{if(active&&!destroyed)listener()});
-      const unsubscribe=()=>{
-        if(!active)return;
-        active=false;subscriptions.delete(unsubscribe);remove();
-      };
-      if(destroyed){unsubscribe();return unsubscribe}
-      subscriptions.add(unsubscribe);
-      return unsubscribe;
+      return subscribeOwned(notify=>provider.subscribeErrors(notify),error=>listener(Object.freeze({
+        provider:error.provider,code:error.code,message:error.message,fatal:error.fatal??null
+      })));
     },
     use(plugin){
       assertActive();

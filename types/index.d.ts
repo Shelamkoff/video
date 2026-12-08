@@ -9,6 +9,16 @@ export interface VideoState {
   readonly volume: number | null;
   readonly muted: boolean | null;
   readonly playbackRate: number | null;
+  readonly buffering?: boolean | null;
+  readonly loading?: boolean | null;
+}
+/** A provider-reported asynchronous error, not a rejected command. */
+export interface VideoPlaybackError {
+  readonly provider: string;
+  readonly code: string;
+  readonly message: string;
+  /** Null when severity is not provided. */
+  readonly fatal: boolean | null;
 }
 export interface VideoAudioTrack {
   readonly id: string;
@@ -48,6 +58,7 @@ type Awaitable<T> = T | Promise<T>;
 export interface VideoProvider {
   getState(): Awaitable<VideoState>;
   subscribe(listener: () => void): () => void;
+  subscribeErrors?(listener: (error: VideoPlaybackError) => void): () => void;
   loadSource?(source: VideoSource): Awaitable<void>;
   play(): Awaitable<void>;
   pause(): Awaitable<void>;
@@ -82,9 +93,10 @@ export interface VideoPluginContext {
 export interface VideoPlayer {
   /** Install a unique plugin; returns its idempotent uninstaller. */
   use(plugin: VideoPlugin): () => void;
-  readonly capabilities: Readonly<{source: boolean; seek: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
-  getState(): Promise<VideoState>;
+  readonly capabilities: Readonly<{source: boolean; errors: boolean; seek: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
+  getState(): Promise<VideoState & { readonly buffering: boolean | null; readonly loading: boolean | null }>;
   subscribe(listener: () => void): () => void;
+  subscribeErrors(listener: (error: VideoPlaybackError) => void): () => void;
   loadSource(source: VideoSource): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;

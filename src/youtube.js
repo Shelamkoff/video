@@ -13,7 +13,7 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
       currentTime:Number.isFinite(currentTime)&&currentTime>=0?currentTime:null,
       duration:Number.isFinite(duration)&&duration>0?duration:null,
       paused:state===1?false:[-1,0,2,5].includes(state)?true:null,
-      ended:state===0,seeking:null,
+      ended:state===0,seeking:null,buffering:state===3,loading:null,
       volume:player.getVolume()/100,muted:player.isMuted(),playbackRate:player.getPlaybackRate()
     };
   };

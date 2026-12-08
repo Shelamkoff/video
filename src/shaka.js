@@ -45,6 +45,29 @@ export function createShakaProvider(video, engine, options) {
   }
   const controls = {
     ...native,
+    getState() {
+      const state = native.getState();
+      return { ...state, buffering: typeof engine.isBuffering === 'function' ? engine.isBuffering() : state.buffering };
+    },
+    subscribeErrors(listener) {
+      const removeNative = native.subscribeErrors(listener);
+      const onError = event => {
+        const error = event?.detail;
+        listener({provider:'shaka',code:String(error?.code??'error'),message:String(error?.message??'Shaka playback error'),fatal:error?.severity===2?true:error?.severity===1?false:null});
+      };
+      try { engine.addEventListener('error', onError); }
+      catch (error) {
+        try { removeNative(); }
+        catch (cleanup) { throw new AggregateError([error,cleanup], 'Shaka error subscription failed'); }
+        throw error;
+      }
+      return () => {
+        const failures = [];
+        try { engine.removeEventListener('error',onError); } catch (error) { failures.push(error); }
+        try { removeNative(); } catch (error) { failures.push(error); }
+        if (failures.length) throw new AggregateError(failures, 'Shaka error subscription cleanup failed');
+      };
+    },
     async loadSource(source) {
       const url = requireMediaUrl(requireSourceKind(source, 'shaka'), false);
       generation++;

@@ -154,3 +154,27 @@ test('playlist selects real media and advances on native ended without rebuildin
   await expect.poll(() => video.evaluate(el => el.currentSrc)).toContain('/sintel/trailer.mp4');
   await expect.poll(() => video.evaluate(el => el.paused)).toBe(true);
 });
+
+test('native loading status and fatal media error remain accessible without replacing controls',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'), video=document.createElement('video');
+    root.append(video);document.body.append(root);
+    let buffering=true;
+    const listeners=new Set(), errors=new Set();
+    const provider={getState:()=>({paused:false,ended:false,currentTime:0,duration:20,volume:1,muted:false,playbackRate:1,buffering}),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)},play(){},pause(){}};
+    const p=createVideoPlayer(provider),view=mountVideoView(root,p,{video});
+    const flush=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    await flush();
+    const shown=!root.querySelector('.vp-loading').hidden;
+    buffering=false;for(const listener of listeners)listener();
+    await flush();
+    const cleared=root.querySelector('.vp-loading').hidden;
+    for(const listener of errors)listener({provider:'test',code:'fail',message:'Decode failed',fatal:true});
+    const message=root.querySelector('.vp-status').textContent;
+    view.destroy();p.destroy();root.remove();
+    return {shown,cleared,message,subscriptions:listeners.size+errors.size};
+  });
+  expect(result).toEqual({shown:true,cleared:true,message:'Decode failed',subscriptions:0});
+});
