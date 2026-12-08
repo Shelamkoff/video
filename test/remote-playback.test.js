@@ -94,3 +94,96 @@ test('route picker plugin removes its button and ignores late prompt rejection a
   assert.deepEqual(errors,[]);
   player.destroy();
 });
+
+
+test('remote playback validates input and tolerates unknown SDK observations',async()=>{
+  for(const video of [null,{}])assert.throws(()=>createRemotePlayback(video),TypeError);
+  assert.throws(()=>createRemotePlayback(boundary(),{onError:null}),TypeError);
+  const remote={...boundary(),state:'unexpected',prompt(){}};
+  const media={...boundary(),remote};
+  const controller=createRemotePlayback(media);
+  assert.deepEqual(controller.getState(),{mode:'remote',supported:true,available:null,state:null});
+  assert.throws(()=>controller.subscribe(null),TypeError);
+  const off=controller.subscribe(()=>{});
+  remote.state='disconnected';remote.emit('disconnect');
+  assert.equal(controller.getState().state,'disconnected');
+  media.disableRemotePlayback=true;
+  assert.equal(controller.getState().supported,false);
+  await assert.rejects(controller.prompt(),/unavailable/);
+  off();controller.destroy();
+  assert.throws(()=>controller.getState(),/destroyed/);
+  assert.throws(()=>controller.subscribe(()=>{}),/destroyed/);
+});
+
+test('remote availability registration failure leaves the route picker usable',async()=>{
+  let prompts=0;
+  const remote={...boundary(),state:'disconnected',prompt(){prompts++},watchAvailability(){throw Error('registration failed')},cancelWatchAvailability(){}};
+  const controller=createRemotePlayback({...boundary(),remote});
+  const off=controller.subscribe(()=>{});
+  assert.equal(controller.getState().available,null);
+  await controller.prompt();assert.equal(prompts,1);
+  off();controller.destroy();
+});
+
+test('remote observers and cancellation failures are isolated from other subscribers',async()=>{
+  for(const asynchronous of [false,true]){
+    const failure=new Error('cancel failed'),observerFailure=new Error('observer failed');
+    let availability,received=0;
+    const errors=[];
+    const remote={...boundary(),state:'disconnected',prompt(){},watchAvailability(fn){availability=fn;return Promise.resolve(0)},cancelWatchAvailability(id){assert.equal(id,0);if(asynchronous)return Promise.reject(failure);throw failure}};
+    const controller=createRemotePlayback({...boundary(),remote},{onError(error){errors.push(error);throw Error('report failed')}});
+    controller.subscribe(()=>{throw observerFailure});
+    controller.subscribe(()=>{received++});
+    await flush();
+    availability('unknown');
+    assert.equal(controller.getState().available,null);
+    assert.equal(received,1);
+    controller.destroy();await flush();
+    assert.deepEqual(errors,[observerFailure,failure]);
+    availability(true);assert.equal(received,1);
+  }
+});
+
+test('AirPlay reports unavailable, unknown and disconnected states separately',()=>{
+  const video={...boundary(),webkitShowPlaybackTargetPicker(){}};
+  const controller=createRemotePlayback(video);
+  const states=[];
+  const off=controller.subscribe(state=>states.push(state));
+  video.emit('webkitplaybacktargetavailabilitychanged',{availability:'not-available'});
+  video.emit('webkitplaybacktargetavailabilitychanged',{availability:'unexpected'});
+  assert.deepEqual(states.map(s=>s.available),[false,null]);
+  assert.equal(states[0].state,'disconnected');
+  off();video.emit('webkitplaybacktargetavailabilitychanged',{availability:'available'});
+  assert.equal(states.length,2);
+  assert.equal(controller.getState().available,null);
+  controller.destroy();
+});
+
+test('remote route button reports non-cancellation errors and reflects connection state',async()=>{
+  const children=[],errors=[];
+  let failure=Object.assign(new Error('denied'),{name:'NotAllowedError'});
+  const remote={...boundary(),state:'disconnected',prompt(){return Promise.reject(failure)}};
+  const document={createElement(){
+    const attributes={};
+    return {...boundary(),attributes,setAttribute(name,value){attributes[name]=value},remove(){children.splice(children.indexOf(this),1)}};
+  }};
+  const slot={ownerDocument:document,append(button){children.push(button)}};
+  const player=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){}});
+  const remove=player.use(createRemotePlaybackPlugin({...boundary(),remote},slot,{onError(error){errors.push(error);throw Error('observer failure')}}));
+  const button=children[0];
+  assert.equal(button.attributes['aria-label'],'Remote playback');
+  remote.state='connecting';remote.emit('connecting');
+  assert.equal(button.disabled,true);
+  remote.state='connected';remote.emit('connect');
+  assert.equal(button.disabled,false);
+  assert.equal(button.attributes['aria-pressed'],'true');
+  button.emit('click');await flush();assert.deepEqual(errors,[]);
+  failure=Object.assign(new Error('cancelled'),{name:'AbortError'});
+  button.emit('click');await flush();assert.deepEqual(errors,[]);
+  failure=new Error('route failed');
+  button.emit('click');await flush();assert.deepEqual(errors,[failure]);
+  remove();assert.equal(children.length,0);
+  player.use(createRemotePlaybackPlugin(boundary(),slot));
+  assert.equal(children.length,0);
+  player.destroy();
+});
