@@ -1,0 +1,150 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
+import {createAdController,AdBreakInProgressError} from '../src/ads.js';
+
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
+function fixture(){
+  let state={currentTime:0,duration:100,paused:true,ended:false};
+  const calls=[],listeners=new Set();
+  const emit=()=>{for(const fn of [...listeners])fn()};
+  const player=createVideoPlayer({
+    getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    play(){calls.push('content-play');state={...state,paused:false,ended:false};emit()},
+    pause(){calls.push('content-pause');state={...state,paused:true};emit()},
+    loadSource(source){calls.push('load:'+source.src);state={currentTime:0,duration:100,paused:true,ended:false};emit()}
+  });
+  return {player,calls,update(patch){state={...state,...patch};emit()},listeners};
+}
+function provider(id,fn){return {id,playBreak:fn}}
+const schedule=[{id:'preroll',position:'pre'},{id:'mid',position:20},{id:'postroll',position:'post'}];
+
+test('pre-roll waterfall starts content only after a provider has settled; no-fill tries the next provider',async()=>{
+  const f=fixture(),calls=[],wait=deferred(),events=[];
+  const ads=createAdController(f.player,{schedule,providers:[
+    provider('empty',()=>{calls.push('empty');return 'no-fill'}),
+    provider('video',async context=>{calls.push('video');assert.equal(context.markStarted(),true);await wait.promise;return 'completed'})
+  ],onEvent:event=>events.push(event)});
+  f.player.use(ads.plugin);
+  const playing=ads.play();await flush();
+  assert.deepEqual(calls,['empty','video']);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(ads.getState().phase,'playing');
+  assert.equal(ads.getState().providerId,'video');
+  await assert.rejects(ads.play(),AdBreakInProgressError);
+  wait.resolve();await playing;await flush();
+  assert.deepEqual(f.calls,['content-play']);
+  assert.deepEqual(ads.getState().attemptedBreakIds,['preroll']);
+  assert.equal(events.at(-1).result,'completed');
+  assert.equal(Object.isFrozen(events[0]),true);
+  await ads.play();assert.deepEqual(calls,['empty','video']);
+  f.player.destroy();
+});
+
+test('waterfall distinguishes pre-start failure from an indeterminate started ad',async()=>{
+  const f=fixture(),calls=[],errors=[],failure=Error('SDK failed');
+  const ads=createAdController(f.player,{schedule,providers:[
+    provider('before',()=>{calls.push('before');throw failure}),
+    provider('started',context=>{calls.push('started');context.markStarted();throw failure}),
+    provider('unused',()=>{calls.push('unused');return 'no-fill'})
+  ],onError:(error,context)=>errors.push([error,context.providerId])});
+  f.player.use(ads.plugin);
+  assert.equal(await ads.runBreak('preroll'),'failed');
+  assert.deepEqual(calls,['before','started']);
+  assert.deepEqual(errors,[[failure,'before'],[failure,'started']]);
+  assert.equal(await ads.runBreak('preroll'),'already-attempted');
+  await ads.play();assert.deepEqual(f.calls,['content-play']);
+  f.player.destroy();
+});
+
+test('invalid outcomes cannot trigger duplicate ads or fake completion',async()=>{
+  for(const outcome of ['completed','bad','no-fill']){
+    const f=fixture(),errors=[],calls=[];
+    const ads=createAdController(f.player,{schedule,providers:[
+      provider('broken',context=>{if(outcome==='no-fill')context.markStarted();return outcome}),
+      provider('next',()=>{calls.push('next');return 'no-fill'})
+    ],onError:error=>errors.push(error)});
+    f.player.use(ads.plugin);
+    assert.equal(await ads.runBreak('preroll'),'failed');
+    assert.equal(errors.length,1);assert.deepEqual(calls,[]);
+    f.player.destroy();
+  }
+});
+
+test('automatic mid-roll pauses and resumes content; post-roll never restarts it',async()=>{
+  const f=fixture(),played=[];
+  const ads=createAdController(f.player,{schedule,providers:[provider('direct',context=>{played.push(context.break.id);context.markStarted();return 'completed'})]});
+  f.player.use(ads.plugin);await ads.play();await flush();
+  f.update({currentTime:19});await flush();
+  f.update({currentTime:21,seeking:true});await flush();
+  assert.deepEqual(played,['preroll']);
+  f.update({seeking:false});await flush();
+  assert.deepEqual(played,['preroll','mid']);
+  assert.deepEqual(f.calls,['content-play','content-pause','content-play']);
+  f.update({currentTime:10});await flush();f.update({currentTime:25});await flush();
+  assert.deepEqual(played,['preroll','mid']);
+  f.update({ended:true,paused:true,currentTime:100});await flush();
+  assert.deepEqual(played,['preroll','mid','postroll']);
+  assert.deepEqual(f.calls,['content-play','content-pause','content-play']);
+  f.player.destroy();
+});
+
+test('source change aborts an active provider, rejects overlap and never resumes obsolete content',async()=>{
+  const f=fixture(),wait=deferred(),contexts=[],seen=[];
+  const ads=createAdController(f.player,{schedule,providers:[provider('direct',async context=>{
+    contexts.push(context);context.markStarted();await wait.promise;return 'completed'
+  })]});
+  f.player.use(ads.plugin);
+  ads.subscribe(state=>seen.push(state));
+  const pending=ads.play(),rejected=assert.rejects(pending,{name:'AbortError'});
+  await flush();assert.equal(contexts.length,1);
+  await f.player.loadSource({kind:'custom',src:'next'});
+  assert.equal(contexts[0].signal.aborted,true);
+  assert.equal(contexts[0].markStarted(),false);
+  assert.deepEqual(ads.getState().attemptedBreakIds,[]);
+  await assert.rejects(ads.play(),AdBreakInProgressError);
+  wait.resolve();await rejected;
+  assert.deepEqual(f.calls,['load:next']);
+  await ads.play();assert.equal(contexts.length,2);
+  assert.equal(contexts[1].sourceRevision,1);
+  assert.deepEqual(f.calls,['load:next','content-play']);
+  f.player.destroy();
+});
+
+test('skip is scoped to the currently started provider and removal cancels without late resume',async()=>{
+  const f=fixture(),wait=deferred(),skips=[];
+  let context;
+  const ads=createAdController(f.player,{schedule,providers:[{id:'direct',async playBreak(value){
+    context=value;value.markStarted();await wait.promise;return 'skipped'
+  },skip(value){skips.push(value);return true}}]});
+  const off=f.player.use(ads.plugin);
+  assert.equal(await ads.skip(),false);
+  const running=ads.runBreak('preroll');await flush();
+  assert.equal(ads.getState().skipAvailable,true);
+  assert.equal(await ads.skip(),true);assert.deepEqual(skips,[context]);
+  off();assert.equal(context.signal.aborted,true);
+  assert.equal(ads.getState().phase,'disposed');
+  wait.resolve();assert.equal(await running,'cancelled');
+  assert.equal(await ads.skip(),false);
+  await assert.rejects(ads.play(),/not installed/);
+  assert.throws(()=>f.player.use(ads.plugin),/cannot be reinstalled/);
+  assert.deepEqual(f.calls,[]);
+  f.player.destroy();
+});
+
+test('ad schedule and providers validate identities; observers cannot interrupt playback',async()=>{
+  const f=fixture(),p=provider('p',()=> 'no-fill'),errors=[];
+  assert.throws(()=>createAdController(f.player,{providers:[p,p]}),TypeError);
+  assert.throws(()=>createAdController(f.player,{providers:[{id:'p'}]}),TypeError);
+  assert.throws(()=>createAdController(f.player,{providers:[p],schedule:[{id:'x',position:0}]}),RangeError);
+  assert.throws(()=>createAdController(f.player,{providers:[p],schedule:[schedule[0],schedule[0]]}),TypeError);
+  const ads=createAdController(f.player,{providers:[p],schedule,onError:error=>errors.push(error)});
+  await assert.rejects(ads.play(),/not installed/);
+  const off=ads.subscribe(()=>{throw Error('observer')});
+  f.player.use(ads.plugin);
+  await assert.rejects(ads.runBreak('unknown'),RangeError);
+  await ads.play();
+  assert.deepEqual(f.calls,['content-play']);assert.ok(errors.length>0);
+  off();f.player.destroy();
+});

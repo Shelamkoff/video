@@ -87,6 +87,10 @@
     "./series": {
       "types": "./types/series.d.ts",
       "import": "./src/series.js"
+    },
+    "./ads": {
+      "types": "./types/ads.d.ts",
+      "import": "./src/ads.js"
     }
   },
   "files": [

@@ -110,3 +110,12 @@ const serialEpisode=(await serial.selectSeason('s1')).currentEpisode;
 const serialNumber: number | undefined=serialEpisode?.number;
 const stopSerialAdvance=sourcePlayer.use(createAutoAdvancePlugin(serial));
 stopSerialAdvance();serial.destroy();
+
+import {createAdController,type AdProvider} from '@shelamkoff/video/ads';
+const emptyAdProvider: AdProvider={id:'empty',playBreak:()=> 'no-fill'};
+const adController=createAdController(sourcePlayer,{providers:[emptyAdProvider],schedule:[{id:'pre',position:'pre'}]});
+const removeAds=sourcePlayer.use(adController.plugin);
+await adController.play();
+const outcome=await adController.runBreak('pre');
+const didSkip: boolean=await adController.skip();
+removeAds();

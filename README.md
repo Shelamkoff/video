@@ -169,6 +169,30 @@ series.destroy();
 
 Season and episode order follows input order; IDs are unique, season numbers are unique, and episode numbers are unique within each season. Season zero may represent specials. State includes immutable catalog, current and pending season/episode, and the flat playlist revision. `initialItemId` adopts a source already loaded. Existing auto-advance accepts either collection or series. Both borrow the player and require compatible source kinds. Catalog updates, multiple providers per item, remote progress storage and a rendered catalog selector are not part of this initial API.
 
+
+## Advertising
+
+```js
+import { createAdController } from '@shelamkoff/video/ads';
+
+const ads = createAdController(player, {
+  providers: [myAdProvider, backupAdProvider],
+  schedule: [
+    { id: 'before', position: 'pre' },
+    { id: 'intermission', position: 120 },
+    { id: 'after', position: 'post' }
+  ]
+});
+const removeAds = player.use(ads.plugin);
+await ads.play(); // Route content start here instead of player.play().
+```
+
+Providers implement `playBreak({ break, sourceRevision, signal, markStarted })` and return `completed`, `skipped`, or `no-fill`. Call `markStarted()` before playback/impression; stop if it returns false. Registration order is the waterfall; failure or no-fill before a start may fall back, but a started ad never falls back to another provider. A provider owns its ad media/SDK, tracking, UI, abort handling and per-break cleanup. Settle only once playback has stopped. An optional `skip(context)` method acknowledges a skip request; eligibility belongs to the provider. `runBreak(id)` explicitly runs a scheduled break. `getState()`, `subscribe()`, `onEvent` and `onError` expose ad-specific observations.
+
+The plugin schedules mid-rolls for observed playing VOD at or beyond their time markers and post-rolls after an observed playback-to-end transition; it does not schedule mid/post-roll for confirmed live streams. Each break is attempted at most once per source revision. Source changes and removal abort active ads; a stalled provider retains the reservation until it settles. Mid-roll resumes only previously playing content, post-roll does not resume. Route content starts through `ads.play()`; the existing native view and direct player commands do not enforce this routing. Do not issue raw content play/seek commands during an ad or combine automatic playlist advance with post-roll until ordering is integrated. Remove the plugin before destroying its external ad container. The controller cannot be reinstalled after removal.
+
+No SDK, VAST parser, consent collection, verified tracking or server-side insertion is bundled by this initial controller. Only advertise content you are authorized to monetize; YouTube's ads remain under the official player.
+
 ## Live and DVR
 
 `getState().live` distinguishes confirmed live content from known VOD (`false`) and unknown status (`null`). It is independent of numeric duration. HLS uses playlist details, Shaka uses its live classification, Cast uses the receiver stream type, and native playback recognizes unbounded duration. YouTube does not provide a reliable live flag through the IFrame API, so finite elapsed duration is not treated as proof of VOD. `goLive()` requests the provider's current live target when `capabilities.goLive` is true; it rejects for unavailable or non-live streams. HLS uses the SDK's live sync position, Shaka delegates to `goToLive` (or its seek range), and native playback seeks to its latest available range end. The view displays LIVE and limits DVR seeking to the latest available range instead of assuming a zero-based timeline. The resume plugin refuses confirmed live content; when classification is unknown, the application must use it only for known VOD.

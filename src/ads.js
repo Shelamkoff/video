@@ -1,0 +1,225 @@
+export class AdBreakInProgressError extends Error {
+  constructor(){super('An advertising operation is already in progress');this.name='AdBreakInProgressError'}
+}
+function id(value,name){
+  if(typeof value!=='string'||!value.trim())throw new TypeError(name+' must be a nonempty string');
+  return value;
+}
+function unique(values,normalize){
+  if(!Array.isArray(values))throw new TypeError('Expected an array');
+  const ids=new Set();
+  return Object.freeze(Array.from(values,value=>{
+    const result=normalize(value);
+    if(ids.has(result.id))throw new TypeError('Duplicate id: '+result.id);
+    ids.add(result.id);return result;
+  }));
+}
+function scheduleBreaks(schedule){
+  return unique(schedule,value=>{
+    const position=value?.position;
+    if(position!=='pre'&&position!=='post'&&(!Number.isFinite(position)||position<=0))throw new RangeError('Invalid ad break position');
+    return Object.freeze({id:id(value.id,'Break id'),position});
+  });
+}
+function registerProviders(providers){
+  return unique(providers,provider=>{
+    const name=id(provider?.id,'Provider id');
+    if(typeof provider.playBreak!=='function'||(provider.skip!==undefined&&typeof provider.skip!=='function'))throw new TypeError('Invalid ad provider');
+    return Object.freeze({id:name,playBreak:provider.playBreak.bind(provider),skip:provider.skip?.bind(provider)});
+  });
+}
+function cancellation(message){const error=new Error(message);error.name='AbortError';return error}
+
+/**
+ * Coordinates trusted client-side ad providers without coupling the content
+ * controller to a specific SDK. Providers own per-break playback and cleanup.
+ */
+export function createAdController(player,{providers,schedule=[],onError=error=>console.error(error),onEvent=()=>{}}={}){
+  if(!player||typeof player.getState!=='function'||typeof player.play!=='function'||typeof player.pause!=='function')throw new TypeError('Expected a video player');
+  if(typeof onError!=='function'||typeof onEvent!=='function')throw new TypeError('Expected advertising callbacks');
+  const registered=registerProviders(providers),breaks=scheduleBreaks(schedule);
+  const byId=new Map(breaks.map(value=>[value.id,value]));
+  const mid=breaks.filter(value=>typeof value.position==='number').sort((a,b)=>a.position-b.position);
+  const pre=breaks.filter(value=>value.position==='pre'),post=breaks.filter(value=>value.position==='post');
+  const attempted=new Set(),listeners=new Set();
+  let revision=player.sourceRevision,installed=false,disposed=false,operation=null,armed=false,readToken=null,dirty=false;
+  function snapshot(){
+    const visible=operation?.revision===revision&&!operation.controller.signal.aborted?operation:null;
+    return Object.freeze({sourceRevision:revision,installed,phase:disposed?'disposed':visible?(visible.attempt?.started?'playing':'preparing'):'idle',
+      break:visible?.break??null,providerId:visible?.attempt?.provider.id??null,
+      skipAvailable:!!(visible?.attempt?.started&&visible.attempt.provider.skip),
+      attemptedBreakIds:Object.freeze([...attempted])});
+  }
+  function report(error,op,provider){
+    const context=Object.freeze({sourceRevision:op?.revision??revision,break:op?.break??null,providerId:provider?.id??null});
+    try{Promise.resolve(onError(error,context)).catch(()=>{})}catch{/* Observer failures cannot own playback. */}
+  }
+  function callback(fn,value,op,provider){
+    try{Promise.resolve(fn(value)).catch(error=>report(error,op,provider))}
+    catch(error){report(error,op,provider)}
+  }
+  function notify(){
+    if(!listeners.size)return;
+    const state=snapshot();
+    for(const listener of [...listeners])if(listeners.has(listener))callback(listener,state,operation,operation?.attempt?.provider);
+  }
+  function event(type,op,provider=null,result=null){
+    callback(onEvent,Object.freeze({type,sourceRevision:op.revision,break:op.break,providerId:provider?.id??null,result}),op,provider);
+  }
+  function syncRevision(){
+    if(revision===player.sourceRevision)return;
+    revision=player.sourceRevision;attempted.clear();armed=false;readToken=null;dirty=false;
+    operation?.controller.abort(cancellation('Content source changed'));
+    notify();
+  }
+  function current(op){return installed&&!disposed&&!player.destroyed&&operation===op&&op.revision===player.sourceRevision&&!op.controller.signal.aborted}
+  function requireIdle(){
+    if(!installed||disposed||player.destroyed)throw new Error('Advertising controller is not installed');
+    syncRevision();
+    if(!installed||disposed||player.destroyed)throw new Error('Advertising controller is not installed');
+    if(operation)throw new AdBreakInProgressError();
+  }
+  function begin(){
+    requireIdle();
+    const op={revision,controller:new AbortController(),break:null,attempt:null};
+    operation=op;notify();return op;
+  }
+  async function execute(op,adBreak){
+    if(!current(op))return 'cancelled';
+    op.break=adBreak;attempted.add(adBreak.id);
+    event('break-start',op);notify();
+    let result='no-fill',failed=false;
+    for(const provider of registered){
+      if(!current(op)){result='cancelled';break}
+      const attempt={provider,started:false,skipping:false,context:null};
+      op.attempt=attempt;
+      const isCurrent=()=>current(op)&&op.attempt===attempt;
+      const context=Object.freeze({break:adBreak,sourceRevision:op.revision,signal:op.controller.signal,
+        markStarted(){
+          if(!isCurrent())return false;
+          if(!attempt.started){attempt.started=true;event('provider-started',op,provider);notify()}
+          return isCurrent();
+        }});
+      attempt.context=context;notify();
+      if(!isCurrent()){result='cancelled';break}
+      let outcome;
+      try{outcome=await provider.playBreak(context)}
+      catch(error){
+        if(!isCurrent()){result='cancelled';break}
+        failed=true;report(error,op,provider);event('provider-error',op,provider);
+        op.attempt=null;
+        if(attempt.started){result='failed';break}
+        continue;
+      }
+      if(!isCurrent()){result='cancelled';break}
+      op.attempt=null;
+      if(outcome==='no-fill'&&!attempt.started)continue;
+      if((outcome==='completed'||outcome==='skipped')&&attempt.started){result=outcome;break}
+      report(new TypeError('Invalid ad provider outcome'),op,provider);
+      event('provider-error',op,provider);result='failed';break;
+    }
+    if(!current(op))return 'cancelled';
+    if(result==='no-fill'&&failed)result='failed';
+    op.attempt=null;event('break-end',op,null,result);op.break=null;notify();
+    return result;
+  }
+  async function operate(selected,mode,observed){
+    const op=begin();
+    let result='no-fill',resume=false;
+    try{
+      if(!current(op))return 'cancelled';
+      if(selected.length){
+        const state=observed??await player.getState();
+        if(!current(op))return 'cancelled';
+        resume=mode!=='play'&&selected[0].position!=='post'&&state.paused===false&&state.ended!==true;
+        if(state.paused!==true&&state.ended!==true)await player.pause();
+        if(!current(op))return 'cancelled';
+        for(const adBreak of selected){
+          if(!current(op))return 'cancelled';
+          if(!attempted.has(adBreak.id))result=await execute(op,adBreak);
+        }
+      }
+      if(!current(op))return 'cancelled';
+      if(mode==='play'||resume)await player.play();
+      return current(op)?result:'cancelled';
+    }finally{
+      if(operation===op){operation=null;if(installed)notify()}
+    }
+  }
+  function observe(){
+    if(!installed||disposed)return;
+    syncRevision();
+    if(operation)return;
+    dirty=true;
+    if(readToken)return;
+    const token={revision};readToken=token;dirty=false;
+    const valid=()=>installed&&!disposed&&readToken===token&&token.revision===player.sourceRevision;
+    void (async()=>{
+      try{
+        const state=await player.getState();
+        if(!valid()||operation)return;
+        if(state.loading===true||state.live===true){armed=false;return}
+        if(state.ended===true){
+          if(!armed)return;
+          armed=false;
+          const due=post.filter(value=>!attempted.has(value.id));
+          if(due.length)await operate(due,'auto',state);
+          return;
+        }
+        if(state.ended!==false||state.paused!==false||state.seeking===true)return;
+        armed=true;
+        const due=Number.isFinite(state.currentTime)?mid.find(value=>value.position<=state.currentTime&&!attempted.has(value.id)):null;
+        if(due)await operate([due],'auto',state);
+      }catch(error){if(valid())report(error,operation)}
+      finally{
+        if(readToken===token){readToken=null;if(dirty&&!operation&&installed)observe()}
+      }
+    })();
+  }
+  const plugin=Object.freeze({
+    id:'video.ads',
+    setup({player:owner,onCleanup}){
+      if(owner!==player)throw new TypeError('Advertising controller belongs to a different player');
+      if(installed||disposed)throw new Error('Advertising controller cannot be reinstalled');
+      installed=true;
+      onCleanup(()=>{
+        installed=false;disposed=true;armed=false;readToken=null;dirty=false;
+        operation?.controller.abort(cancellation('Advertising controller removed'));
+        notify();listeners.clear();
+      });
+      onCleanup(player.subscribe(observe));
+      syncRevision();notify();observe();
+    }
+  });
+  return Object.freeze({
+    plugin,getState:snapshot,
+    subscribe(listener){
+      if(disposed)throw new Error('Advertising controller has been disposed');
+      if(typeof listener!=='function')throw new TypeError('Expected an advertising listener');
+      const subscription=state=>listener(state);
+      listeners.add(subscription);return()=>listeners.delete(subscription);
+    },
+    async play(){
+      requireIdle();
+      const result=await operate(pre.filter(value=>!attempted.has(value.id)),'play');
+      if(result==='cancelled')throw cancellation('Content playback cancelled');
+    },
+    async runBreak(breakId){
+      requireIdle();
+      const adBreak=byId.get(breakId);
+      if(!adBreak)throw new RangeError('Unknown ad break');
+      if(attempted.has(breakId))return 'already-attempted';
+      return operate([adBreak],'manual');
+    },
+    async skip(){
+      const op=operation,attempt=op?.attempt;
+      if(!op||!current(op)||!attempt?.started||!attempt.provider.skip||attempt.skipping)return false;
+      attempt.skipping=true;
+      try{
+        const result=await attempt.provider.skip(attempt.context);
+        if(typeof result!=='boolean')throw new TypeError('Ad skip must return a boolean');
+        return result;
+      }finally{attempt.skipping=false}
+    }
+  });
+}
