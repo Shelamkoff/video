@@ -91,3 +91,98 @@ test('Shaka rejected configuration does not silently select quality',async()=>{
   assert.equal(variants[0].active,true);
   player.destroy();
 });
+
+
+test('Shaka live fallback uses only valid SDK ranges and preserves native fallback without an SDK classification',async()=>{
+  const {video,engine}=fixture();
+  const ranges=items=>({length:items.length,start:i=>items[i][0],end:i=>items[i][1]});
+  Object.assign(video,{duration:Infinity,currentTime:10,paused:false,ended:false,readyState:2,buffered:ranges([[5,15]]),seekable:ranges([[5,20]])});
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  assert.equal((await player.getState()).live,true);
+  assert.equal((await player.getState()).buffering,true);
+  await player.goLive();
+  assert.equal(video.currentTime,20);
+  engine.isLive=()=>true;
+  engine.isBuffering=()=>false;
+  engine.seekRange=()=>({start:100,end:160});
+  assert.equal((await player.getState()).buffering,false);
+  assert.deepEqual((await player.getTimeline()).seekable,[[100,160]]);
+  await player.goLive();
+  assert.equal(video.currentTime,160);
+  for(const [start,end] of [[NaN,160],[100,Infinity],[-1,160],[100,100],[120,100]]){
+    engine.seekRange=()=>({start,end});
+    assert.deepEqual((await player.getTimeline()).seekable,[]);
+    await assert.rejects(player.goLive(),RangeError);
+    assert.equal(video.currentTime,160);
+  }
+  delete engine.seekRange;
+  await assert.rejects(player.goLive(),RangeError);
+  engine.isLive=()=>false;
+  video.duration=0;
+  assert.equal((await player.getState()).live,null);
+  await assert.rejects(player.goLive(),RangeError);
+  player.destroy();
+});
+
+test('Shaka quality choices do not infer missing audio identity and exclude audio-only variants',async()=>{
+  const {video,engine,variants}=fixture();
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  variants[0].active=false;
+  assert.deepEqual(await player.getQualities(),[{id:'auto',label:'Auto',active:true}]);
+  variants[0].active=true;
+  delete variants[0].audioId;
+  variants[0].bandwidth=0;
+  variants.push({id:4,active:false,height:0,audioId:4});
+  const choices=await player.getQualities();
+  assert.equal(choices.length,2);
+  assert.equal(choices[1].label,'360p');
+  let selected=0;
+  engine.selectVariantTrack=()=>{selected++};
+  engine.configure=()=>false;
+  await assert.rejects(player.setQuality('auto'),/automatic quality configuration/);
+  assert.equal(selected,0);
+  player.destroy();
+});
+
+test('Shaka audio identity preserves roles and deduplicates fresh descriptors',async()=>{
+  const {video,engine}=fixture();
+  const first={id:undefined,language:'en',label:'English',roles:['main','alternate'],active:false};
+  const duplicate={...first,roles:['alternate','main'],active:true};
+  const description={language:'en',label:'English',roles:['description'],active:false};
+  const unknown={active:false};
+  let selected;
+  engine.getAudioTracks=()=>[first,duplicate,description,unknown].map(track=>({...track}));
+  engine.selectAudioTrack=track=>{selected=track};
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  const choices=await player.getAudioTracks();
+  assert.equal(choices.length,3);
+  assert.equal(choices[0].active,true);
+  assert.equal(choices[2].label,'Audio');
+  assert.equal(choices[2].language,'');
+  await player.setAudioTrack(choices[1].id);
+  assert.deepEqual(selected.roles,['description']);
+  await assert.rejects(player.setAudioTrack('missing'),RangeError);
+  await player.loadSource({kind:'shaka',src:'/next.mpd'});
+  await assert.rejects(player.setAudioTrack(choices[1].id),RangeError);
+  player.destroy();
+});
+
+test('Shaka explicit text visibility is respected independently from selection',async()=>{
+  const {video,engine,tracks}=fixture();
+  tracks[0].active=true;
+  let visible=false;
+  engine.isTextTrackVisible=()=>visible;
+  engine.setTextTrackVisibility=value=>{visible=value};
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  const choices=await player.getTextTracks();
+  assert.equal(choices[0].active,false);
+  await player.setTextTrack(choices[0].id);
+  assert.equal(visible,true);
+  assert.equal((await player.getTextTracks())[0].active,true);
+  await player.setTextTrack(null);
+  assert.equal(visible,false);
+  assert.equal(tracks[0].active,true);
+  assert.equal((await player.getTextTracks())[0].active,false);
+  await assert.rejects(player.setTextTrack('missing'),RangeError);
+  player.destroy();
+});
