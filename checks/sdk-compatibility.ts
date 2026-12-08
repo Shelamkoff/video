@@ -1,3 +1,4 @@
+/// <reference types="youtube" />
 import Hls from 'hls.js';
 import shaka from 'shaka-player';
 import { createHlsProvider } from '@shelamkoff/video/hls';
@@ -18,3 +19,13 @@ const shakaFactory = createShakaSourceFactory(shaka.Player, engine => {
   engine.getStats();
 });
 for (const provider of providers) createVideoPlayer(provider).destroy();
+
+import VimeoPlayer from '@vimeo/player';
+import { createVimeoProvider } from '@shelamkoff/video/vimeo';
+import { createYouTubeProvider } from '@shelamkoff/video/youtube';
+import { createYouTubeSourceFactory, createVimeoSourceFactory } from '@shelamkoff/video/embeds';
+declare const vimeoSdk: VimeoPlayer;
+declare const youtubeSdk: YT.Player;
+declare const container: HTMLElement;
+const iframeProviders: VideoProvider[] = [createVimeoProvider(vimeoSdk),createYouTubeProvider(youtubeSdk)];
+const embedFactories = {youtube:createYouTubeSourceFactory(YT.Player,{container}),vimeo:createVimeoSourceFactory(VimeoPlayer,{container})};

@@ -1,14 +1,21 @@
 import { requireSourceKind } from './source.js';
 import { subscribeEvents } from './media-events.js';
 
-const vimeoEvents = ["loaded","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","playbackratechange","bufferstart","bufferend","error","progress","fullscreenchange","enterpictureinpicture","leavepictureinpicture","qualitychange","texttrackchange","chapterchange"];
+const vimeoEvents = ["loaded","loadedmetadata","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","playbackratechange","bufferstart","bufferend","error","progress","fullscreenchange","enterpictureinpicture","leavepictureinpicture","qualitychange","texttrackchange","chapterchange"];
+
+// Vimeo's SDK declarations expose {start,end}, while older integrations
+// may supply the documented array values as tuples.
+function readRanges(ranges){
+  if(!Array.isArray(ranges))throw new TypeError("Invalid Vimeo time ranges");
+  return ranges.map(range=>Array.isArray(range)?range:[range?.start,range?.end]);
+}
 
 function createVimeoFeatures(player){
   const features={};
   if(typeof player.getBuffered==="function"&&typeof player.getSeekable==="function"){
     features.getTimeline=async()=>{
       const [buffered,seekable]=await Promise.all([player.getBuffered(),player.getSeekable()]);
-      return {buffered,seekable};
+      return {buffered:readRanges(buffered),seekable:readRanges(seekable)};
     };
   }
   if(typeof player.getFullscreen==="function"||typeof player.getPictureInPicture==="function"){

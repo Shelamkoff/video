@@ -95,3 +95,15 @@ test('invalid YouTube poll interval is rejected before creating a mount or SDK',
   assert.throws(()=>createYouTubeSourceFactory(Player,{container:root,pollInterval:99}),RangeError);
   assert.equal(constructed,0);assert.equal(root.children.length,0);
 });
+
+test('Vimeo constructor canonicalizes the www hostname without dropping the unlisted hash',async()=>{
+  const root=container();let config;
+  class Player{
+    constructor(target,options){config=options}
+    async ready(){}
+    async destroy(){}
+  }
+  const session=await openVideoSource('https://www.vimeo.com/123/abc?h=private',{factories:{vimeo:createVimeoSourceFactory(Player,{container:root})}});
+  assert.equal(config.url,'https://vimeo.com/123/abc?h=private');
+  await session.destroy();
+});

@@ -24,7 +24,7 @@ export interface VimeoEmbedOptions {
 }
 export interface VimeoEmbedConfiguration {
   id?: number;
-  url?: string;
+  url?: `https://vimeo.com/${string}` | `https://player.vimeo.com/video/${string}`;
   width: number;
   autoplay: boolean;
   controls: boolean;

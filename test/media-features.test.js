@@ -73,3 +73,18 @@ test("display snapshots use null for unknown or nonboolean SDK observations",asy
   assert.deepEqual(await p.getDisplayState(),{fullscreen:null,pictureInPicture:null});
   p.destroy();
 });
+
+test("Vimeo accepts SDK object ranges as well as tuple ranges and normalizes them through the controller",async()=>{
+  const {sdk}=vimeoFixture();
+  const buffered=[{start:20,end:40},{start:0,end:10},[8,15]];
+  const seekable=[{start:5,end:100}];
+  sdk.getBuffered=async()=>buffered;
+  sdk.getSeekable=async()=>seekable;
+  const p=createVideoPlayer(createVimeoProvider(sdk));
+  const result=await p.getTimeline();
+  assert.deepEqual(result,{buffered:[[0,15],[20,40]],seekable:[[5,100]]});
+  seekable[0].end=80;assert.deepEqual(result.seekable,[[5,100]]);
+  sdk.getSeekable=async()=>[{start:10,end:2}];
+  await assert.rejects(p.getTimeline(),RangeError);
+  p.destroy();
+});

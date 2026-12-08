@@ -115,6 +115,7 @@ function vimeoOptions(source) {
   }
   const url=new URL(src);
   if(url.protocol!=='https:'||!['vimeo.com','www.vimeo.com','player.vimeo.com'].includes(url.hostname)||url.port||url.username||url.password)throw new TypeError('Expected a Vimeo HTTPS URL or numeric video id');
+  if(url.hostname==='www.vimeo.com')url.hostname='vimeo.com';
   return {url:url.href};
 }
 

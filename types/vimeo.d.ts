@@ -1,17 +1,20 @@
 import type { VideoProvider } from './index.js';
+export type VimeoTimeRange = readonly [number,number] | { readonly start: number; readonly end: number };
+export type VimeoAudioKind = 'main' | 'translation' | 'descriptions' | 'commentary';
+export type VimeoPlayerEvent = 'loaded' | 'loadedmetadata' | 'durationchange' | 'timeupdate' | 'play' | 'playing' | 'pause' | 'ended' | 'seeking' | 'seeked' | 'volumechange' | 'playbackratechange' | 'bufferstart' | 'bufferend' | 'error' | 'progress' | 'fullscreenchange' | 'enterpictureinpicture' | 'leavepictureinpicture' | 'qualitychange' | 'texttrackchange' | 'chapterchange';
 /** The documented subset of an initialized Vimeo Player SDK instance. */
 export interface VimeoPlayer {
   loadVideo?(source: number | string): Promise<unknown>;
   getCurrentTime(): Promise<number>;
   getAudioTracks?(): Promise<ReadonlyArray<{language: string; kind: string; label: string; enabled: boolean}>>;
-  selectAudioTrack?(language: string, kind?: string): Promise<unknown>;
+  selectAudioTrack?(language: string, kind?: VimeoAudioKind): Promise<unknown>;
   getTextTracks?(): Promise<ReadonlyArray<{language: string; kind: string; label: string; mode: string}>>;
   enableTextTrack?(language: string, kind?: string): Promise<unknown>;
   disableTextTrack?(): Promise<unknown>;
   getQualities?(): Promise<ReadonlyArray<{id: string; label: string; active: boolean}>>;
   setQuality?(id: string): Promise<unknown>;
-  getBuffered?(): Promise<ReadonlyArray<readonly [number, number]>>;
-  getSeekable?(): Promise<ReadonlyArray<readonly [number, number]>>;
+  getBuffered?(): Promise<ReadonlyArray<VimeoTimeRange>>;
+  getSeekable?(): Promise<ReadonlyArray<VimeoTimeRange>>;
   getFullscreen?(): Promise<boolean>;
   getPictureInPicture?(): Promise<boolean>;
   requestFullscreen?(): Promise<void>;
@@ -25,8 +28,8 @@ export interface VimeoPlayer {
   getVolume(): Promise<number>;
   getMuted(): Promise<boolean>;
   getPlaybackRate(): Promise<number>;
-  on(event: string, callback: () => void): void;
-  off(event: string, callback: () => void): void;
+  on(event: VimeoPlayerEvent, callback: () => void): void;
+  off(event: VimeoPlayerEvent, callback: () => void): void;
   play(): Promise<void>;
   pause(): Promise<void>;
   setCurrentTime(seconds: number): Promise<number>;
