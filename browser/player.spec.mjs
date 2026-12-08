@@ -561,6 +561,10 @@ test('series advertising demo coordinates post-roll and next-episode pre-roll wi
   await expect(episode).toHaveValue('s1e1');
   await expect(skip).toBeEnabled({timeout:15000});await skip.click();
   await expect(episode).toHaveValue('s1e2',{timeout:15000});
+  const completed=await page.evaluate(()=>JSON.parse(localStorage.getItem('video.history.v1:'+JSON.stringify(['demo-series','s1e1']))||'null'));
+  expect(completed).toMatchObject({completed:true});
+  expect(completed.duration).toBeCloseTo(12,1);
+  expect(completed.position).toBe(completed.duration);
   await expect(ad).toBeVisible({timeout:15000});
   await expect(skip).toBeEnabled({timeout:15000});await skip.click();
   await expect(ad).toBeHidden({timeout:15000});

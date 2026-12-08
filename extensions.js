@@ -81,7 +81,7 @@ function renderHistory(){
     const record=selected?history.get(selected.id):null;
     progressLabel.textContent=record?.completed?'Watched':record?'Saved at '+timeLabel(record.position)+' / '+timeLabel(record.duration):'No saved progress';
     nextItem=history.getContinueItem();
-    continueButton.textContent=nextItem?'Continue watching':'All episodes watched';
+    continueButton.textContent=nextItem?'Continue watching':'No further episodes';
   }catch(error){nextItem=null;progressLabel.textContent='History unavailable';report(error)}
   updateGate();
 }
