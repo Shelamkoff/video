@@ -47,7 +47,28 @@ export function createShakaProvider(video, engine, options) {
     ...native,
     getState() {
       const state = native.getState();
-      return { ...state, buffering: typeof engine.isBuffering === 'function' ? engine.isBuffering() : state.buffering };
+      const sdkLive=typeof engine.isLive==='function'?engine.isLive():null;
+      return { ...state, live:sdkLive===true?true:sdkLive===false&&state.duration>0?false:state.live===true?true:null, buffering: typeof engine.isBuffering === 'function' ? engine.isBuffering() : state.buffering };
+    },
+    getTimeline(){
+      const timeline=native.getTimeline();
+      if(typeof engine.isLive==='function'&&engine.isLive()&&typeof engine.seekRange==='function'){
+        const {start,end}=engine.seekRange();
+        return {...timeline,seekable:Number.isFinite(start)&&Number.isFinite(end)&&start>=0&&end>start?[[start,end]]:[]};
+      }
+      return timeline;
+    },
+    goLive(){
+      if(typeof engine.isLive==='function'&&engine.isLive()){
+        if(typeof engine.goToLive==='function'){engine.goToLive();return}
+        if(typeof engine.seekRange==='function'){
+          const {start,end}=engine.seekRange();
+          if(Number.isFinite(start)&&Number.isFinite(end)&&start>=0&&end>start){native.seek(end);return}
+        }
+        throw new RangeError('Shaka live seek range is unavailable');
+      }
+      if(typeof engine.isLive==='function')throw new RangeError('Not a live stream');
+      return native.goLive();
     },
     subscribeErrors(listener) {
       const removeNative = native.subscribeErrors(listener);

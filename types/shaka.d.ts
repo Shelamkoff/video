@@ -31,6 +31,10 @@ export interface ShakaAudioTrack {
 /** Borrowed initialized Shaka player; attach it to the same video first. */
 export interface ShakaEngine<Variant extends ShakaVariant = ShakaVariant, Text extends ShakaTextTrack = ShakaTextTrack, Audio extends ShakaAudioTrack = ShakaAudioTrack> {
   load(url: string): Promise<unknown>;
+  isLive?(): boolean;
+  isBuffering?(): boolean;
+  seekRange?(): {start: number; end: number};
+  goToLive?(): void;
   getVariantTracks(): readonly Variant[];
   selectVariantTrack(track: NoInfer<Variant>): void;
   getConfiguration(): { abr: { enabled: boolean } };

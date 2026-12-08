@@ -9,6 +9,8 @@ export interface HlsLevel {
 export interface HlsEngine<Event extends string = string> {
   readonly levels: readonly HlsLevel[] | null;
   readonly manualLevel: number;
+  readonly latestLevelDetails?: {readonly live: boolean} | null;
+  readonly liveSyncPosition?: number | null;
   nextLevel: number;
   readonly audioTracks?: readonly { readonly name?: string | undefined; readonly lang?: string | undefined }[];
   audioTrack?: number;

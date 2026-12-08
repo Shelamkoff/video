@@ -99,3 +99,14 @@ test('source revision invalidates plugin and explicit operations even after fail
   assert.deepEqual(f.writes,['20']);
   f.player.destroy();
 });
+
+test('confirmed live stream with finite duration cannot save or restore a VOD position',async()=>{
+  const f=fixture();
+  f.values.set(key,'25');
+  f.update({live:true,duration:120,currentTime:45});
+  assert.equal(await f.session.save(),null);
+  assert.equal(await f.session.restore(),null);
+  assert.deepEqual(f.writes,[]);
+  assert.deepEqual(f.seeks,[]);
+  f.player.destroy();
+});

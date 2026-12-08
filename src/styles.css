@@ -107,3 +107,7 @@
 .vp-player .vp-gesture { position:absolute; top:50%; transform:translate(-50%,-50%); pointer-events:none; padding:16px 21px; border-radius:999px; background:#0809129e; color:var(--vp-color); font-weight:550; font-size:clamp(14px,2.2vw,24px); font-variant-numeric:tabular-nums; z-index:2; }
 .vp-player .vp-gesture[data-side="left"] { left:24%; }
 .vp-player .vp-gesture[data-side="right"] { left:76%; }
+
+.vp-player .vp-live { font:inherit; color:inherit; border:0; background:transparent; padding:0 2px; margin:0; cursor:pointer; letter-spacing:.025em; }
+.vp-player .vp-live:disabled { opacity:.6; cursor:default; }
+.vp-player .vp-live:focus-visible { outline:2px solid var(--vp-accent); outline-offset:3px; border-radius:3px; }

@@ -90,6 +90,7 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
       return {
         currentTime:Number.isFinite(video.currentTime)?video.currentTime:null,
         duration:Number.isNaN(video.duration)?null:video.duration,
+        live:video.duration===Infinity?true:Number.isFinite(video.duration)&&video.duration>0?false:null,
         paused:video.paused,ended:video.ended,seeking:video.seeking,
         volume:video.volume,muted:video.muted,playbackRate:video.playbackRate,
         buffering:typeof video.readyState==="number"?!video.paused&&!video.ended&&video.readyState<3:null,
@@ -121,6 +122,14 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
         video.load();
       }
     }:{}),
+    goLive(){
+      if(video.duration!==Infinity)throw new RangeError("No known native live stream");
+      const ranges=video.seekable;
+      if(!ranges?.length)throw new RangeError("Live seek range is unavailable");
+      const last=ranges.length-1,start=ranges.start(last),end=ranges.end(last);
+      if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start)throw new RangeError("Live seek range is unavailable");
+      video.currentTime=end;
+    },
     play:()=>video.play(),
     pause:()=>video.pause(),
     seek(seconds){video.currentTime=seconds},

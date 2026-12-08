@@ -2,7 +2,7 @@ import { requireSourceKind, requireMediaUrl } from './source.js';
 import { createNativeProvider } from './native.js';
 import { subscribeEvents } from './media-events.js';
 
-const hlsEvents = ["hlsManifestParsed","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsAudioTracksUpdated","hlsAudioTrackSwitching","hlsAudioTrackSwitched","hlsSubtitleTracksUpdated","hlsSubtitleTracksCleared","hlsSubtitleTrackSwitch","hlsError"];
+const hlsEvents = ["hlsManifestParsed","hlsLevelLoaded","hlsLevelUpdated","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsAudioTracksUpdated","hlsAudioTrackSwitching","hlsAudioTrackSwitched","hlsSubtitleTracksUpdated","hlsSubtitleTracksCleared","hlsSubtitleTrackSwitch","hlsError"];
 
 export function createHlsProvider(video,hls,options){
   const native=createNativeProvider(video,options);
@@ -28,6 +28,20 @@ export function createHlsProvider(video,hls,options){
   const {loadSource: _nativeLoad, ...nativeControls}=native;
   return {
     ...nativeControls,
+    getState(){
+      const state=native.getState();
+      return {...state,live:typeof hls.latestLevelDetails?.live==="boolean"?hls.latestLevelDetails.live:state.live===true?true:null};
+    },
+    goLive(){
+      if(hls.latestLevelDetails?.live!==true){
+        // No known live playlist: only native unbounded timelines can supply a fallback.
+        if(hls.latestLevelDetails?.live===false)throw new RangeError("Not a live stream");
+        return native.goLive();
+      }
+      const target=hls.liveSyncPosition;
+      if(!Number.isFinite(target)||target<0)throw new RangeError("HLS live sync position is unavailable");
+      native.seek(target);
+    },
     ...(typeof hls.loadSource==="function"?{
       loadSource(source){
         const src=requireMediaUrl(requireSourceKind(source,"hls"),false);

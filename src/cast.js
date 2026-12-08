@@ -59,6 +59,7 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
     const muted=connected?session.isMute():null;
     return {
       currentTime:media?finite(media.getEstimatedTime()):null,duration,
+      live:media?.media?.streamType==='LIVE'?true:media?.media?.streamType==='BUFFERED'?false:null,
       paused:status==='PLAYING'||status==='BUFFERING'?false:status==='PAUSED'||status==='IDLE'?true:null,
       ended:media?ended:null,seeking:null,
       volume:connected?finite(session.getVolume(),0,1):null,

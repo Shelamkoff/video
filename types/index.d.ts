@@ -11,6 +11,8 @@ export interface VideoState {
   readonly playbackRate: number | null;
   readonly buffering?: boolean | null;
   readonly loading?: boolean | null;
+  /** True for confirmed live, false for known VOD, null when unknown. */
+  readonly live?: boolean | null;
 }
 /** A provider-reported asynchronous error, not a rejected command. */
 export interface VideoPlaybackError {
@@ -63,6 +65,7 @@ export interface VideoProvider {
   play(): Awaitable<void>;
   pause(): Awaitable<void>;
   seek?(seconds: number): Awaitable<void>;
+  goLive?(): Awaitable<void>;
   setVolume?(volume: number): Awaitable<void>;
   setMuted?(muted: boolean): Awaitable<void>;
   setPlaybackRate?(rate: number): Awaitable<void>;
@@ -93,16 +96,18 @@ export interface VideoPluginContext {
 export interface VideoPlayer {
   /** Install a unique plugin; returns its idempotent uninstaller. */
   use(plugin: VideoPlugin): () => void;
-  readonly capabilities: Readonly<{source: boolean; errors: boolean; seek: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
+  readonly capabilities: Readonly<{source: boolean; errors: boolean; seek: boolean; goLive: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
   /** Advances at the start of each accepted source command, even on provider failure. */
   readonly sourceRevision: number;
-  getState(): Promise<VideoState & { readonly buffering: boolean | null; readonly loading: boolean | null }>;
+  getState(): Promise<VideoState & { readonly buffering: boolean | null; readonly loading: boolean | null; readonly live: boolean | null }>;
   subscribe(listener: () => void): () => void;
   subscribeErrors(listener: (error: VideoPlaybackError) => void): () => void;
   loadSource(source: VideoSource): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
   seek(seconds: number): Promise<void>;
+  /** Request the provider's live target; rejects if unavailable. */
+  goLive(): Promise<void>;
   setVolume(volume: number): Promise<void>;
   setMuted(muted: boolean): Promise<void>;
   setPlaybackRate(rate: number): Promise<void>;

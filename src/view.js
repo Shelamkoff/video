@@ -84,7 +84,7 @@ export function mountVideoView(root, player, options) {
     <div class="vp-gesture" data-vp="gesture" aria-hidden="true" hidden></div>
     <div class="vp-bottom">
       <div class="vp-timeline" data-vp="timeline">
-        <div class="vp-times"><span data-vp="current">0:00</span><span data-vp="duration">–:––</span></div>
+        <div class="vp-times"><span data-vp="current">0:00</span><span data-vp="duration">–:––</span><button type="button" class="vp-live" data-vp="go-live" aria-label="Go live" hidden>LIVE</button></div>
         <div class="vp-track">
           <div class="vp-buffered" data-vp="buffered" aria-hidden="true"></div>
           <div class="vp-played" data-vp="played" aria-hidden="true"></div>
@@ -128,7 +128,7 @@ export function mountVideoView(root, player, options) {
   const back = find('back'), previous = find('previous'), next = find('next');
   const play = find('play'), mute = find('mute'), volume = find('volume'), fullscreen = find('fullscreen');
   const seek = find('seek'), played = find('played'), buffered = find('buffered');
-  const current = find('current'), duration = find('duration'), status = find('status'), loading = find('loading');
+  const current = find('current'), duration = find('duration'), status = find('status'), loading = find('loading'), goLive = find('go-live');
   const menu = find('menu'), settings = find('settings'), pip = find('pip');
   const rate = find('rate'), quality = find('quality'), captions = find('captions'), audio = find('audio');
   const preview = find('preview'), previewVideo = find('preview-video'), previewTime = find('preview-time');
@@ -407,10 +407,10 @@ export function mountVideoView(root, player, options) {
     loading.hidden = !status.hidden || !(state.loading === true || state.buffering === true);
     const c = player.capabilities;
     const seekable = nextTimeline?.seekable ?? [];
-    const live = state.duration === Infinity;
+    const live = state.live === true;
     const latest = seekable.at(-1);
     const finite = Number.isFinite(state.duration) && state.duration > 0;
-    bounds = finite ? { start: 0, end: state.duration } : live && latest && latest[1] > latest[0] ? { start: latest[0], end: latest[1] } : null;
+    bounds = live ? (latest && Number.isFinite(latest[0]) && Number.isFinite(latest[1]) && latest[0]>=0 && latest[1]>latest[0] ? {start:latest[0],end:latest[1]} : null) : finite ? {start:0,end:state.duration} : null;
     seek.disabled = !c.seek || !bounds;
     if (bounds && !scrubbing) {
       seek.min = String(bounds.start);
@@ -419,6 +419,10 @@ export function mountVideoView(root, player, options) {
     }
     if (!scrubbing) renderTime(state.currentTime ?? NaN);
     setText(duration,live?'LIVE':formatTime(state.duration));
+    const liveAction=live&&c.goLive;
+    goLive.hidden=!liveAction;
+    goLive.disabled=!bounds;
+    duration.hidden=liveAction;
     updateBuffered(nextTimeline?.buffered ?? []);
     updateChapters();
     const playing = state.paused === false && !state.ended;
@@ -448,6 +452,7 @@ export function mountVideoView(root, player, options) {
     play.disabled=true;
     renderTime(NaN);
     setText(duration,'–:––');
+    duration.hidden=false;goLive.hidden=true;goLive.disabled=true;
     updateBuffered([]);
     updateChapters();
     showControls();
@@ -686,6 +691,7 @@ export function mountVideoView(root, player, options) {
   listen(audio, 'change', () => run(() => player.setAudioTrack(audio.value)));
   listen(captions, 'change', () => run(() => player.setTextTrack(captions.value || null)));
   listen(pip, 'click', () => run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture()));
+  listen(goLive,'click',()=>{if(state?.live===true&&bounds)run(()=>player.goLive())});
   listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });
   listen(seek, 'change', () => {
     scrubbing = false;

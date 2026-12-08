@@ -9,11 +9,12 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
     const state=player.getPlayerState();
     const duration=player.getDuration();
     const currentTime=player.getCurrentTime();
+    const knownState=[-1,0,1,2,3,5].includes(state);
     return {
       currentTime:Number.isFinite(currentTime)&&currentTime>=0?currentTime:null,
       duration:Number.isFinite(duration)&&duration>0?duration:null,
       paused:state===1?false:[-1,0,2,5].includes(state)?true:null,
-      ended:state===0,seeking:null,buffering:state===3,loading:null,
+      ended:knownState?state===0:null,seeking:null,buffering:knownState?state===3:null,loading:null,live:null,
       volume:player.getVolume()/100,muted:player.isMuted(),playbackRate:player.getPlaybackRate()
     };
   };
@@ -23,7 +24,7 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
     try{current=getState()}catch{previous=undefined;return}
     const changed=!previous||Object.keys(current).some(key=>!Object.is(current[key],previous[key]));
     previous=current;
-    if(changed)for(const listener of listeners)listener();
+    if(changed)for(const listener of [...listeners])if(listeners.has(listener))listener();
   };
   const stop=()=>{if(timer!==undefined){clearInterval(timer);timer=undefined}previous=undefined};
   return {

@@ -27,6 +27,7 @@ export function createVideoPlayer(provider) {
     source:typeof provider.loadSource==="function",
     errors:typeof provider.subscribeErrors==="function",
     seek:typeof provider.seek==="function",
+    goLive:typeof provider.goLive==="function",
     volume:typeof provider.setVolume==="function",
     mute:typeof provider.setMuted==="function",
     playbackRate:typeof provider.setPlaybackRate==="function",
@@ -89,7 +90,8 @@ export function createVideoPlayer(provider) {
         muted:observedBoolean(state.muted),
         playbackRate:observedNumber(state.playbackRate,Number.MIN_VALUE),
         buffering:observedBoolean(state.buffering),
-        loading:observedBoolean(state.loading)
+        loading:observedBoolean(state.loading),
+        live:observedBoolean(state.live)??(state.duration===Infinity?true:null)
       });
     },
     async getPlaybackRates(){
@@ -198,6 +200,7 @@ export function createVideoPlayer(provider) {
       try{await invoke("loadSource",request)}
       finally{loadingSource=false}
     },
+    goLive:()=>invoke("goLive"),
     play:()=>invoke("play"),
     pause:()=>invoke("pause"),
     async seek(seconds){assertActive();requireNumber(seconds,0,Infinity,"Time");await invoke("seek",seconds)},

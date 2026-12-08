@@ -19,7 +19,7 @@ export function createVideoResume(player, {
   const revision = player.sourceRevision;
   const storageKey = 'video.resume.v1:' + key;
   const current = () => player.sourceRevision === revision;
-  const validDuration = state => Number.isFinite(state.duration) && state.duration > 0;
+  const validDuration = state => state.live !== true && Number.isFinite(state.duration) && state.duration > 0;
   const validPosition = (seconds,duration) => Number.isFinite(seconds) && seconds >= minPosition && seconds > 0 && seconds < duration && duration-seconds > endThreshold;
 
   function persist(state) {
