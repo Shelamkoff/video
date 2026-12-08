@@ -560,7 +560,12 @@ test('series advertising demo coordinates post-roll and next-episode pre-roll wi
   await expect(ad).toBeVisible({timeout:15000});
   await expect(episode).toHaveValue('s1e1');
   await expect(skip).toBeEnabled({timeout:15000});await skip.click();
+  const next=page.getByRole('region',{name:'Next episode',exact:true});
+  await expect(next).toBeVisible();
+  await expect(next).toContainText('Big Buck Bunny');
+  await expect(episode).toHaveValue('s1e1');
   await expect(episode).toHaveValue('s1e2',{timeout:15000});
+  await expect(next).toBeHidden();
   const completed=await page.evaluate(()=>JSON.parse(localStorage.getItem('video.history.v1:'+JSON.stringify(['demo-series','s1e1']))||'null'));
   expect(completed).toMatchObject({completed:true});
   expect(completed.duration).toBeCloseTo(12,1);
@@ -603,5 +608,42 @@ test('continue watching selects the saved episode, restores its time and routes 
   await expect(ad).toBeHidden();
   await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
   await expect(page.locator('#episode-progress')).toContainText('Saved at');
+  await expect(page.locator('#demo-error')).toBeHidden();
+});
+
+
+test('episode countdown can be cancelled, replayed and explicitly advanced without skipping post-roll',async({page})=>{
+  test.setTimeout(60000);
+  await page.goto('/extensions.html');
+  const content=page.locator('#media'),episode=page.getByLabel('Episode',{exact:true});
+  const ad=page.locator('#advertisement'),skip=page.getByRole('button',{name:'Skip ad',exact:true});
+  const next=page.getByRole('region',{name:'Next episode',exact:true});
+  const play=page.locator('#player [data-vp=play]');
+  async function skipAd(){
+    await expect(ad).toBeVisible({timeout:15000});
+    await expect(next).toBeHidden();
+    await expect(skip).toBeEnabled({timeout:15000});await skip.click();
+    await expect(ad).toBeHidden({timeout:15000});
+  }
+  await expect(play).toBeEnabled();await play.click();await skipAd();
+  await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
+  await content.evaluate(el=>{el.currentTime=6.5});await skipAd();
+  await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
+  await content.evaluate(el=>{el.currentTime=el.duration-.1});await skipAd();
+  await expect(next).toBeVisible();
+  await expect(next).toContainText('Big Buck Bunny');
+  await next.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(next).toBeHidden();
+  await expect(episode).toHaveValue('s1e1');
+  // No second ad break is introduced merely by replaying the same revision.
+  await expect(play).toBeEnabled();await play.click();
+  await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
+  await expect.poll(()=>content.evaluate(el=>el.currentTime)).toBeLessThan(5);
+  await content.evaluate(el=>{el.currentTime=el.duration-.1});
+  await expect(next).toBeVisible({timeout:15000});
+  await next.getByRole('button',{name:'Play next',exact:true}).click();
+  await expect(episode).toHaveValue('s1e2',{timeout:15000});
+  await skipAd();
+  await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
   await expect(page.locator('#demo-error')).toBeHidden();
 });

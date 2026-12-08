@@ -25,6 +25,18 @@
             <button type="button" id="skip-ad" disabled>Skip ad</button>
           </div>
         </section>
+        <section class="extension-next" id="next-episode" aria-label="Next episode" hidden>
+          <div class="extension-next-heading">
+            <span>Up next</span>
+            <strong id="next-title"></strong>
+            <span id="next-countdown" aria-live="off"></span>
+          </div>
+          <p class="extension-sr-only" id="next-announcement" role="status"></p>
+          <div class="extension-next-actions">
+            <button type="button" id="cancel-next">Cancel</button>
+            <button type="button" id="play-next">Play next</button>
+          </div>
+        </section>
       </div>
       <div id="series-controls" class="extension-controls"></div>
       <div class="extension-actions">

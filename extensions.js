@@ -8,6 +8,7 @@ import {createAdPlaylistCompletion} from './src/ads/playlist.js';
 import {createLinearAdProvider} from './src/ads/linear.js';
 import {createVideoHistory} from './src/history.js';
 import {createSegmentSkip} from './src/segments.js';
+import {createNextItemCountdown} from './src/countdown.js';
 
 const stage=document.querySelector('#extension-stage'),root=document.querySelector('#player');
 const video=document.querySelector('#media'),adVideo=document.querySelector('#ad-media');
@@ -15,6 +16,8 @@ const adPanel=document.querySelector('#advertisement'),skipButton=document.query
 const errorMessage=document.querySelector('#demo-error');
 const progressLabel=document.querySelector('#episode-progress'),continueButton=document.querySelector('#continue-watching'),segmentButton=document.querySelector('#skip-segment');
 const events=new AbortController();
+const nextPanel=document.querySelector('#next-episode'),nextTitle=document.querySelector('#next-title'),nextCount=document.querySelector('#next-countdown'),nextAnnouncement=document.querySelector('#next-announcement');
+const cancelNext=document.querySelector('#cancel-next'),playNext=document.querySelector('#play-next');
 const source=name=>'https://media.w3.org/2010/05/'+name+'/trailer.mp4';
 const episode=(id,number,title,name)=>({id,number,title,source:{kind:'native',src:source(name)},
   poster:'https://media.w3.org/2010/05/'+name+'/poster.png',
@@ -33,7 +36,8 @@ function report(error){
   errorMessage.textContent=error instanceof Error?error.message:String(error);
   errorMessage.hidden=false;
 }
-const finishEpisode=createAdPlaylistCompletion(player,series,()=>ads.play());
+const countdown=createNextItemCountdown({delayMs:5000,onError:report});
+const finishEpisode=createAdPlaylistCompletion(player,series,()=>ads.play(),{beforeNext:countdown.wait});
 const ads=createAdController(player,{
   providers:[
     {id:'empty-example',playBreak:()=> 'no-fill'},
@@ -62,11 +66,11 @@ function metadata(state){
 }
 const view=mountVideoView(root,player,{
   video,...metadata(series.getState()),onPlay:()=>ads.play(),
-  onPrevious:async()=>{if(!gated())await series.previousEpisode()},
-  onNext:async()=>{if(!gated())await series.nextEpisode()}
+  onPrevious:async()=>{if(!gated()){countdown.cancel();await series.previousEpisode()}},
+  onNext:async()=>{if(!gated()){countdown.cancel();await series.nextEpisode()}}
 });
 const selector=mountCollectionSelector(document.querySelector('#series-controls'),series,{
-  groupLabel:'Season',itemLabel:'Episode',groupPlaceholder:'Choose a season',itemPlaceholder:'Choose an episode',onError:report
+  groupLabel:'Season',itemLabel:'Episode',groupPlaceholder:'Choose a season',itemPlaceholder:'Choose an episode',onSelected:()=>{countdown.cancel()},onError:report
 });
 let currentId=series.getCurrentEpisode()?.id,priorFocus=null,continuing=false,nextItem=null;
 let segmentSession=null,segmentBinding=null,segmentRead=null,segmentFrame=null,segmentDirty=false,segmentCandidate=null,segmentSkipping=false;
@@ -177,7 +181,7 @@ function waitForResume(position,revision){
 async function continueWatching(){
   if(gated()||!nextItem||!video.paused)return;
   const target=nextItem;
-  continuing=true;updateGate();
+  countdown.cancel();continuing=true;updateGate();
   try{
     const accepted=await series.selectEpisode(target.id);
     const revision=accepted.currentSourceRevision;
@@ -203,13 +207,30 @@ segmentButton.addEventListener('click',async()=>{
 },{signal:events.signal});
 for(const name of ['timeupdate','durationchange','loadedmetadata','emptied'])adVideo.addEventListener(name,updateAdTime,{signal:events.signal});
 skipButton.addEventListener('click',()=>{void ads.skip().catch(report)},{signal:events.signal});
-renderHistory();updateAds(ads.getState());
+function renderCountdown(state){
+  if(events.signal.aborted)return;
+  if(state.phase==='waiting'){
+    const opening=nextPanel.hidden;
+    nextTitle.textContent=state.next.title||state.next.id;
+    nextCount.textContent='Playing in '+state.remainingSeconds+'s';
+    nextPanel.hidden=false;
+    if(opening)nextAnnouncement.textContent='Next episode: '+nextTitle.textContent+'. Choose Cancel to stay on this episode.';
+  }else if(!nextPanel.hidden){
+    const focused=nextPanel.contains(document.activeElement);
+    nextPanel.hidden=true;nextAnnouncement.textContent='';
+    if(focused&&!root.inert)root.focus({preventScroll:true});
+  }
+}
+const stopCountdown=countdown.subscribe(renderCountdown);
+cancelNext.addEventListener('click',()=>countdown.cancel(),{signal:events.signal});
+playNext.addEventListener('click',()=>countdown.advance(),{signal:events.signal});
+renderHistory();updateAds(ads.getState());renderCountdown(countdown.getState());
 window.addEventListener('pagehide',event=>{
   if(event.persisted)return;
   events.abort();
   if(segmentFrame!==null)cancelAnimationFrame(segmentFrame);
   segmentSession?.destroy();
-  for(const destroy of [stopAds,stopSeries,stopContent,selector.destroy,removeAds,removeHistory,view.destroy,series.destroy,player.destroy]){
+  for(const destroy of [stopCountdown,countdown.destroy,stopAds,stopSeries,stopContent,selector.destroy,removeAds,removeHistory,view.destroy,series.destroy,player.destroy]){
     try{destroy()}catch(error){console.error(error)}
   }
 });
