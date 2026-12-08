@@ -1,3 +1,5 @@
+import { createVideoChapters } from './chapters.js';
+
 const mounted = new WeakSet();
 
 const icons = {
@@ -75,10 +77,12 @@ export function mountVideoView(root, player, options) {
         <div class="vp-track">
           <div class="vp-buffered" data-vp="buffered" aria-hidden="true"></div>
           <div class="vp-played" data-vp="played" aria-hidden="true"></div>
+          <div class="vp-markers" data-vp="markers" aria-hidden="true"></div>
           <input type="range" min="0" max="1" step="any" value="0" class="vp-range vp-seek" data-vp="seek" aria-label="Seek" disabled>
           <div class="vp-preview" data-vp="preview" aria-hidden="true" hidden>
             <video muted playsinline preload="none" data-vp="preview-video" hidden></video>
             <span data-vp="preview-time"></span>
+            <span class="vp-preview-chapter" data-vp="preview-chapter" hidden></span>
           </div>
         </div>
       </div>
@@ -98,6 +102,7 @@ export function mountVideoView(root, player, options) {
           <button type="button" class="vp-button" data-vp="fullscreen"></button>
           <button type="button" class="vp-button" data-vp="settings" aria-expanded="false"></button>
           <div class="vp-menu" data-vp="menu" hidden>
+            <label data-vp="chapters-row" hidden>Chapter <select aria-label="Chapter" data-vp="chapter"></select></label>
             <label data-vp="rate-row">Speed <select aria-label="Playback speed" data-vp="rate"></select></label>
             <label data-vp="quality-row">Quality <select aria-label="Quality" data-vp="quality"></select></label>
             <label data-vp="audio-row">Audio <select aria-label="Audio track" data-vp="audio"></select></label>
@@ -116,6 +121,7 @@ export function mountVideoView(root, player, options) {
   const rate = find('rate'), quality = find('quality'), captions = find('captions'), audio = find('audio');
   const preview = find('preview'), previewVideo = find('preview-video'), previewTime = find('preview-time');
   const timeline = find('timeline');
+  const markers = find('markers'), chapterSelect = find('chapter'), previewChapter = find('preview-chapter');
   const listen = (target, type, listener) => target.addEventListener(type, listener, { signal: events.signal });
   let active = true;
   let unsubscribe = () => {};
@@ -133,6 +139,8 @@ export function mountVideoView(root, player, options) {
   let loadedPreviewSource = null;
   let menuRevision = 0;
   let bufferSignature = '';
+  let chapterSignature = '';
+  let chapters = createVideoChapters();
   let hovering = false;
 
   function report(error) {
@@ -190,6 +198,7 @@ export function mountVideoView(root, player, options) {
     const revision = ++menuRevision;
     const valid = () => active && !menu.hidden && revision === menuRevision;
     const c = player.capabilities;
+    updateChapters();
     const tasks = [];
     if (c.playbackRate) tasks.push((async () => {
       const rates = c.playbackRates ? await player.getPlaybackRates() : [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2];
@@ -247,6 +256,9 @@ export function mountVideoView(root, player, options) {
     requestedPreview = time;
     preview.hidden = false;
     previewTime.textContent = formatTime(time);
+    const chapter = chapters.at(time);
+    previewChapter.hidden = !chapter;
+    previewChapter.textContent = chapter?.title ?? '';
     preview.style.setProperty('--vp-preview-x', (fraction * 100) + '%');
     const width = Math.min(preview.offsetWidth, box.width);
     preview.style.left = clamp(fraction * box.width, width / 2, box.width - width / 2) + 'px';
@@ -260,6 +272,29 @@ export function mountVideoView(root, player, options) {
     previewVideo.hidden = true;
     window.clearTimeout(previewTimer);
     previewTimer = window.setTimeout(updatePreviewFrame, 100);
+  }
+
+  function updateChapters() {
+    const available = bounds && player.capabilities.seek ? chapters.items.filter(item => item.start >= bounds.start && item.start < bounds.end) : [];
+    const signature = JSON.stringify([bounds?.start,bounds?.end,available]);
+    if (signature !== chapterSignature) {
+      chapterSignature = signature;
+      markers.replaceChildren();
+      for (const chapter of available) {
+        if (chapter.start === bounds.start) continue;
+        const marker = document.createElement('span');
+        marker.style.left = ((chapter.start-bounds.start)/(bounds.end-bounds.start)*100)+'%';
+        markers.append(marker);
+      }
+    }
+    find('chapters-row').hidden = !available.length;
+    const c = player.capabilities;
+    settings.hidden = !(available.length || c.playbackRate || (c.audioTracks && c.audioTrackSelection) || (c.qualities && c.qualitySelection) || (c.textTracks && c.textTrackSelection) || c.pictureInPicture);
+    if (!menu.hidden && available.length && document.activeElement !== chapterSelect) {
+      const activeChapter = chapters.at(state?.currentTime ?? NaN);
+      const selected = available.includes(activeChapter) ? String(activeChapter.start) : '';
+      setSelect(chapterSelect, [['','Choose chapter'], ...available.map(item => [String(item.start),formatTime(item.start)+' · '+item.title])], selected);
+    }
   }
 
   function updateBuffered(ranges) {
@@ -312,6 +347,7 @@ export function mountVideoView(root, player, options) {
     if (!scrubbing) renderTime(state.currentTime ?? NaN);
     duration.textContent = live ? 'LIVE' : formatTime(state.duration);
     updateBuffered(nextTimeline?.buffered ?? []);
+    updateChapters();
     const playing = state.paused === false && !state.ended;
     play.disabled = state.paused === null;
     setLabel(play, playing ? 'pause' : 'play', playing ? 'Pause' : 'Play');
@@ -350,8 +386,10 @@ export function mountVideoView(root, player, options) {
     }
   }
 
-  function setMetadata({ title = '', subtitle = '', previewSource: source = null } = {}) {
+  function setMetadata({ title = '', subtitle = '', previewSource: source = null, chapters: chapterEntries = [] } = {}) {
     if (!active) throw new Error('Video view has been destroyed');
+    chapters = createVideoChapters(chapterEntries);
+    chapterSignature = '';
     find('title').textContent = title;
     find('subtitle').textContent = subtitle;
     if (source !== previewSource) {
@@ -361,6 +399,7 @@ export function mountVideoView(root, player, options) {
       previewVideo.removeAttribute('src');
       previewVideo.load();
     }
+    updateChapters();
   }
 
   function togglePlayback() {
@@ -433,6 +472,12 @@ export function mountVideoView(root, player, options) {
   });
   listen(document, 'pointerdown', event => {
     if (!menu.hidden && !menu.contains(event.target) && !settings.contains(event.target)) closeMenu();
+  });
+  listen(chapterSelect, 'change', () => {
+    if (chapterSelect.value !== '' && bounds) {
+      const target = Number(chapterSelect.value);
+      if (target >= bounds.start && target < bounds.end) run(() => player.seek(target));
+    }
   });
   listen(rate, 'change', () => run(() => player.setPlaybackRate(Number(rate.value))));
   listen(quality, 'change', () => run(() => player.setQuality(quality.value)));

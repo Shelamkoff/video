@@ -1,5 +1,7 @@
+import type { VideoChapter } from './chapters.js';
 import type { VideoPlayer } from './index.js';
 export interface VideoMetadata {
+  readonly chapters?: readonly VideoChapter[];
   readonly title?: string;
   readonly subtitle?: string;
   /** A progressive video URL matching the current source, or null. */

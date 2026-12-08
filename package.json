@@ -47,6 +47,10 @@
     "./shaka": {
       "types": "./types/shaka.d.ts",
       "import": "./src/shaka.js"
+    },
+    "./chapters": {
+      "types": "./types/chapters.d.ts",
+      "import": "./src/chapters.js"
     }
   },
   "files": [

@@ -59,3 +59,7 @@ declare const shaka: ShakaEngine;
 const dashPlayer = createVideoPlayer(createShakaProvider(video, shaka));
 await dashPlayer.loadSource({kind:'shaka',src:'/manifest.mpd'});
 dashPlayer.destroy();
+
+import { createVideoChapters } from '@shelamkoff/video/chapters';
+const chapterIndex=createVideoChapters([{start:0,title:'Intro'},{start:12,title:'Scene 1'}]);
+const chapterTitle: string | undefined=chapterIndex.at(15)?.title;

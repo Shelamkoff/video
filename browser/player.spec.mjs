@@ -178,3 +178,32 @@ test('native loading status and fatal media error remain accessible without repl
   });
   expect(result).toEqual({shown:true,cleared:true,message:'Decode failed',subscriptions:0});
 });
+
+test('chapters mark timeline, show preview names, seek by chapter and reset on metadata replacement', async ({page})=>{
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'), video=document.createElement('video');
+    root.id='chapter-test';
+    video.src=document.querySelector('#media').src;
+    root.append(video);document.querySelector('.demo').append(root);
+    const player=createVideoPlayer(createNativeProvider(video,{fullscreenTarget:root}));
+    const view=mountVideoView(root,player,{video,chapters:[{start:0,title:'Opening'},{start:6,title:'Act two'}]});
+    window.chapterTest={view,player};
+  });
+  const root=page.locator('#chapter-test');
+  const seek=root.getByRole('slider',{name:'Seek'});
+  await expect(seek).toBeEnabled();
+  await expect(root.locator('.vp-markers span')).toHaveCount(1);
+  const box=await seek.boundingBox();
+  await seek.hover({position:{x:box.width*.75,y:box.height/2}});
+  await expect(root.locator('.vp-preview-chapter')).toHaveText('Act two');
+  await root.getByRole('button',{name:'Settings'}).click();
+  await root.getByRole('combobox',{name:'Chapter'}).selectOption('6');
+  await expect.poll(()=>root.locator(':scope > video').evaluate(el=>el.currentTime)).toBeCloseTo(6,1);
+  await page.evaluate(()=>window.chapterTest.view.setMetadata({title:'No chapters'}));
+  await expect(root.locator('.vp-markers span')).toHaveCount(0);
+  await expect(root.getByRole('combobox',{name:'Chapter'})).toBeHidden();
+  await page.evaluate(()=>{window.chapterTest.view.destroy();window.chapterTest.player.destroy();});
+});
