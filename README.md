@@ -108,6 +108,20 @@ await playlist.next({ play: true });
 
 The demo uses the playlist and the optional auto-advance plugin. The playlist borrows a source-capable player and serializes its navigation commands (up to 32 waiting requests). Items and snapshots are immutable. By default no item is selected; `initialIndex` adopts a source the caller already loaded. `repeat` wraps navigation, and `select(index)`, `next()`, `previous()` return snapshots after acceptance of the source and optional playback request. A boundary or reselect is a no-op (reselect can still request play). `subscribe(listener)` delivers changed selection/pending snapshots; returns an unsubscriber; observer exceptions are sent to `onListenerError` (defaults to console.error). `getState()` reads the current snapshot including `currentIndex`, `pendingIndex`, `current`, `canNext`, `canPrevious`, and `revision`. Pass `expectedRevision` in navigation options to make a queued command a no-op if another source load has begun in the meantime. Failed source loads clear the uncertain selection; rejected playback does not undo an accepted source. Autoplay and user activation restrictions remain in effect. Do not issue direct source loads while the playlist owns selection. `destroy()` rejects active/queued navigation waits and prevents late notifications or follow-up playback, but does not cancel an already accepted provider load or destroy the player. For optional auto-advance, install `createAutoAdvancePlugin(playlist, { play: true, onError })` from `@shelamkoff/video/plugins/auto-advance` (or `./src/plugins/auto-advance.js` in a checkout) with `player.use(...)`. The plugin observes end transitions only after seeing the selected item in a non-ended state; stale asynchronous reads from previous selections are discarded. It advances once per observed end, respects playlist wrapping, and does not retry failed playback automatically. The provider must report end state reliably; source acceptance itself does not prove readiness. Uninstall it before destroying its playlist.
 
+## Resume position
+
+```js
+import { createVideoResume } from './src/resume.js';
+
+// After loading a VOD source and waiting for metadata/seekable ranges:
+const resume = createVideoResume(player, { key: 'movie-42', storage: localStorage });
+await resume.restore();
+const stopSaving = player.use(resume.plugin);
+// Stop saving before changing sources, then create a new resume session.
+```
+
+The optional plugin saves on playback observations at position changes of at least `intervalSeconds` (5 seconds by default), pause or end. It clears completed/near-end positions; the default valid range excludes the first 5 seconds and last 10 seconds. `save()` and `restore()` return the saved/requested time or null; `clear()` removes only this key. Restore is explicit, never automatically rewinds an active viewer, and checks finite duration and available seek ranges. Storage is an injected synchronous Web Storage-like object; failures propagate from explicit operations and go to `onError` during auto-save. A session is tied to `player.sourceRevision`, which advances when a source command begins, including failed provider loads. Direct changes to borrowed video/SDK sources are outside this guard: uninstall before such changes. This is VOD-only and not a cross-device sync service.
+
 ## Chapters
 
 `createVideoChapters(items)` from `@shelamkoff/video/chapters` returns sorted immutable chapter intervals and `at(seconds)` for a media-time lookup. Each entry has a nonnegative finite `start`, a nonempty `title`, and an optional exclusive `end`. Intervals must not overlap; without an explicit end a chapter extends to the next start (or Infinity for the last entry). Lookup returns null in gaps. Supply the same entries as `chapters` in the view options or `view.setMetadata({ title, chapters })` to show chapter markers, chapter names in seek previews and a chapter selector. The view resets chapters when new metadata omits them. Chapter metadata comes from the application; automatic manifest/WebVTT chapter ingestion is not implemented.

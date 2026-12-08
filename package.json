@@ -51,6 +51,10 @@
     "./chapters": {
       "types": "./types/chapters.d.ts",
       "import": "./src/chapters.js"
+    },
+    "./resume": {
+      "types": "./types/resume.d.ts",
+      "import": "./src/resume.js"
     }
   },
   "files": [

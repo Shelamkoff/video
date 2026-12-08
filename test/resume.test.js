@@ -1,0 +1,101 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
+import {createVideoResume} from '../src/resume.js';
+
+function deferred(){let resolve;const promise=new Promise(r=>{resolve=r});return {promise,resolve}}
+async function flush(){for(let i=0;i<24;i++)await Promise.resolve()}
+function fixture(){
+  let state={currentTime:20,duration:120,paused:false,ended:false};
+  let reader=null, ranges=[[0,120]];
+  const listeners=new Set(), values=new Map(), seeks=[], writes=[];
+  const storage={getItem:key=>values.get(key)??null,setItem(key,value){values.set(key,value);writes.push(value)},removeItem(key){values.delete(key);writes.push(null)}};
+  const emit=()=>{for(const fn of listeners)fn()};
+  const player=createVideoPlayer({
+    getState:()=>reader?reader():state,
+    getTimeline:()=>({buffered:[],seekable:ranges}),
+    subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    seek(time){seeks.push(time)},play(){},pause(){},
+    loadSource(){}
+  });
+  const session=createVideoResume(player,{key:'first',storage});
+  return {player,session,storage,seeks,writes,values,update(patch){state={...state,...patch};emit()},reader(fn){reader=fn;emit()},ranges(value){ranges=value},emit};
+}
+const key='video.resume.v1:first';
+
+test('resume persists an independent position and restores only a valid seekable VOD position',async()=>{
+  const f=fixture();
+  assert.equal(await f.session.save(),20);
+  assert.equal(f.values.get(key),'20');
+  f.update({currentTime:0});
+  assert.equal(await f.session.restore(),20);
+  assert.deepEqual(f.seeks,[20]);
+  f.ranges([[30,80]]);
+  assert.equal(await f.session.restore(),null);
+  f.update({duration:Infinity});
+  assert.equal(await f.session.restore(),null);
+  f.session.clear();
+  assert.equal(f.values.has(key),false);
+  f.player.destroy();
+});
+test('resume ignores corrupt and out-of-bounds storage and clears a completed video',async()=>{
+  const f=fixture();
+  for(const raw of ['NaN','Infinity',' 10','-1','1x','', '115']){
+    f.values.set(key,raw);assert.equal(await f.session.restore(),null);
+  }
+  f.values.set(key,'25');
+  f.update({currentTime:120,ended:true});
+  assert.equal(await f.session.save(),null);
+  assert.equal(f.values.has(key),false);
+  assert.deepEqual(f.seeks,[]);
+  f.player.destroy();
+});
+test('source changes invalidate old save and restore sessions, including in-flight state reads',async()=>{
+  const f=fixture(), wait=deferred();
+  f.reader(()=>wait.promise);
+  const saving=f.session.save();
+  await f.player.loadSource({kind:'custom',src:'second'});
+  wait.resolve({currentTime:80,duration:120});
+  assert.equal(await saving,null);
+  assert.equal(await f.session.restore(),null);
+  assert.deepEqual(f.writes,[]);
+  f.player.destroy();
+});
+test('auto-save is throttled by media position and saves on pause and clears on completion',async()=>{
+  const f=fixture();
+  const off=f.player.use(f.session.plugin);
+  f.emit();await flush();
+  assert.deepEqual(f.writes,['20']);
+  f.update({currentTime:22});await flush();
+  assert.deepEqual(f.writes,['20']);
+  f.update({currentTime:25});await flush();
+  f.update({currentTime:26,paused:true});await flush();
+  assert.deepEqual(f.writes,['20','25','26']);
+  f.update({currentTime:120,ended:true});await flush();
+  assert.equal(f.values.has(key),false);
+  off();f.update({currentTime:70,ended:false});await flush();
+  assert.deepEqual(f.writes,['20','25','26',null]);
+  f.player.destroy();
+});
+test('removed resume plugin cannot persist a late state read',async()=>{
+  const f=fixture(), wait=deferred();
+  const off=f.player.use(f.session.plugin);
+  f.reader(()=>wait.promise);
+  off();
+  wait.resolve({duration:120,currentTime:45,paused:false});
+  await flush();
+  assert.deepEqual(f.writes,[]);
+  f.player.destroy();
+});
+test('source revision invalidates plugin and explicit operations even after failed provider load',async()=>{
+  const f=fixture();
+  f.player.use(f.session.plugin);
+  f.emit();await flush();
+  const revision=f.player.sourceRevision;
+  await f.player.loadSource({kind:'custom',src:'next'});
+  assert.equal(f.player.sourceRevision,revision+1);
+  f.update({currentTime:80});await flush();
+  assert.equal(await f.session.save(),null);
+  assert.deepEqual(f.writes,['20']);
+  f.player.destroy();
+});

@@ -63,3 +63,9 @@ dashPlayer.destroy();
 import { createVideoChapters } from '@shelamkoff/video/chapters';
 const chapterIndex=createVideoChapters([{start:0,title:'Intro'},{start:12,title:'Scene 1'}]);
 const chapterTitle: string | undefined=chapterIndex.at(15)?.title;
+
+import { createVideoResume } from '@shelamkoff/video/resume';
+const resume = createVideoResume(sourcePlayer,{key:'movie',storage:localStorage});
+const restored: number | null=await resume.restore();
+const removeResume=sourcePlayer.use(resume.plugin);
+removeResume();

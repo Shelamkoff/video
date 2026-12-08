@@ -11,6 +11,7 @@ export class SourceLoadInProgressError extends Error {
 export function createVideoPlayer(provider) {
   let destroyed=false;
   let loadingSource=false;
+  let sourceRevision=0;
   const subscriptions=new Set();
   const plugins=new Map();
   let installingPlugin=false;
@@ -60,6 +61,7 @@ export function createVideoPlayer(provider) {
   };
   const player={
     capabilities,
+    get sourceRevision(){return sourceRevision},
     async getState(){
       assertActive();
       const state=await provider.getState();
@@ -169,7 +171,9 @@ export function createVideoPlayer(provider) {
       assertActive();
       const request=normalizeVideoSource(source);
       if(loadingSource)throw new SourceLoadInProgressError();
+      if(!capabilities.source)throw new UnsupportedOperationError("loadSource");
       loadingSource=true;
+      sourceRevision++;
       try{await invoke("loadSource",request)}
       finally{loadingSource=false}
     },
