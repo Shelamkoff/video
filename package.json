@@ -1,0 +1,30 @@
+{
+  "name": "@shelamkoff/video",
+  "version": "0.1.0-alpha.0",
+  "description": "Framework-independent browser video player and provider adapters",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "types",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shelamkoff/video.git"
+  }
+}

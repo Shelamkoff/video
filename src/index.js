@@ -1,0 +1,66 @@
+export class UnsupportedOperationError extends Error {
+  constructor(operation){super(`Provider does not support ${operation}()`);this.name="UnsupportedOperationError";this.operation=operation;}
+}
+
+export function createVideoPlayer(provider) {
+  let destroyed=false;
+  const subscriptions=new Set();
+  for(const name of ["getState","subscribe","play","pause"]){
+    if(typeof provider?.[name]!=="function")throw new TypeError(`Provider must implement ${name}()`);
+  }
+  const capabilities=Object.freeze({
+    seek:typeof provider.seek==="function",
+    volume:typeof provider.setVolume==="function",
+    mute:typeof provider.setMuted==="function",
+    playbackRate:typeof provider.setPlaybackRate==="function"
+  });
+  const assertActive=()=>{if(destroyed)throw new Error("Video player has been destroyed")};
+  const invoke=async(name,...args)=>{
+    assertActive();
+    if(typeof provider[name]!=="function")throw new UnsupportedOperationError(name);
+    await provider[name](...args);
+  };
+  const requireNumber=(value,min,max,name)=>{
+    if(!Number.isFinite(value)||value<min||value>max)throw new RangeError(`${name} is outside the supported numeric range`);
+  };
+  const player={
+    capabilities,
+    async getState(){
+      assertActive();
+      const state=await provider.getState();
+      return Object.freeze({
+        currentTime:state.currentTime,duration:state.duration,paused:state.paused,
+        ended:state.ended,seeking:state.seeking,volume:state.volume,
+        muted:state.muted,playbackRate:state.playbackRate
+      });
+    },
+    subscribe(listener){
+      assertActive();
+      if(typeof listener!=="function")throw new TypeError("Listener must be a function");
+      let active=true;
+      const remove=provider.subscribe(()=>{if(active&&!destroyed)listener()});
+      const unsubscribe=()=>{
+        if(!active)return;
+        active=false;subscriptions.delete(unsubscribe);remove();
+      };
+      if(destroyed){unsubscribe();return unsubscribe}
+      subscriptions.add(unsubscribe);
+      return unsubscribe;
+    },
+    play:()=>invoke("play"),
+    pause:()=>invoke("pause"),
+    async seek(seconds){assertActive();requireNumber(seconds,0,Infinity,"Time");await invoke("seek",seconds)},
+    async setVolume(volume){assertActive();requireNumber(volume,0,1,"Volume");await invoke("setVolume",volume)},
+    async setMuted(muted){assertActive();if(typeof muted!=="boolean")throw new TypeError("Muted must be boolean");await invoke("setMuted",muted)},
+    async setPlaybackRate(rate){assertActive();requireNumber(rate,Number.MIN_VALUE,Infinity,"Playback rate");await invoke("setPlaybackRate",rate)},
+    destroy(){
+      if(destroyed)return;
+      destroyed=true;
+      const failures=[];
+      for(const remove of subscriptions){try{remove()}catch(error){failures.push(error)}}
+      try{provider.destroy?.()}catch(error){failures.push(error)}
+      if(failures.length)throw new AggregateError(failures,"Video player cleanup failed");
+    }
+  };
+  return Object.freeze(player);
+}
