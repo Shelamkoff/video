@@ -538,6 +538,104 @@ const mutants=[
     "if(!initial)return await provider.loadSource(source);",
     "if(false)return await provider.loadSource(source);",
     "test/browser-source.test.js"
+  ],
+  [
+    "history committed source identity",
+    "src/history.js",
+    "||selection.currentSourceRevision!==player.sourceRevision",
+    "",
+    "test/history.test.js"
+  ],
+  [
+    "history completed status retention",
+    "src/history.js",
+    "if(old?.completed)return old;",
+    "if(false)return old;",
+    "test/history.test.js"
+  ],
+  [
+    "history seekable position validation",
+    "src/history.js",
+    "record.position>=start&&record.position<end",
+    "true",
+    "test/history.test.js"
+  ],
+  [
+    "history late playback restoration guard",
+    "src/history.js",
+    "||fresh.paused!==true",
+    "",
+    "test/history.test.js"
+  ],
+  [
+    "history clear invalidates pending writes and restores",
+    "src/history.js",
+    "lastWrite=++sequence;restoreSequence++;",
+    "",
+    "test/history.test.js"
+  ],
+  [
+    "segment exclusive end",
+    "src/segments.js",
+    "seconds<segment.end",
+    "seconds<=segment.end",
+    "test/segments.test.js"
+  ],
+  [
+    "segment contiguous boundaries",
+    "src/segments.js",
+    "items[i-1].end>items[i].start",
+    "items[i-1].end>=items[i].start",
+    "test/segments.test.js"
+  ],
+  [
+    "segment source revision isolation",
+    "src/segments.js",
+    "&&player.sourceRevision===revision",
+    "",
+    "test/segments.test.js"
+  ],
+  [
+    "segment fresh candidate after timeline read",
+    "src/segments.js",
+    "||candidate(fresh)?.id!==segment.id",
+    "",
+    "test/segments.test.js"
+  ],
+  [
+    "segment exact seek range validation",
+    "src/segments.js",
+    "segment.end>=start&&(segment.end<end||segment.end===end&&segment.end===fresh.duration)",
+    "true",
+    "test/segments.test.js"
+  ],
+  [
+    "ads started waterfall boundary",
+    "src/ads.js",
+    "if(attempt.started){result='failed';break}",
+    "if(false){result='failed';break}",
+    "test/ads.test.js"
+  ],
+  [
+    "ads source cancellation",
+    "src/ads.js",
+    "operation?.controller.abort(cancellation('Content source changed'));",
+    "",
+    "test/ads.test.js"
+  ],
+  [
+    "IMA correlation of manager response",
+    "src/ads/ima.js",
+    "if(event.getUserRequestContext()!==key||manager)return;",
+    "if(manager)return;",
+    "test/ima-ads.test.js"
+  ],
+  [
+    "linear ad media ownership",
+    "src/ads/linear.js",
+    "if(active||reservedElements.has(video))",
+    "if(active)",
+    "test/linear-ads.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
