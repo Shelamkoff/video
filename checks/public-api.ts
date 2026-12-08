@@ -128,3 +128,7 @@ import {mountCollectionSelector} from '@shelamkoff/video/collection-view';
 const seriesSelector=mountCollectionSelector(root,serial,{groupLabel:'Season',itemLabel:'Episode'});
 seriesSelector.setDisabled(true);seriesSelector.destroy();
 const routedViewOptions: VideoViewOptions={video,onPlay:()=>adController.play()};
+
+import {createAdPlaylistCompletion} from '@shelamkoff/video/ads/playlist';
+const completeWithAds=createAdPlaylistCompletion(sourcePlayer,serial,()=>adController.play());
+const coordinatedAds=createAdController(sourcePlayer,{providers:[directAds],onContentEnded:completeWithAds});

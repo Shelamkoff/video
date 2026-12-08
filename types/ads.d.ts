@@ -41,11 +41,18 @@ export interface AdState {
   readonly skipAvailable: boolean;
   readonly attemptedBreakIds: readonly string[];
 }
+export interface AdContentEndedContext {
+  readonly sourceRevision: number;
+  /** Invalidated by source changes or plugin removal. */
+  readonly signal: AbortSignal;
+}
 export interface AdControllerOptions {
   readonly providers: readonly AdProvider[];
   readonly schedule?: readonly AdBreak[];
   readonly onError?: (error: unknown, context: AdFailureContext)=>void | Promise<void>;
   readonly onEvent?: (event: AdEvent)=>void | Promise<void>;
+  /** After observed content completion and all post-rolls, including no-fill. */
+  readonly onContentEnded?: (context: AdContentEndedContext)=>void | Promise<void>;
 }
 export interface AdController {
   readonly plugin: VideoPlugin;

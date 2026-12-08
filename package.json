@@ -99,6 +99,10 @@
     "./collection-view": {
       "types": "./types/collection-view.d.ts",
       "import": "./src/collection-view.js"
+    },
+    "./ads/playlist": {
+      "types": "./types/ads/playlist.d.ts",
+      "import": "./src/ads/playlist.js"
     }
   },
   "files": [

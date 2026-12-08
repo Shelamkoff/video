@@ -4,6 +4,7 @@ import {mountVideoView} from './src/view.js';
 import {createVideoSeries} from './src/series.js';
 import {mountCollectionSelector} from './src/collection-view.js';
 import {createAdController} from './src/ads.js';
+import {createAdPlaylistCompletion} from './src/ads/playlist.js';
 import {createLinearAdProvider} from './src/ads/linear.js';
 
 const stage=document.querySelector('#extension-stage'),root=document.querySelector('#player');
@@ -31,7 +32,8 @@ const ads=createAdController(player,{
     createLinearAdProvider(adVideo,{resolveAds:()=>[{src:source('bunny'),skippableAfter:2}]})
   ],
   schedule:[{id:'pre',position:'pre'},{id:'mid',position:6},{id:'post',position:'post'}],
-  onError:report
+  onError:report,
+  onContentEnded:createAdPlaylistCompletion(player,series,()=>ads.play())
 });
 const removeAds=player.use(ads.plugin);
 function metadata(state){

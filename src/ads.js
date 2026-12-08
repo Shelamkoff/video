@@ -36,15 +36,15 @@ function cancellation(message){const error=new Error(message);error.name='AbortE
  * Coordinates trusted client-side ad providers without coupling the content
  * controller to a specific SDK. Providers own per-break playback and cleanup.
  */
-export function createAdController(player,{providers,schedule=[],onError=error=>console.error(error),onEvent=()=>{}}={}){
+export function createAdController(player,{providers,schedule=[],onError=error=>console.error(error),onEvent=()=>{},onContentEnded}={}){
   if(!player||typeof player.getState!=='function'||typeof player.play!=='function'||typeof player.pause!=='function')throw new TypeError('Expected a video player');
-  if(typeof onError!=='function'||typeof onEvent!=='function')throw new TypeError('Expected advertising callbacks');
+  if(typeof onError!=='function'||typeof onEvent!=='function'||(onContentEnded!==undefined&&typeof onContentEnded!=='function'))throw new TypeError('Expected advertising callbacks');
   const registered=registerProviders(providers),breaks=scheduleBreaks(schedule);
   const byId=new Map(breaks.map(value=>[value.id,value]));
   const mid=breaks.filter(value=>typeof value.position==='number').sort((a,b)=>a.position-b.position);
   const pre=breaks.filter(value=>value.position==='pre'),post=breaks.filter(value=>value.position==='post');
   const attempted=new Set(),listeners=new Set();
-  let revision=player.sourceRevision,installed=false,disposed=false,operation=null,armed=false,readToken=null,dirty=false;
+  let revision=player.sourceRevision,installed=false,disposed=false,operation=null,armed=false,readToken=null,dirty=false,completion=null;
   function snapshot(){
     const visible=operation?.revision===revision&&!operation.controller.signal.aborted?operation:null;
     return Object.freeze({sourceRevision:revision,installed,busy:installed&&operation!==null,phase:disposed?'disposed':visible?(visible.attempt?.started?'playing':'preparing'):operation?'cancelling':'idle',
@@ -72,6 +72,8 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
     if(revision===player.sourceRevision)return;
     revision=player.sourceRevision;attempted.clear();armed=false;readToken=null;dirty=false;
     operation?.controller.abort(cancellation('Content source changed'));
+    const previousCompletion=completion;completion=null;
+    previousCompletion?.abort(cancellation('Content source changed'));
     notify();
   }
   function current(op){return installed&&!disposed&&!player.destroyed&&operation===op&&op.revision===player.sourceRevision&&!op.controller.signal.aborted}
@@ -169,7 +171,16 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
           if(!armed)return;
           armed=false;
           const due=post.filter(value=>!attempted.has(value.id));
-          if(due.length)await operate(due,'auto',state);
+          if(due.length){
+            const result=await operate(due,'auto',state);
+            if(result==='cancelled')return;
+          }
+          if(valid()&&!operation&&onContentEnded&&!completion){
+            const controller=new AbortController();completion=controller;
+            try{await onContentEnded(Object.freeze({sourceRevision:token.revision,signal:controller.signal}))}
+            catch(error){if(!controller.signal.aborted&&valid())report(error,null)}
+            finally{if(completion===controller)completion=null}
+          }
           return;
         }
         if(state.ended!==false||state.paused!==false||state.seeking===true)return;
@@ -191,6 +202,8 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
       onCleanup(()=>{
         installed=false;disposed=true;armed=false;readToken=null;dirty=false;
         operation?.controller.abort(cancellation('Advertising controller removed'));
+        const previousCompletion=completion;completion=null;
+        previousCompletion?.abort(cancellation('Advertising controller removed'));
         notify();listeners.clear();
       });
       onCleanup(player.subscribe(observe));
