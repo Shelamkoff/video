@@ -107,3 +107,99 @@ test('Vimeo constructor canonicalizes the www hostname without dropping the unli
   assert.equal(config.url,'https://vimeo.com/123/abc?h=private');
   await session.destroy();
 });
+
+
+test('embed factories reject invalid configuration before allocating a wrapper',()=>{
+  const root=container();
+  class Player{constructor(){throw Error('must not construct')}}
+  for(const create of [createYouTubeSourceFactory,createVimeoSourceFactory]){
+    assert.throws(()=>create(Player,{}),TypeError);
+    assert.throws(()=>create(Player,{container:{ownerDocument:{}}}),TypeError);
+    for(const timeoutMs of [0,120001,Infinity,NaN])assert.throws(()=>create(Player,{container:root,timeoutMs}),RangeError);
+  }
+  for(const width of [NaN,Infinity,0,-1])assert.throws(()=>createVimeoSourceFactory(Player,{container:root,width}),RangeError);
+  for(const height of [0,199,NaN,Infinity])assert.throws(()=>createYouTubeSourceFactory(Player,{container:root,height}),RangeError);
+  for(const pollInterval of [NaN,Infinity,60001])assert.throws(()=>createYouTubeSourceFactory(Player,{container:root,pollInterval}),RangeError);
+  assert.equal(root.children.length,0);
+});
+
+test('direct embed factories reject invalid sources and already aborted signals without allocation',async()=>{
+  const root=container(),controller=new AbortController(),reason=new Error('cancelled before allocation');
+  controller.abort(reason);
+  class Player{constructor(){throw Error('must not construct')}}
+  const yt=createYouTubeSourceFactory(Player,{container:root});
+  const vimeo=createVimeoSourceFactory(Player,{container:root});
+  await assert.rejects(yt({source:{kind:'youtube',src:id},signal:controller.signal}),error=>error===reason);
+  await assert.rejects(vimeo({source:{kind:'vimeo',src:'123'},signal:controller.signal}),error=>error===reason);
+  await assert.rejects(yt({source:{kind:'youtube',src:'invalid'}}),TypeError);
+  for(const src of ['0','9007199254740992'])await assert.rejects(vimeo({source:{kind:'vimeo',src}}),RangeError);
+  for(const src of ['http://vimeo.com/123','https://example.com/123','https://vimeo.com:444/123','https://name@vimeo.com/123','https://name:secret@vimeo.com/123'])await assert.rejects(vimeo({source:{kind:'vimeo',src}}),TypeError);
+  assert.equal(root.children.length,0);
+});
+
+test('YouTube omits opaque document origins and delivers independent subscriptions with missing error code',async()=>{
+  for(const defaultView of [undefined,{location:{origin:'null'}}]){
+    const root=container();
+    root.ownerDocument.defaultView=defaultView;
+    let config;
+    class Player{constructor(target,options){config=options;options.events.onReady()}destroy(){}}
+    const session=await openVideoSource({kind:'youtube',src:id},{factories:{youtube:createYouTubeSourceFactory(Player,{container:root})}});
+    assert.equal(Object.hasOwn(config.playerVars,'origin'),false);
+    const received=[];
+    const listener=error=>received.push(error);
+    const a=session.player.subscribeErrors(listener);
+    const b=session.player.subscribeErrors(listener);
+    config.events.onError();
+    assert.equal(received.length,2);
+    assert.equal(received[0].code,'error');
+    a();config.events.onError({data:150});
+    assert.equal(received.length,3);
+    b();await session.destroy();
+    config.events.onReady();config.events.onError();
+    assert.equal(received.length,3);
+    assert.equal(root.children.length,0);
+  }
+});
+
+test('Vimeo numeric ids reach the SDK and cancellation releases its pending readiness',async()=>{
+  const root=container(),controller=new AbortController();
+  const reason=new Error('cancelled while waiting');
+  let config,resolveReady,destroyed=0;
+  class Player{
+    constructor(target,options){config=options}
+    ready(){return new Promise(resolve=>{resolveReady=resolve})}
+    async destroy(){destroyed++}
+  }
+  const factory=createVimeoSourceFactory(Player,{container:root});
+  const opening=factory({source:{kind:'vimeo',src:'123'},signal:controller.signal});
+  assert.equal(config.id,123);
+  assert.equal(config.autoplay,false);
+  assert.equal(config.controls,true);
+  controller.abort(reason);
+  await assert.rejects(opening,error=>error===reason);
+  assert.equal(destroyed,1);
+  assert.equal(root.children.length,0);
+  resolveReady();
+});
+
+test('embed construction and disposal failures preserve original errors and remove the owned wrapper',async()=>{
+  for(const [kind,create,src] of [['youtube',createYouTubeSourceFactory,id],['vimeo',createVimeoSourceFactory,'123']]){
+    const root=container(),failure=new Error('constructor failed'),cleanup=new Error('destroy failed');
+    class Broken{constructor(){throw failure}}
+    await assert.rejects(create(Broken,{container:root})({source:{kind,src}}),error=>error===failure);
+    assert.equal(root.children.length,0);
+    class Player{
+      constructor(target,options){if(kind==='youtube')options.events.onError({data:150})}
+      ready(){return Promise.reject(failure)}
+      destroy(){throw cleanup}
+    }
+    await assert.rejects(create(Player,{container:root})({source:{kind,src}}),error=>{
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors.length,2);
+      assert.ok(error.errors[1] instanceof AggregateError);
+      assert.equal(error.errors[1].errors[0],cleanup);
+      return true;
+    });
+    assert.equal(root.children.length,0);
+  }
+});
