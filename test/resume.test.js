@@ -178,3 +178,84 @@ test('an autosave read initiated before a newer explicit save cannot overwrite i
   assert.equal(f.values.get(key),'65');
   f.player.destroy();
 });
+
+
+test('resume validates all configuration before accessing storage',()=>{
+  const f=fixture();
+  for(const player of [null,{}, {capabilities:{seek:false}}])assert.throws(()=>createVideoResume(player,{key:'first',storage:f.storage}),TypeError);
+  for(const key of [null,1,'','  '])assert.throws(()=>createVideoResume(f.player,{key,storage:f.storage}),TypeError);
+  for(const method of ['getItem','setItem','removeItem']){
+    const storage={...f.storage,[method]:undefined};
+    assert.throws(()=>createVideoResume(f.player,{key:'first',storage}),TypeError);
+  }
+  for(const name of ['minPosition','endThreshold','intervalSeconds']){
+    for(const value of [NaN,Infinity,-1])assert.throws(()=>createVideoResume(f.player,{key:'first',storage:f.storage,[name]:value}),RangeError);
+  }
+  assert.throws(()=>createVideoResume(f.player,{key:'first',storage:f.storage,intervalSeconds:0}),RangeError);
+  assert.throws(()=>createVideoResume(f.player,{key:'first',storage:f.storage,onError:null}),TypeError);
+  assert.deepEqual(f.writes,[]);
+  f.player.destroy();
+});
+
+test('resume checks exact position boundaries and clears near-end state before the ended event',async()=>{
+  const f=fixture();
+  for(const time of [null,NaN,0,4.99]){
+    f.update({currentTime:time});assert.equal(await f.session.save(),null);
+  }
+  assert.deepEqual(f.writes,[]);
+  f.update({currentTime:5});assert.equal(await f.session.save(),5);
+  f.update({currentTime:110});assert.equal(await f.session.save(),null);
+  assert.equal(f.values.has(key),false);
+  f.values.set(key,'5');
+  f.ranges([[5,10]]);
+  assert.equal(await f.session.restore(),5);
+  f.values.set(key,'10');assert.equal(await f.session.restore(),null);
+  f.values.set(key,'2.5e1');f.ranges([[0,120]]);
+  assert.equal(await f.session.restore(),25);
+  f.values.set(key,25);assert.equal(await f.session.restore(),null);
+  f.update({duration:0,currentTime:20});
+  assert.equal(await f.session.save(),null);
+  f.player.destroy();
+});
+
+test('resume without a timeline capability still validates duration and supports explicit restoration',async()=>{
+  const seeks=[],f=fixture();
+  const player=createVideoPlayer({getState:()=>({duration:120,currentTime:0}),subscribe:()=>()=>{},seek:time=>seeks.push(time),play(){},pause(){}});
+  const session=createVideoResume(player,{key:'first',storage:f.storage});
+  f.values.set(key,'25');
+  assert.equal(await session.restore(),25);
+  assert.deepEqual(seeks,[25]);
+  assert.throws(()=>player.use(f.session.plugin),/different player/);
+  await f.player.loadSource({kind:'custom',src:'next'});
+  assert.throws(()=>f.player.use(f.session.plugin),/source has changed/);
+  player.destroy();f.player.destroy();
+});
+
+test('resume storage errors propagate explicitly and automatic errors do not prevent recovery',async()=>{
+  const f=fixture(), errors=[], failure=new Error('storage unavailable');
+  let fail=true;
+  const storage={...f.storage,setItem(key,value){if(fail)throw failure;f.storage.setItem(key,value)}};
+  const session=createVideoResume(f.player,{key:'first',storage,onError(error){errors.push(error);throw Error('observer failure')}});
+  await assert.rejects(session.save(),error=>error===failure);
+  f.player.use(session.plugin);
+  f.emit();await flush();
+  assert.deepEqual(errors,[failure]);
+  fail=false;
+  f.update({currentTime:35});await flush();
+  assert.equal(f.values.get(key),'35');
+  assert.deepEqual(f.writes,['35']);
+  f.player.destroy();
+});
+
+test('resume restores return null if the key is cleared while an accepted seek is outstanding',async()=>{
+  const f=fixture(), wait=deferred(), seeks=[];
+  const player=createVideoPlayer({getState:()=>({duration:120,currentTime:0}),subscribe:()=>()=>{},seek(time){seeks.push(time);return wait.promise},play(){},pause(){}});
+  const session=createVideoResume(player,{key:'first',storage:f.storage});
+  f.values.set(key,'25');
+  const restoring=session.restore();
+  await flush();assert.deepEqual(seeks,[25]);
+  session.clear();wait.resolve();
+  assert.equal(await restoring,null);
+  assert.equal(f.values.has(key),false);
+  player.destroy();f.player.destroy();
+});
