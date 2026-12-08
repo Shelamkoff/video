@@ -86,3 +86,14 @@ test('delay, context, and monotonic clock validation; zero delay needs no timer'
   time=9;t.mock.timers.tick(1000);await rejection;
   assert.equal(countdown.getState().phase,'idle');countdown.destroy();
 });
+
+
+test('cancellation from a waiting observer cannot publish stale waiting state to other observers',async()=>{
+  const countdown=createNextItemCountdown(),r=context(),states=[];
+  countdown.subscribe(state=>{if(state.phase==='waiting')countdown.cancel()});
+  countdown.subscribe(state=>states.push(state.phase));
+  assert.equal(await countdown.wait(r.value),false);
+  assert.deepEqual(states,['idle']);
+  assert.equal(countdown.getState().phase,'idle');
+  countdown.destroy();
+});
