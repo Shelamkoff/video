@@ -22,10 +22,10 @@ export class NoVideoSourceError extends Error {
 }
 
 /** Own replaceable sessions while preserving one public controller and its plugins. */
-export function createVideoSessionManager({openSource,onError=error=>console.error(error),baseURL}={}){
-  if(typeof openSource!=='function'||typeof onError!=='function')throw new TypeError('Expected a source opener and error callback');
+export function createVideoSessionManager({openSource,prepareSource,onError=error=>console.error(error),baseURL}={}){
+  if(typeof openSource!=='function'||typeof onError!=='function'||(prepareSource!==undefined&&typeof prepareSource!=='function'))throw new TypeError('Expected a source opener and error callback');
   const listeners=new Set(),errorListeners=new Set(),commands=new Map();
-  let active=null,opening=null,closed=false,poisoned=null,closing=null,destroying=false,controllerFailure=null;
+  let active=null,opening=null,preparation=null,closed=false,poisoned=null,closing=null,destroying=false,controllerFailure=null;
   let player;
   function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Error observers do not own resources. */}}
   function emit(set,value){
@@ -45,6 +45,83 @@ export function createVideoSessionManager({openSource,onError=error=>console.err
     try{await entry.session.destroy()}catch(error){failures.push(error)}
     if(failures.length)throw new AggregateError(failures,'Video session disposal failed');
   }
+  function sameSource(a,b){return a?.kind===b.kind&&a?.src===b.src}
+  function validateSession(entry,source,prepared=false){
+    const session=entry?.session;
+    if(!session?.player||session.player===player||session.player.destroyed||
+      !sameSource(session.source,source)||
+      typeof session.player.subscribe!=='function'||typeof session.player.getState!=='function'||
+      (prepared&&typeof session.activate!=='function'))throw new TypeError('Invalid owned video source session');
+  }
+  async function prepare(input){
+    if(closed)throw aborted();
+    if(poisoned)throw new Error('Video session manager requires replacement after failed disposal',{cause:poisoned});
+    if(!prepareSource)throw new UnsupportedOperationError('prepare');
+    if(opening||player.sourceLoading)throw new Error('Cannot prepare during source switching');
+    const source=resolveVideoSource(input,{baseURL});
+    if(active&&sameSource(active.session.source,source))return false;
+    if(preparation)throw new Error('A source preparation is already reserved');
+    const controller=new AbortController();
+    const slot={source,controller,promise:null,entry:null,cleanup:null,cleanupError:null};
+    preparation=slot;
+    const valid=()=>!closed&&preparation===slot&&!controller.signal.aborted;
+    slot.promise=Promise.resolve().then(async()=>{
+      let entry;
+      try{
+        if(!valid())throw aborted();
+        const session=await prepareSource(source,controller.signal);
+        if(session&&typeof session.destroy==='function')entry={session,removers:[]};
+        validateSession(entry,source,true);
+        if(!valid())throw aborted();
+        slot.entry=entry;
+        return true;
+      }catch(error){
+        if(entry){
+          try{await dispose(entry)}catch(cleanup){
+            slot.cleanupError=cleanup;poisoned=cleanup;
+            throw new AggregateError([error,cleanup],'Video preparation and cleanup failed');
+          }
+        }
+        throw error;
+      }
+    }).catch(error=>{
+      if(preparation===slot&&!slot.cleanup)preparation=null;
+      throw error;
+    });
+    return slot.promise;
+  }
+  function discard(slot){
+    if(slot.cleanup)return slot.cleanup;
+    // Keep ownership reserved until the opener and terminal disposal settle.
+    slot.cleanup=Promise.resolve().then(async()=>{
+      try{await slot.promise}catch(error){if(slot.cleanupError)throw slot.cleanupError}
+      const entry=slot.entry;slot.entry=null;
+      if(entry){
+        try{await dispose(entry)}catch(error){poisoned=error;throw error}
+      }
+    }).finally(()=>{if(preparation===slot)preparation=null});
+    slot.controller.abort(aborted());
+    return slot.cleanup;
+  }
+  async function takePrepared(source,valid){
+    const slot=preparation;
+    if(!slot)return null;
+    if(!sameSource(slot.source,source)||slot.cleanup){
+      await discard(slot);return null;
+    }
+    try{await slot.promise}catch(error){
+      if(slot.cleanupError)throw slot.cleanupError;
+      if(slot.cleanup)await slot.cleanup;
+      // The failed speculative opening already released its own resources.
+      if(valid()&&!slot.controller.signal.aborted)report(error);
+      return null;
+    }
+    if(slot.cleanup){await slot.cleanup;return null}
+    if(!valid())throw aborted();
+    if(preparation!==slot||!slot.entry)return null;
+    const entry=slot.entry;slot.entry=null;preparation=null;
+    return entry;
+  }
   async function load(source){
     if(closed)throw aborted();
     if(poisoned)throw new Error('Video session manager requires replacement after failed disposal',{cause:poisoned});
@@ -63,12 +140,18 @@ export function createVideoSessionManager({openSource,onError=error=>console.err
       if(!valid())throw aborted();
       let entry;
       try{
-        const session=await openSource(source,controller.signal);
-        if(session&&typeof session.destroy==='function')entry={session,removers:[]};
-        if(!entry||!session.player||session.player===player||session.player.destroyed||
-          session.source?.kind!==source.kind||session.source?.src!==source.src||
-          typeof session.player.subscribe!=='function'||typeof session.player.getState!=='function')throw new TypeError('Invalid owned video source session');
+        entry=await takePrepared(source,valid);
+        if(entry){
+          if(!valid())throw aborted();
+          await entry.session.activate();
+        }else{
+          if(!valid())throw aborted();
+          const session=await openSource(source,controller.signal);
+          if(session&&typeof session.destroy==='function')entry={session,removers:[]};
+        }
+        validateSession(entry,source);
         if(!valid())throw aborted();
+        const {session}=entry;
         entry.removers.push(session.player.subscribe(()=>{
           if(active===entry&&!closed)emit(listeners);
         }));
@@ -114,7 +197,7 @@ export function createVideoSessionManager({openSource,onError=error=>console.err
   function shutdown(){
     if(closing)return closing;
     closed=true;
-    const pending=opening?.promise,controller=opening?.controller;
+    const pending=opening?.promise,controller=opening?.controller,slot=preparation;
     const previous=active;active=null;
     listeners.clear();errorListeners.clear();
     // Publish the close promise before abort dispatch can reenter destroy().
@@ -126,11 +209,15 @@ export function createVideoSessionManager({openSource,onError=error=>console.err
       if(previous){
         try{await dispose(previous)}catch(error){failures.push(error)}
       }
+      if(slot){
+        try{await discard(slot)}catch(error){if(!failures.includes(error))failures.push(error)}
+      }
       if(controllerFailure)failures.unshift(controllerFailure);
       if(failures.length)throw new AggregateError(failures,'Video session manager cleanup failed');
     });
     closing.catch(report);
     controller?.abort(aborted());
+    if(slot)discard(slot).catch(()=>{});
     return closing;
   }
   const provider={
@@ -150,6 +237,9 @@ export function createVideoSessionManager({openSource,onError=error=>console.err
   return Object.freeze({
     player,
     get source(){return active?.session.source??null},
+    get preparedSource(){return preparation?.entry&&!preparation.cleanup?preparation.source:null},
+    prepare,
+    clearPrepared(){return preparation?discard(preparation):Promise.resolve()},
     async open(input){return player.loadSource(resolveVideoSource(input,{baseURL}))},
     destroy(){
       if(closing)return closing;
@@ -172,10 +262,12 @@ export function createBrowserSessionOpener(container,{
 }={}){
   if(!container?.ownerDocument||typeof container.append!=='function')throw new TypeError('Expected a browser session container');
   if(typeof createFactories!=='function'||typeof configureVideo!=='function')throw new TypeError('Expected browser session callbacks');
-  return async (source,signal)=>{
+  async function open(source,signal,prepared=false){
+    if(prepared&&source.kind!=='native')throw new UnsupportedOperationError('prepare '+source.kind);
     if(signal?.aborted)throw signal.reason??aborted();
     const document=container.ownerDocument,surface=document.createElement('div');
     surface.className='vp-session-surface';
+    if(prepared){surface.hidden=true;surface.inert=true}
     const video=source.kind==='youtube'||source.kind==='vimeo'?undefined:document.createElement('video');
     let session,closing;
     async function release(){
@@ -195,6 +287,7 @@ export function createBrowserSessionOpener(container,{
         video.controls=true;video.playsInline=true;video.preload='metadata';
         configureVideo(video,source);
         video.autoplay=false;
+        if(prepared)video.preload='auto';
         surface.append(video);
       }
       container.append(surface);
@@ -204,11 +297,15 @@ export function createBrowserSessionOpener(container,{
       });
       return Object.freeze({
         player:session.player,source:session.source,surface,video,
+        activate(){if(closing)throw new Error('Browser session is closing');surface.hidden=false;surface.inert=false},
         destroy(){return closing??=(Promise.resolve().then(release))}
       });
     }catch(error){
       try{await release()}catch(cleanup){throw new AggregateError([error,cleanup],'Browser session initialization failed')}
       throw error;
     }
-  };
+  }
+  const opener=(source,signal)=>open(source,signal);
+  Object.defineProperty(opener,'prepare',{value:(source,signal)=>open(source,signal,true)});
+  return Object.freeze(opener);
 }

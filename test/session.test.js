@@ -183,3 +183,104 @@ test('URL validation rejects asynchronously and late rejected observations canno
   assert.equal((await reading).duration,null);
   await manager.destroy();
 });
+
+
+function stagedResources(request,log,options){
+  const entry=resources(request,log,options);
+  return {...entry,session:{...entry.session,activate(){log.push('activate:'+request.src)}}};
+}
+
+test('matching preparation is adopted without opening twice and does not change current playback',async()=>{
+  const log=[],entries=[];
+  const manager=createVideoSessionManager({
+    openSource(request){log.push('open:'+request.src);return resources(request,log).session},
+    prepareSource(request){log.push('prepare:'+request.src);const entry=stagedResources(request,log);entries.push(entry);return entry.session}
+  });
+  const player=manager.player;await manager.open(source('native','first'));
+  const revision=player.sourceRevision;
+  assert.equal(await manager.prepare(source('native','first')),false);
+  assert.equal(await manager.prepare(source('native','next')),true);
+  assert.equal(player.sourceRevision,revision);assert.equal(manager.source.src,'first');
+  assert.equal(manager.preparedSource.src,'next');assert.equal(entries[0].states.size,0);
+  await assert.rejects(manager.prepare(source('native','other')),/already reserved/);
+  await player.play();await manager.open(source('native','next'));
+  assert.equal(manager.preparedSource,null);assert.equal(manager.source.src,'next');
+  assert.deepEqual(log,['open:first','prepare:next','play:first','close:first','activate:next']);
+  await player.play();await manager.destroy();
+  assert.deepEqual(log.slice(-2),['play:next','close:next']);
+});
+
+test('different source disposes a prepared session before opening replacement',async()=>{
+  const log=[],manager=createVideoSessionManager({
+    openSource(request){log.push('open:'+request.src);return resources(request,log).session},
+    prepareSource(request){log.push('prepare:'+request.src);return stagedResources(request,log).session}
+  });
+  await manager.open(source('native','a'));await manager.prepare(source('native','b'));
+  await manager.open(source('native','c'));
+  assert.deepEqual(log,['open:a','prepare:b','close:a','close:b','open:c']);
+  await manager.prepare(source('native','d'));await manager.destroy();
+  assert.equal(log.filter(value=>value==='close:d').length,1);
+  assert.equal(log.filter(value=>value==='close:c').length,1);
+});
+
+test('clear preparation retains ownership through cooperative late cleanup',async()=>{
+  const log=[],gate=deferred();let signal;
+  const manager=createVideoSessionManager({
+    openSource:request=>resources(request,log).session,
+    async prepareSource(request,openingSignal){signal=openingSignal;await gate.promise;return stagedResources(request,log).session}
+  });
+  const pending=manager.prepare(source('native','b')),rejected=assert.rejects(pending,{name:'AbortError'});
+  await flush();const clearing=manager.clearPrepared();
+  assert.equal(signal.aborted,true);assert.equal(manager.clearPrepared(),clearing);
+  await assert.rejects(manager.prepare(source('native','c')),/reserved/);
+  gate.resolve();await rejected;await clearing;
+  assert.deepEqual(log,['close:b']);assert.equal(manager.preparedSource,null);
+  await manager.destroy();
+});
+
+test('a failed speculative open falls back to cold opening; failed disposal is not retried',async()=>{
+  const gate=deferred(),log=[],errors=[];
+  const manager=createVideoSessionManager({
+    openSource(request){log.push('open:'+request.src);return resources(request,log).session},
+    prepareSource:()=>gate.promise,onError:error=>errors.push(error)
+  });
+  await manager.open(source('native','a'));
+  const pending=manager.prepare(source('native','b')),failure=assert.rejects(pending,/prepare failed/);
+  const switching=manager.open(source('native','b'));
+  await flush();gate.reject(Error('prepare failed'));await failure;await switching;
+  assert.deepEqual(log,['open:a','close:a','open:b']);assert.equal(errors.length,1);
+  await manager.destroy();
+  const broken=createVideoSessionManager({openSource:request=>resources(request,log).session,
+    prepareSource:request=>stagedResources(request,log,{dispose:()=>{throw Error('cleanup failed')}}).session});
+  await broken.prepare(source('native','staged'));
+  await assert.rejects(broken.clearPrepared(),AggregateError);
+  await assert.rejects(broken.open(source('native','other')),/requires replacement/);
+  await broken.destroy();
+});
+
+test('destroy aborts a pending preparation and cleans its late result',async()=>{
+  const gate=deferred(),log=[];let signal;
+  const manager=createVideoSessionManager({
+    openSource:request=>resources(request,log).session,
+    async prepareSource(request,openingSignal){signal=openingSignal;await gate.promise;return stagedResources(request,log).session}
+  });
+  await manager.open(source('native','a'));
+  const pending=manager.prepare(source('native','b')),rejected=assert.rejects(pending,{name:'AbortError'});
+  await flush();const closing=manager.destroy();assert.equal(signal.aborted,true);
+  gate.resolve();await rejected;await closing;
+  assert.equal(manager.preparedSource,null);
+  assert.equal(log.filter(x=>x==='close:a').length,1);
+  assert.equal(log.filter(x=>x==='close:b').length,1);
+});
+
+test('prepared activation failure disposes the candidate and never opens a duplicate',async()=>{
+  const log=[];
+  const manager=createVideoSessionManager({
+    openSource(request){log.push('open:'+request.src);return resources(request,log).session},
+    prepareSource(request){const {session}=stagedResources(request,log);return {...session,activate(){throw Error('activation failed')}}}
+  });
+  await manager.prepare(source('native','b'));
+  await assert.rejects(manager.open(source('native','b')),/activation failed/);
+  assert.deepEqual(log,['close:b']);assert.equal(manager.source,null);assert.equal(manager.preparedSource,null);
+  await manager.destroy();
+});

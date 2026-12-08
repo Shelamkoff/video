@@ -176,3 +176,39 @@ test('stable session manager switches a mixed playlist across native, HLS and DA
   expect(result.destroyed).toBe(true);expect(result.source).toBeNull();
   await expect(video).toHaveCount(0);await expect(page.locator('#unrelated-session-node')).toHaveCount(1);
 });
+
+
+test('native next-item preload adopts the actual prepared media element without disturbing current playback',async({page})=>{
+  test.setTimeout(60000);
+  await page.evaluate(async()=>{
+    const {createVideoSessionManager,createBrowserSessionOpener}=await import('/src/session.js');
+    const container=document.createElement('div');container.id='preload-test';document.body.append(container);
+    const opener=createBrowserSessionOpener(container,{configureVideo(video){video.muted=true}});
+    const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare});
+    await manager.open('/test-media/sintel/trailer.mp4');
+    const first=container.querySelector('video');
+    window.preloadTest={manager,container,first};
+  });
+  const active=page.locator('#preload-test .vp-session-surface:not([hidden]) > video');
+  await expect.poll(()=>active.evaluate(el=>el.readyState),{timeout:15000}).toBeGreaterThanOrEqual(2);
+  await page.evaluate(()=>window.preloadTest.manager.player.play());
+  await expect.poll(()=>active.evaluate(el=>el.currentTime)).toBeGreaterThan(.1);
+  const result=await page.evaluate(async()=>{
+    const {manager,container,first}=window.preloadTest;
+    const revision=manager.player.sourceRevision;
+    await manager.prepare('/test-media/bunny/trailer.mp4');
+    const prepared=container.querySelector('[hidden] video');
+    window.preloadTest.prepared=prepared;
+    return {unchanged:manager.player.sourceRevision===revision,firstPlaying:!first.paused,preload:prepared.preload,preparedPaused:prepared.paused,hidden:prepared.parentElement.hidden};
+  });
+  expect(result).toEqual({unchanged:true,firstPlaying:true,preload:'auto',preparedPaused:true,hidden:true});
+  await expect(page.locator('#preload-test video')).toHaveCount(2);
+  await page.evaluate(async()=>{await window.preloadTest.manager.open('/test-media/bunny/trailer.mp4')});
+  await expect(active).toHaveCount(1);await expect(page.locator('#preload-test video')).toHaveCount(1);
+  expect(await page.evaluate(()=>{const t=window.preloadTest;return t.container.querySelector('video')===t.prepared&&!t.first.isConnected&&t.first.paused})).toBe(true);
+  await expect.poll(()=>active.evaluate(el=>el.readyState),{timeout:15000}).toBeGreaterThanOrEqual(2);
+  await page.evaluate(()=>window.preloadTest.manager.player.play());
+  await expect.poll(()=>active.evaluate(el=>el.currentTime)).toBeGreaterThan(.1);
+  await page.evaluate(()=>window.preloadTest.manager.destroy());
+  await expect(page.locator('#preload-test video')).toHaveCount(0);
+});

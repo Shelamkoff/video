@@ -114,6 +114,18 @@ await manager.destroy();
 
 The manager owns replaceable sessions and one stable controller. It waits for old session disposal before opening a replacement, including when the kind is unchanged. Current capabilities reflect the active provider; read them again after switching. Pending source commands are rejected by the normal controller barriers; outstanding routed mutations also prevent a switch. Failed initialization leaves no committed source; failed old-session disposal requires a new manager. No automatic rollback or playback transfer is implied. The browser opener creates and removes its own surface/video, and uses the existing factories. For embeds, create the official YouTube/Vimeo factory with the callback's `surface` as its container; never obscure embed controls. A custom opener must return an exclusively owned session whose destruction stops playback. A native custom view must be remounted for each new media surface; it is not automatically moved between engines. Use the async manager destruction API to await SDK release.
 
+### Prepare the next native video
+
+```js
+const opener = createBrowserSessionOpener(container);
+const manager = createVideoSessionManager({openSource: opener, prepareSource: opener.prepare});
+await manager.open('/first.mp4');
+await manager.prepare('/next.mp4'); // Optional speculative preload.
+await manager.open('/next.mp4');    // Reuses the exact prepared session.
+```
+
+Preparation reserves one independent hidden video and never changes the active source revision or starts playback. The matching load adopts that video; another load or `clearPrepared()` aborts and releases it. Native browser preload is advisory, not a buffer-readiness guarantee. The host chooses whether and when to prepare the next playlist item. The built-in browser preparer accepts native sources only; other kinds require an explicit independent preparer. Destroy the manager to release both active and prepared resources.
+
 ## YouTube and Vimeo embeds
 
 ```js
