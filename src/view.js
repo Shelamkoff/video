@@ -65,12 +65,13 @@ function createOption(document, value, label) {
  * Do not mount over third-party embeds that prohibit overlays.
  */
 export function mountVideoView(root, player, options) {
-  const { video, onBack, onPrevious, onNext, onPlay, hideDelay = 3000, doubleTapSeek = 10, autoChapters = true, chapterLanguage, accessibleLabel = 'Video player', settingsRefreshInterval = 1000 } = options;
+  const { video, onBack, onPrevious, onNext, onPlay, onPreferenceChanged, hideDelay = 3000, doubleTapSeek = 10, autoChapters = true, chapterLanguage, accessibleLabel = 'Video player', settingsRefreshInterval = 1000 } = options;
   if (!root || !video || video.parentElement !== root || video.localName !== 'video') {
     throw new TypeError('The root must contain the supplied video element');
   }
   if (mounted.has(root)) throw new Error('A video view is already mounted here');
   if (onPlay !== undefined && typeof onPlay !== 'function') throw new TypeError('onPlay must be a function');
+  if (onPreferenceChanged !== undefined && typeof onPreferenceChanged !== 'function') throw new TypeError('onPreferenceChanged must be a function');
   if (!Number.isFinite(hideDelay) || hideDelay < 0) throw new RangeError('hideDelay must be nonnegative and finite');
   if (!Number.isFinite(doubleTapSeek) || doubleTapSeek < 0) throw new RangeError('doubleTapSeek must be finite and nonnegative');
   if (typeof autoChapters !== 'boolean') throw new TypeError('autoChapters must be boolean');
@@ -211,7 +212,13 @@ export function mountVideoView(root, player, options) {
     showControls();
   }
 
-  function run(action, {navigation=false} = {}) {
+  function notifyPreference(field,current){
+    if(!field||!onPreferenceChanged||!current())return;
+    const failed=error=>{if(current())report(error)};
+    try{Promise.resolve(onPreferenceChanged(field)).catch(failed)}catch(error){failed(error)}
+  }
+
+  function run(action, {navigation=false,preference} = {}) {
     if (!active) return;
     clearStatus();
     const revision = player.sourceRevision, epoch = mediaEpoch;
@@ -224,7 +231,7 @@ export function mountVideoView(root, player, options) {
       finished();
     };
     try {
-      Promise.resolve(action()).then(finished, failed);
+      Promise.resolve(action()).then(()=>{notifyPreference(preference,currentSource);finished()},failed);
     } catch (error) {
       failed(error);
     }
@@ -292,7 +299,7 @@ export function mountVideoView(root, player, options) {
     if(active&&!menu.hidden)menuTimer=window.setTimeout(()=>{menuTimer=undefined;void populateMenu()},settingsRefreshInterval);
   }
 
-  function updateSetting(select, action) {
+  function updateSetting(select, action, preference) {
     if(!active||select.disabled)return;
     if(pendingSettings.has(select)){select.value=pendingSettings.get(select).value;return}
     const token={value:select.value};
@@ -305,13 +312,15 @@ export function mountVideoView(root, player, options) {
     select.setAttribute('aria-busy','true');
     const chosen=select.value;
     clearStatus();
-    const current=()=>active&&epoch===mediaEpoch&&revision===player.sourceRevision&&pendingSettings.get(select)===token;
+    const currentSource=()=>active&&epoch===mediaEpoch&&revision===player.sourceRevision;
+    const current=()=>currentSource()&&pendingSettings.get(select)===token;
     const done=error=>{
       if(!current())return;
       pendingSettings.delete(select);
       select.removeAttribute('aria-disabled');
       select.removeAttribute('aria-busy');
       if(error!==undefined)report(error);
+      else notifyPreference(preference,currentSource);
       requestRefresh();
       if(!menu.hidden)populateMenu()
     };
@@ -815,11 +824,11 @@ export function mountVideoView(root, player, options) {
     if(event.pointerType==='touch'||(!event.pointerType&&window.performance.now()-lastTouchEnd<650))return;
     run(togglePlayback);
   });
-  listen(mute, 'click', () => {if(state?.muted!=null)run(() => player.setMuted(!state.muted));});
+  listen(mute, 'click', () => {if(state?.muted!=null)run(() => player.setMuted(!state.muted),{preference:'muted'});});
   listen(volume, 'input', () => {
     volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
     setAttribute(volume,'aria-valuetext',Math.round(Number(volume.value)*100)+'%');
-    if(state?.volume!=null)run(() => player.setVolume(Number(volume.value)));
+    if(state?.volume!=null)run(() => player.setVolume(Number(volume.value)),{preference:'volume'});
   });
   listen(fullscreen, 'click', () => run(toggleFullscreen));
   listen(settings, 'click', () => {
@@ -832,10 +841,10 @@ export function mountVideoView(root, player, options) {
       if (target >= bounds.start && target < bounds.end) run(() => player.seek(target));
     }
   });
-  listen(rate,'change',()=>updateSetting(rate,value=>player.setPlaybackRate(Number(value))));
-  listen(quality,'change',()=>updateSetting(quality,value=>player.setQuality(value)));
-  listen(audio,'change',()=>updateSetting(audio,value=>player.setAudioTrack(value)));
-  listen(captions,'change',()=>updateSetting(captions,value=>player.setTextTrack(value || null)));
+  listen(rate,'change',()=>updateSetting(rate,value=>player.setPlaybackRate(Number(value)),'playbackRate'));
+  listen(quality,'change',()=>updateSetting(quality,value=>player.setQuality(value),'quality'));
+  listen(audio,'change',()=>updateSetting(audio,value=>player.setAudioTrack(value),'audio'));
+  listen(captions,'change',()=>updateSetting(captions,value=>player.setTextTrack(value || null),'text'));
   listen(pip, 'click', () => run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture()));
   listen(goLive,'click',()=>{if(state?.live===true&&bounds)run(()=>player.goLive())});
   listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });
@@ -873,16 +882,16 @@ export function mountVideoView(root, player, options) {
   listen(root, 'keydown', event => {
     if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); closeMenu(true); return; }
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target!==root) return;
-    let action;
+    let action,preference;
     switch (event.key.toLowerCase()) {
       case ' ': case 'k': action = togglePlayback; break;
-      case 'm': if (c.mute&&state?.muted!=null) action = () => player.setMuted(!state.muted); break;
+      case 'm': if (c.mute&&state?.muted!=null) {action = () => player.setMuted(!state.muted);preference='muted'} break;
       case 'f': if (c.fullscreen) action = toggleFullscreen; break;
       case 'arrowleft': case 'arrowright':
         if (bounds && c.seek) action = () => player.seek(clamp((state?.currentTime ?? bounds.start) + (event.key === 'ArrowLeft' ? -5 : 5), bounds.start, bounds.end));
         break;
     }
-    if (action) { event.preventDefault(); showControls(); run(action); }
+    if (action) { event.preventDefault(); showControls(); run(action,{preference}); }
   });
 
   try {

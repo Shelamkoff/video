@@ -1,6 +1,7 @@
 import type { VideoThumbnails } from './thumbnails.js';
 import type { VideoChapter } from './chapters.js';
 import type { VideoPlayer } from './index.js';
+import type { VideoPreferenceField } from './preferences.js';
 export interface VideoMetadata {
   readonly chapters?: readonly VideoChapter[];
   /** Optional image index, preferred over a second video preview. */
@@ -19,6 +20,8 @@ export interface VideoViewOptions extends VideoMetadata {
   readonly onNext?: () => void | Promise<void>;
   /** Optional content-start route, e.g. pre-roll coordination. Pause remains native. */
   readonly onPlay?: () => void | Promise<void>;
+  /** After an acknowledged user setting command on the current media generation. */
+  readonly onPreferenceChanged?: (field: VideoPreferenceField) => void | Promise<void>;
   /** Discover native chapter cues when explicit chapters are omitted (default true). */
   readonly autoChapters?: boolean;
   /** Optional exact language tag for native chapter selection. */

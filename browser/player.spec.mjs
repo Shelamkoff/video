@@ -647,3 +647,53 @@ test('episode countdown can be cancelled, replayed and explicitly advanced witho
   await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
   await expect(page.locator('#demo-error')).toBeHidden();
 });
+
+
+test('view reports only acknowledged user preference changes, including keyboard mute',async({page})=>{
+  await page.goto('/browser/streaming.html');
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.id='preferences-test';root.append(video);document.body.append(root);
+    let muted=false,fail=true,emit;
+    const fields=[];
+    const player=createVideoPlayer({
+      getState:()=>({paused:true,ended:false,currentTime:0,duration:12,muted,volume:1,playbackRate:1}),
+      subscribe(fn){emit=fn;return()=>{}},play(){},pause(){},
+      setMuted(value){if(fail)throw Error('Mute rejected');muted=value;emit()}
+    });
+    const view=mountVideoView(root,player,{video,onPreferenceChanged:field=>fields.push(field)});
+    window.preferenceTest={player,view,fields,enable(){fail=false}};
+  });
+  const root=page.locator('#preferences-test'),mute=root.getByRole('button',{name:'Mute',exact:true});
+  await expect(mute).toBeEnabled();await mute.click();
+  await expect(root.locator('[data-vp=status]')).toHaveText('Mute rejected');
+  expect(await page.evaluate(()=>window.preferenceTest.fields)).toEqual([]);
+  await page.evaluate(()=>window.preferenceTest.enable());
+  await mute.click();
+  await expect.poll(()=>page.evaluate(()=>window.preferenceTest.fields)).toEqual(['muted']);
+  await expect(root.getByRole('button',{name:'Unmute',exact:true})).toBeVisible();
+  await root.focus();await page.keyboard.press('m');
+  await expect.poll(()=>page.evaluate(()=>window.preferenceTest.fields)).toEqual(['muted','muted']);
+  await page.evaluate(()=>{window.preferenceTest.view.destroy();window.preferenceTest.player.destroy()});
+});
+
+test('series demo captures viewer speed and restores it before the next playback session',async({page})=>{
+  test.setTimeout(60000);
+  await page.goto('/extensions.html');
+  const content=page.locator('#media'),root=page.locator('#player');
+  await root.getByRole('button',{name:'Settings'}).click();
+  await root.getByRole('combobox',{name:'Playback speed'}).selectOption('1.5');
+  await expect.poll(()=>content.evaluate(el=>el.playbackRate)).toBe(1.5);
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('video.preferences.v1:'+JSON.stringify('demo-viewer'))||'null')?.playbackRate)).toBe(1.5);
+  await page.reload();
+  const play=root.locator('[data-vp=play]'),ad=page.locator('#advertisement');
+  await expect(play).toBeEnabled();await play.click();
+  await expect(ad).toBeVisible({timeout:15000});
+  expect(await content.evaluate(el=>el.paused)).toBe(true);
+  await expect.poll(()=>content.evaluate(el=>el.playbackRate)).toBe(1.5);
+  const skip=page.getByRole('button',{name:'Skip ad',exact:true});
+  await expect(skip).toBeEnabled({timeout:15000});await skip.click();
+  await expect(ad).toBeHidden();await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
+  await expect(page.locator('#demo-error')).toBeHidden();
+});

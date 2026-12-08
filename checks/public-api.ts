@@ -167,3 +167,5 @@ const savedSettings:ViewerPreferences=viewerPreferences.update({volume:.5,text:f
 await viewerPreferences.capture(sourcePlayer,{fields:['audio','text']});
 const appliedSettings:PreferenceApplyResult=await viewerPreferences.apply(sourcePlayer,{blocked:()=>adController.getState().busy});
 viewerPreferences.clear();
+
+const persistentView:VideoViewOptions={video,async onPreferenceChanged(field){await viewerPreferences.capture(sourcePlayer,{fields:[field]})}};
