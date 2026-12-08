@@ -275,7 +275,7 @@ Setup must return undefined (as enforced by the TypeScript contract). Plugin met
 | `getAudioTracks()`, `setAudioTrack(id)` | Enumerate and select an audio track by id; native when exposed, HLS.js, recent Shaka SDKs, Vimeo when exposed. |
 | `getTextTracks()`, `setTextTrack(id)` | Enumerate captions/subtitles and select an id from the current list, or pass null to disable them; native, Vimeo, HLS.js (manifest subtitles), Shaka. |
 | `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo (subject to availability) and HLS.js. |
-| `getTimeline()` | Frozen buffered and seekable time ranges in seconds; native and Vimeo. |
+| `getTimeline()` | Frozen, sorted, disjoint buffered and seekable time ranges in seconds. Overlapping or touching ranges are merged; invalid ranges reject. Native, HLS.js, Shaka and Vimeo. |
 | `getDisplayState()` | Observed fullscreen and picture-in-picture status; unknown values are null. |
 | `requestFullscreen()`, `exitFullscreen()` | Request or exit fullscreen when supported. |
 | `requestPictureInPicture()`, `exitPictureInPicture()` | Request or exit picture-in-picture when supported. |

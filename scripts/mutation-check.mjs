@@ -272,6 +272,55 @@ const mutants=[
     "ensureSyncCleanup(cleanup(),\"Plugin cleanup\")",
     "cleanup()",
     "test/plugins.test.js"
+  ],
+  [
+    "native source transition isolation",
+    "src/native.js",
+    "    if(video.currentSrc===requestedSrc&&video.readyState>=1)",
+    "    if(video.readyState>=1)",
+    "test/providers.test.js"
+  ],
+  [
+    "auto-advance pending read detachment",
+    "src/plugins/auto-advance.js",
+    "          readToken = null;\n          armed = false;\n        }\n        selection = state;",
+    "          armed = false;\n        }\n        selection = state;",
+    "test/auto-advance.test.js"
+  ],
+  [
+    "auto-advance loading guard",
+    "src/plugins/auto-advance.js",
+    "if (state.loading === true || state.live === true)",
+    "if (state.live === true)",
+    "test/auto-advance.test.js"
+  ],
+  [
+    "auto-advance paused and seeking guard",
+    "src/plugins/auto-advance.js",
+    "state.ended === false && state.paused !== true && state.seeking !== true",
+    "state.ended === false",
+    "test/auto-advance.test.js"
+  ],
+  [
+    "timeline range merging",
+    "src/index.js",
+    "if(previous&&range[0]<=previous[1])",
+    "if(false&&previous&&range[0]<=previous[1])",
+    "test/media-features.test.js"
+  ],
+  [
+    "timeline finite boundaries",
+    "src/index.js",
+    "!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<start",
+    "start<0||end<start",
+    "test/media-features.test.js"
+  ],
+  [
+    "display boolean normalization",
+    "src/index.js",
+    "fullscreen:observedBoolean(state.fullscreen),pictureInPicture:observedBoolean(state.pictureInPicture)",
+    "fullscreen:state.fullscreen,pictureInPicture:state.pictureInPicture",
+    "test/media-features.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

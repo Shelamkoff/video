@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createVideoPlayer, UnsupportedOperationError } from '../src/index.js';
 import { createNativeProvider } from '../src/native.js';
@@ -45,4 +46,30 @@ test('native display capabilities honor explicit browser permissions',async()=>{
   const video={ownerDocument:document,requestFullscreen(){throw Error('disabled')},requestPictureInPicture(){throw Error('disabled')}};
   const provider=createNativeProvider(video);
   if(provider.requestFullscreen!==undefined||provider.requestPictureInPicture!==undefined)throw Error('Disabled display capability exposed');
+});
+
+test("timeline snapshots normalize unsorted overlapping ranges without filling gaps or mutating input",async()=>{
+  const buffered=[[40,45],[8,12],[0,8],[5,10],[25,25],[42,50]];
+  const seekable=[[90,110],[20,60],[55,70]];
+  const p=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},getTimeline:()=>({buffered,seekable})});
+  const result=await p.getTimeline();
+  assert.deepEqual(result,{buffered:[[0,12],[40,50]],seekable:[[20,70],[90,110]]});
+  assert.deepEqual(buffered,[[40,45],[8,12],[0,8],[5,10],[25,25],[42,50]]);
+  assert.ok(Object.isFrozen(result)&&Object.isFrozen(result.seekable)&&Object.isFrozen(result.seekable[0]));
+  buffered[0][0]=42;assert.deepEqual(result.buffered,[[0,12],[40,50]]);
+  p.destroy();
+});
+
+test("timeline rejects malformed and nonfinite ranges before exposing them",async()=>{
+  for(const range of [[-1,2],[5,4],[0,Infinity],[NaN,2],["1",2],[1],[1,2,3],null]){
+    const p=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},getTimeline:()=>({buffered:[range],seekable:[]})});
+    await assert.rejects(p.getTimeline(),error=>error instanceof RangeError||error instanceof TypeError);
+    p.destroy();
+  }
+});
+
+test("display snapshots use null for unknown or nonboolean SDK observations",async()=>{
+  const p=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},getDisplayState:()=>({fullscreen:"false",pictureInPicture:undefined})});
+  assert.deepEqual(await p.getDisplayState(),{fullscreen:null,pictureInPicture:null});
+  p.destroy();
 });

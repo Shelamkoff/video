@@ -41,6 +41,7 @@ export interface VideoQuality {
   readonly active: boolean;
 }
 export type TimeRange = readonly [start: number, end: number];
+/** Controller snapshots contain sorted, disjoint, finite, nonnegative ranges. */
 export interface VideoTimeline {
   readonly buffered: readonly TimeRange[];
   readonly seekable: readonly TimeRange[];

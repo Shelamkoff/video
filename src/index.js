@@ -13,6 +13,25 @@ function observedNumber(value,min,max=Infinity,allowInfinity=false){
 }
 function observedBoolean(value){return typeof value==="boolean"?value:null}
 
+function normalizeRanges(ranges){
+  if(!Array.isArray(ranges))throw new TypeError("Timeline ranges must be arrays");
+  const ordered=[];
+  for(const range of ranges){
+    if(!Array.isArray(range)||range.length!==2)throw new TypeError("Expected a time range pair");
+    const [start,end]=range;
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<start)throw new RangeError("Invalid timeline range");
+    if(start!==end)ordered.push([start,end]);
+  }
+  ordered.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const normalized=[];
+  for(const range of ordered){
+    const previous=normalized.at(-1);
+    if(previous&&range[0]<=previous[1])previous[1]=Math.max(previous[1],range[1]);
+    else normalized.push(range);
+  }
+  return Object.freeze(normalized.map(range=>Object.freeze(range)));
+}
+
 function ensureSyncCleanup(result, name){
   if(result&&typeof result.then==="function"){
     // Consume a foreign rejection before reporting the unsupported contract.
@@ -134,12 +153,13 @@ export function createVideoPlayer(provider) {
     },
     async getTimeline(){
       const timeline=await invoke("getTimeline");
-      const copy=ranges=>Object.freeze(ranges.map(([start,end])=>Object.freeze([start,end])));
-      return Object.freeze({buffered:copy(timeline.buffered),seekable:copy(timeline.seekable)});
+      if(!timeline||typeof timeline!=="object")throw new TypeError("Provider must return a timeline object");
+      return Object.freeze({buffered:normalizeRanges(timeline.buffered),seekable:normalizeRanges(timeline.seekable)});
     },
     async getDisplayState(){
       const state=await invoke("getDisplayState");
-      return Object.freeze({fullscreen:state.fullscreen,pictureInPicture:state.pictureInPicture});
+      if(!state||typeof state!=="object")throw new TypeError("Provider must return a display state object");
+      return Object.freeze({fullscreen:observedBoolean(state.fullscreen),pictureInPicture:observedBoolean(state.pictureInPicture)});
     },
     requestFullscreen:()=>invoke("requestFullscreen"),
     exitFullscreen:()=>invoke("exitFullscreen"),
