@@ -26,3 +26,45 @@ test("HLS: manual quality and ABR auto use the engine's next-level selection", a
 test("HLS: stale quality id cannot select a different stream after level removal", async()=>{const {hls,video}=fixture();const p=createVideoPlayer(createHlsProvider(video,hls));const q=await p.getQualities();hls.levels.shift();await rejects(()=>p.setQuality(q[1].id),RangeError);await p.setQuality(q[2].id);equal(hls.manualLevel,0);p.destroy()});
 
 test("HLS: invalidates state on both media and engine events, then releases both subscriptions", async()=>{const {hls,video}=fixture();const p=createVideoPlayer(createHlsProvider(video,hls));let count=0;p.subscribe(()=>count++);video.emit("timeupdate");hls.emit("hlsManifestParsed");equal(count,2);p.destroy();video.emit("timeupdate");hls.emit("hlsLevelSwitched");equal(count,2);equal(hls.levels.length,2)});
+
+test("HLS: empty manifest observations are safe and quality selection rejects missing ids",async()=>{
+  const {hls,video}=fixture();hls.levels=null;
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  const values=await p.getQualities();
+  equal(values.length,1);equal(values[0].id,"auto");
+  await rejects(()=>p.setQuality("missing"),RangeError);
+  hls.levels=[{height:480,bitrate:1000000}];
+  equal((await p.getQualities())[1].label,"480p · 1 Mbps");
+  p.destroy();
+});
+
+test("HLS: manifest subtitles are selected through the streaming engine, not by guessing native track indices",async()=>{
+  const {hls,video}=fixture();
+  hls.subtitleTracks=[{name:"English",lang:"en"},{name:"French captions",lang:"fr",characteristics:"public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound"}];
+  hls.subtitleTrack=-1;
+  hls.subtitleDisplay=false;
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  const tracks=await p.getTextTracks();
+  equal(tracks.length,2);equal(tracks[0].language,"en");equal(tracks[1].kind,"captions");
+  await p.setTextTrack(tracks[1].id);
+  equal(hls.subtitleTrack,1);equal(hls.subtitleDisplay,true);
+  equal((await p.getTextTracks())[1].active,true);
+  await p.setTextTrack(null);
+  equal(hls.subtitleTrack,-1);equal(hls.subtitleDisplay,false);
+  hls.subtitleTracks.shift();
+  await rejects(()=>p.setTextTrack(tracks[0].id),RangeError);
+  p.destroy();
+});
+
+test("HLS: subtitle updates invalidate observations and old source subtitle ids cannot be reused",async()=>{
+  const {hls,video}=fixture();
+  hls.subtitleTracks=[{name:"English",lang:"en"}];hls.subtitleTrack=-1;
+  hls.loadSource=()=>{};
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  const before=await p.getTextTracks();
+  let count=0;p.subscribe(()=>count++);
+  hls.emit("hlsSubtitleTracksUpdated");hls.emit("hlsSubtitleTrackSwitch");equal(count,2);
+  await p.loadSource({kind:"hls",src:"https://cdn.example/next.m3u8"});
+  await rejects(()=>p.setTextTrack(before[0].id),RangeError);
+  p.destroy();hls.emit("hlsSubtitleTrackSwitch");equal(count,2);
+});

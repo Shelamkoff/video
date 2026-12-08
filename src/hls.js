@@ -2,7 +2,7 @@ import { requireSourceKind, requireMediaUrl } from './source.js';
 import { createNativeProvider } from './native.js';
 import { subscribeEvents } from './media-events.js';
 
-const hlsEvents = ["hlsManifestParsed","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsAudioTracksUpdated","hlsAudioTrackSwitching","hlsAudioTrackSwitched","hlsError"];
+const hlsEvents = ["hlsManifestParsed","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsAudioTracksUpdated","hlsAudioTrackSwitching","hlsAudioTrackSwitched","hlsSubtitleTracksUpdated","hlsSubtitleTracksCleared","hlsSubtitleTrackSwitch","hlsError"];
 
 export function createHlsProvider(video,hls,options){
   const native=createNativeProvider(video,options);
@@ -10,6 +10,12 @@ export function createHlsProvider(video,hls,options){
   let nextId=0;
   let audioIds=new WeakMap();
   let nextAudioId=0;
+  let subtitleIds=new WeakMap();
+  let nextSubtitleId=0;
+  const subtitleId=track=>{
+    if(!subtitleIds.has(track))subtitleIds.set(track,'hls-text-'+(++nextSubtitleId));
+    return subtitleIds.get(track);
+  };
   const audioId=track=>{
     if(!audioIds.has(track))audioIds.set(track,'hls-audio-'+(++nextAudioId));
     return audioIds.get(track);
@@ -25,9 +31,10 @@ export function createHlsProvider(video,hls,options){
     ...(typeof hls.loadSource==="function"?{
       loadSource(source){
         const src=requireMediaUrl(requireSourceKind(source,"hls"),false);
-        hls.loadSource(src);
         ids=new WeakMap();
         audioIds=new WeakMap();
+        subtitleIds=new WeakMap();
+        hls.loadSource(src);
       }
     }:{}),
     ...(Array.isArray(hls.audioTracks)&&typeof hls.audioTrack==="number"?{
@@ -38,6 +45,31 @@ export function createHlsProvider(video,hls,options){
         const index=hls.audioTracks.findIndex(track=>audioId(track)===id);
         if(index<0)throw new RangeError("Unknown HLS audio track");
         hls.audioTrack=index;
+      }
+    }:{}),
+    ...(Array.isArray(hls.subtitleTracks)&&typeof hls.subtitleTrack==="number"?{
+      getTextTracks(){
+        const external=hls.subtitleTracks;
+        // A manifest without selectable external subtitles can still expose
+        // native in-band captions. Do not list the same HLS track twice.
+        if(!external.length)return native.getTextTracks?.()??[];
+        return external.map((track,index)=>({
+          id:subtitleId(track),label:track.name||track.lang||"Subtitles",language:track.lang||"",
+          kind:typeof track.characteristics==="string"&&track.characteristics.includes("public.accessibility.transcribes-spoken-dialog")?"captions":"subtitles",
+          active:hls.subtitleTrack===index&&hls.subtitleDisplay!==false
+        }));
+      },
+      setTextTrack(id){
+        const external=hls.subtitleTracks;
+        if(!external.length){
+          if(native.setTextTrack)return native.setTextTrack(id);
+          if(id===null)return;
+          throw new RangeError("Unknown HLS subtitle track");
+        }
+        const index=id===null?-1:external.findIndex(track=>subtitleId(track)===id);
+        if(id!==null&&index<0)throw new RangeError("Unknown HLS subtitle track");
+        hls.subtitleTrack=index;
+        if(typeof hls.subtitleDisplay==="boolean")hls.subtitleDisplay=index>=0;
       }
     }:{}),
     subscribeErrors(listener){
@@ -56,7 +88,7 @@ export function createHlsProvider(video,hls,options){
       };
     },
     getQualities(){
-      const levels=hls.levels;
+      const levels=hls.levels??[];
       return [
         {id:"auto",label:"Auto",active:hls.manualLevel===-1},
         ...levels.map((level,index)=>{
@@ -68,7 +100,7 @@ export function createHlsProvider(video,hls,options){
     },
     setQuality(id){
       if(id==="auto"){hls.nextLevel=-1;return}
-      const index=hls.levels.findIndex(level=>getId(level)===id);
+      const index=(hls.levels??[]).findIndex(level=>getId(level)===id);
       if(index<0)throw new RangeError("Unknown HLS quality");
       hls.nextLevel=index;
     },
