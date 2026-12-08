@@ -157,20 +157,56 @@ export function createHlsSourceFactory(Hls, config) {
   };
 }
 
+/**
+ * Only use for an owned SDK whose terminal disposal interrupts its work.
+ * The caller still awaits disposal before releasing the element reservation.
+ */
+async function abortableOpeningStep(action,signal) {
+  throwIfAborted(signal);
+  if(!signal)return await action();
+  let abort;
+  const cancelled=new Promise((_,reject)=>{
+    abort=()=>reject(signal.reason??new Error('Source opening aborted'));
+  });
+  signal.addEventListener('abort',abort,{once:true});
+  // Observe both outcomes even if the cancellation wins. A late rejected SDK
+  // promise must not become an unhandled rejection.
+  try{
+    const operation=Promise.resolve().then(()=>{throwIfAborted(signal);return action()});
+    if(signal.aborted)abort();
+    return await Promise.race([operation,cancelled]);
+  }finally{signal.removeEventListener('abort',abort)}
+}
+
 /** Instantiate a supplied Shaka constructor; configure DRM before loading. */
 export function createShakaSourceFactory(Player, configure) {
   return async ({video,fullscreenTarget,signal}) => {
     throwIfAborted(signal);
     if (!video) throw new TypeError('Shaka requires a video element');
     const engine=new Player();
+    let disposing;
+    const dispose=()=>disposing??=(Promise.resolve().then(()=>engine.destroy()));
     try {
-      await engine.attach(video);
+      await abortableOpeningStep(()=>engine.attach(video),signal);
       throwIfAborted(signal);
       if (configure) await configure(engine);
       throwIfAborted(signal);
-      return {provider:createShakaProvider(video,engine,{fullscreenTarget}),dispose:()=>engine.destroy()};
+      const provider=createShakaProvider(video,engine,{fullscreenTarget});
+      let initial=true;
+      return {
+        provider:{
+          ...provider,
+          async loadSource(source){
+            if(!initial)return await provider.loadSource(source);
+            initial=false;
+            await abortableOpeningStep(()=>provider.loadSource(source),signal);
+            throwIfAborted(signal);
+          }
+        },
+        dispose
+      };
     } catch(error) {
-      try { await engine.destroy(); } catch(cleanup) { throw new AggregateError([error,cleanup],'Shaka initialization failed'); }
+      try { await dispose(); } catch(cleanup) { throw new AggregateError([error,cleanup],'Shaka initialization failed'); }
       throw error;
     }
   };

@@ -517,6 +517,27 @@ const mutants=[
     "getPlaybackRates:()=>transitioning()?[]:player.getAvailablePlaybackRates()",
     "getPlaybackRates:()=>player.getAvailablePlaybackRates()",
     "test/providers.test.js"
+  ],
+  [
+    "Shaka attach abort boundary",
+    "src/browser.js",
+    "await abortableOpeningStep(()=>engine.attach(video),signal);",
+    "await engine.attach(video);",
+    "test/browser-source.test.js"
+  ],
+  [
+    "Shaka initial load abort boundary",
+    "src/browser.js",
+    "await abortableOpeningStep(()=>provider.loadSource(source),signal);",
+    "await provider.loadSource(source);",
+    "test/browser-source.test.js"
+  ],
+  [
+    "Shaka opening-only signal",
+    "src/browser.js",
+    "if(!initial)return await provider.loadSource(source);",
+    "if(false)return await provider.loadSource(source);",
+    "test/browser-source.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

@@ -207,3 +207,85 @@ test('session teardown refused during plugin setup keeps the controller, engine 
   assert.deepEqual(calls,['player','engine']);
   const reopened=await openVideoSource(source,options);await reopened.destroy();
 });
+
+test('aborting owned Shaka attachment starts disposal without awaiting a stalled attach',async()=>{
+  const controller=new AbortController(),video={},calls=[];
+  let settleAttach,settleDispose;
+  const attachGate=new Promise(resolve=>{settleAttach=resolve});
+  const disposeGate=new Promise(resolve=>{settleDispose=resolve});
+  class Player{
+    attach(){calls.push('attach');return attachGate}
+    load(){calls.push('load')}
+    destroy(){calls.push('destroy');return disposeGate}
+  }
+  const opts={video,signal:controller.signal,factories:{shaka:createShakaSourceFactory(Player)}};
+  const opening=openVideoSource('/stream.mpd',opts);
+  const rejected=assert.rejects(opening,{name:'AbortError'});
+  for(let i=0;i<16&&!calls.includes('attach');i++)await Promise.resolve();
+  assert.deepEqual(calls,['attach']);
+  controller.abort();
+  for(let i=0;i<24&&!calls.includes('destroy');i++)await Promise.resolve();
+  assert.deepEqual(calls,['attach','destroy']);
+  await assert.rejects(openVideoSource('/stream.mpd',{...opts,signal:undefined}),VideoSourceInUseError);
+  settleDispose();await rejected;
+  settleAttach();await Promise.resolve();
+  assert.deepEqual(calls,['attach','destroy']);
+  const reopened=await openVideoSource({kind:'custom',src:'next'},{video,factories:{custom:()=>fixture(()=>{})}});
+  await reopened.destroy();
+});
+
+test('aborting owned Shaka initial load disposes before releasing reservation and ignores late load rejection',async()=>{
+  const controller=new AbortController(),video={},calls=[];
+  let rejectLoad,settleDispose;
+  const loadGate=new Promise((_,reject)=>{rejectLoad=reject});
+  const disposeGate=new Promise(resolve=>{settleDispose=resolve});
+  class Player{
+    async attach(){calls.push('attach')}
+    load(){calls.push('load');return loadGate}
+    destroy(){calls.push('destroy');return disposeGate}
+  }
+  const opts={video,signal:controller.signal,factories:{shaka:createShakaSourceFactory(Player)}};
+  const opening=openVideoSource('/stream.mpd',opts);
+  const reason=Error('opening cancelled');
+  const rejected=assert.rejects(opening,error=>error===reason);
+  for(let i=0;i<32&&!calls.includes('load');i++)await Promise.resolve();
+  assert.deepEqual(calls,['attach','load']);
+  controller.abort(reason);
+  for(let i=0;i<32&&!calls.includes('destroy');i++)await Promise.resolve();
+  assert.deepEqual(calls,['attach','load','destroy']);
+  await assert.rejects(openVideoSource('/stream.mpd',{...opts,signal:undefined}),VideoSourceInUseError);
+  settleDispose();await rejected;
+  rejectLoad(Error('late SDK failure'));await Promise.resolve();
+  const next=await openVideoSource({kind:'custom',src:'next'},{video,factories:{custom:()=>fixture(()=>{})}});
+  await next.destroy();
+  assert.deepEqual(calls,['attach','load','destroy']);
+});
+
+test('aborting the opening signal after successful Shaka opening cannot cancel later source commands',async()=>{
+  const controller=new AbortController(),video={},calls=[];
+  class Player{
+    async attach(){calls.push('attach')}
+    async load(url){calls.push(url)}
+    async destroy(){calls.push('destroy')}
+  }
+  const session=await openVideoSource('/first.mpd',{video,signal:controller.signal,factories:{shaka:createShakaSourceFactory(Player)}});
+  controller.abort();
+  await session.player.loadSource({kind:'shaka',src:'/second.mpd'});
+  assert.deepEqual(calls,['attach','/first.mpd','/second.mpd']);
+  await session.destroy();
+  assert.deepEqual(calls,['attach','/first.mpd','/second.mpd','destroy']);
+});
+
+test('custom factory cancellation remains cooperative until the factory settles and releases resources',async()=>{
+  const video={},controller=new AbortController(),log=[];
+  let complete;
+  const gate=new Promise(resolve=>{complete=resolve});
+  const opts={video,signal:controller.signal,factories:{custom:async()=>{await gate;return fixture(()=>log.push('load'),log)}}};
+  const opening=openVideoSource({kind:'custom',src:'a'},opts);
+  const rejected=assert.rejects(opening,{name:'AbortError'});
+  controller.abort();
+  await assert.rejects(openVideoSource({kind:'custom',src:'b'},{...opts,signal:undefined}),VideoSourceInUseError);
+  assert.deepEqual(log,[]);
+  complete();await rejected;
+  assert.deepEqual(log,['player','engine']);
+});

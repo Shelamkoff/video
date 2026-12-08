@@ -21,6 +21,7 @@ export interface OpenVideoSourceOptions {
   readonly fullscreenTarget?: HTMLElement;
   readonly baseURL?: string;
   readonly factories?: Readonly<Record<string, VideoSourceFactory>>;
+  /** Cooperative opening cancellation. The owned Shaka factory interrupts initial attach/load and awaits disposal. */
   readonly signal?: AbortSignal;
 }
 export interface VideoSourceSession {
