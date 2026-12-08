@@ -75,6 +75,10 @@
     "./plugins/analytics": {
       "types": "./types/plugins/analytics.d.ts",
       "import": "./src/plugins/analytics.js"
+    },
+    "./cast": {
+      "types": "./types/cast.d.ts",
+      "import": "./src/cast.js"
     }
   },
   "files": [

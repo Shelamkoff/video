@@ -1,0 +1,124 @@
+import {requireSourceKind} from './source.js';
+
+function finite(value,min=0,max=Infinity){
+  return Number.isFinite(value)&&value>=min&&value<=max?value:null;
+}
+
+const mimeTypes=Object.freeze({
+  mp4:'video/mp4',m4v:'video/mp4',webm:'video/webm',ogv:'video/ogg',
+  m3u8:'application/vnd.apple.mpegurl',mpd:'application/dash+xml'
+});
+
+function inferType(url){
+  const extension=/\.([^.\/]+)$/.exec(new URL(url).pathname)?.[1]?.toLowerCase();
+  return Object.hasOwn(mimeTypes,extension)?mimeTypes[extension]:null;
+}
+
+function sourceUrl(source){
+  const value=requireSourceKind(source,'cast');
+  const url=new URL(value);
+  if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new TypeError('Cast requires an absolute HTTP(S) media URL without credentials');
+  // Preserve the caller's signed URL verbatim after validation.
+  return value;
+}
+
+/**
+ * A borrowed, active Google CastSession. The application owns the sender
+ * framework, receiver selection, consent, session switching and termination.
+ */
+export function createCastProvider(session,mediaApi,{contentType=inferType,pollInterval=250}={}){
+  if(typeof contentType!=='function')throw new TypeError('Expected a media content type resolver');
+  if(!Number.isFinite(pollInterval)||pollInterval<100||pollInterval>60000)throw new RangeError('pollInterval must be 100–60000 ms');
+  for(const name of ['getMediaSession','getVolume','isMute','loadMedia','setVolume','setMute'])if(typeof session?.[name]!=='function')throw new TypeError('Cast session must implement '+name+'()');
+  for(const name of ['MediaInfo','LoadRequest','PlayRequest','PauseRequest','SeekRequest'])if(typeof mediaApi?.[name]!=='function')throw new TypeError('Cast media SDK must expose '+name);
+  let destroyed=false,loading=false,timer,previous;
+  const listeners=new Set();
+  function assertActive(){
+    if(destroyed)throw new Error('Cast provider has been destroyed');
+  }
+  function isConnected(){
+    const state=session.getSessionState?.();
+    return state===undefined||state==='SESSION_STARTED'||state==='SESSION_RESUMED';
+  }
+  function getMedia(){
+    return isConnected()?session.getMediaSession():null;
+  }
+  function currentMedia(){
+    assertActive();
+    const media=getMedia();
+    if(!media)throw new Error('No active Cast media session');
+    return media;
+  }
+  function getState(){
+    assertActive();
+    const connected=isConnected();
+    const media=connected?session.getMediaSession():null;
+    const status=media?.playerState;
+    const ended=status==='IDLE'&&media?.idleReason==='FINISHED';
+    const duration=media?.media?.streamType==='LIVE'?Infinity:finite(media?.media?.duration);
+    const muted=connected?session.isMute():null;
+    return {
+      currentTime:media?finite(media.getEstimatedTime()):null,duration,
+      paused:status==='PLAYING'||status==='BUFFERING'?false:status==='PAUSED'||status==='IDLE'?true:null,
+      ended:media?ended:null,seeking:null,
+      volume:connected?finite(session.getVolume(),0,1):null,
+      muted:typeof muted==='boolean'?muted:null,
+      playbackRate:finite(media?.playbackRate,Number.MIN_VALUE),
+      buffering:media?status==='BUFFERING':null,loading
+    };
+  }
+  function command(name,request){
+    return new Promise((resolve,reject)=>{
+      const media=currentMedia();
+      // The receiver acknowledges explicit commands. Never infer success from
+      // optimistic local mutations or toggle a potentially stale paused state.
+      media[name](request,()=>resolve(),reject);
+    });
+  }
+  function poll(){
+    if(destroyed)return;
+    let state;
+    try{state=getState()}catch{previous=undefined;return}
+    const changed=!previous||Object.keys(state).some(key=>!Object.is(state[key],previous[key]));
+    previous=state;
+    if(changed)for(const listener of [...listeners])if(listeners.has(listener))listener();
+  }
+  function stop(){
+    if(timer!==undefined){clearInterval(timer);timer=undefined}
+    previous=undefined;
+  }
+  return {
+    getState,
+    subscribe(listener){
+      assertActive();
+      const subscription=()=>listener();
+      listeners.add(subscription);
+      if(timer===undefined){
+        try{timer=setInterval(poll,pollInterval)}catch(error){listeners.delete(subscription);throw error}
+      }
+      return()=>{listeners.delete(subscription);if(!listeners.size)stop()};
+    },
+    async loadSource(source){
+      assertActive();
+      if(!isConnected())throw new Error('No active Cast session');
+      const url=sourceUrl(source);
+      const mime=contentType(url);
+      if(typeof mime!=='string'||!mime.trim()||/[\r\n]/.test(mime))throw new TypeError('Cast requires a known media content type');
+      const request=new mediaApi.LoadRequest(new mediaApi.MediaInfo(url,mime));
+      request.autoplay=false;
+      loading=true;
+      try{await session.loadMedia(request)}
+      finally{loading=false;previous=undefined}
+    },
+    play(){return command('play',new mediaApi.PlayRequest())},
+    pause(){return command('pause',new mediaApi.PauseRequest())},
+    seek(seconds){
+      const request=new mediaApi.SeekRequest();
+      request.currentTime=seconds;
+      return command('seek',request);
+    },
+    async setVolume(value){assertActive();if(!isConnected())throw new Error('No active Cast session');await session.setVolume(value)},
+    async setMuted(value){assertActive();if(!isConnected())throw new Error('No active Cast session');await session.setMute(value)},
+    destroy(){if(destroyed)return;destroyed=true;listeners.clear();stop()}
+  };
+}

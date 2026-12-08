@@ -187,6 +187,23 @@ Use `createRemotePlayback(video)` from `@shelamkoff/video/remote-playback` for t
 
 For the optional view button, install `player.use(createRemotePlaybackPlugin(video, view.slots.trailing))`. The plugin borrows the video and view slot and cleans up its own button and listeners. This is browser-managed routing, not a Google Cast Sender/Receiver SDK integration.
 
+### Google Cast SDK
+
+For a sender application with an already connected [Google Cast session](https://developers.google.com/cast/docs/web_sender/integrate), wrap the borrowed session and official media SDK:
+
+```js
+import { createVideoPlayer } from '@shelamkoff/video';
+import { createCastProvider } from '@shelamkoff/video/cast';
+
+const session = cast.framework.CastContext.getInstance().getCurrentSession();
+if (!session) throw new Error('Select a receiver first');
+const player = createVideoPlayer(createCastProvider(session, chrome.cast.media));
+await player.loadSource({kind: 'cast', src: 'https://cdn.example/movie.mp4'});
+await player.play();
+```
+
+The provider issues acknowledged play, pause and seek requests; volume/mute refer to the receiver. It observes estimated media time and receiver state without network status polling. Unknown values remain null. Source loads accept absolute HTTP(S) media URLs, infer content type from common extensions or use the supplied `contentType(url)` callback, and request autoplay off. The media must be reachable and supported by the receiver. The application still owns SDK loading, receiver discovery/selection, session transfer and termination; provider destruction only stops its local observations. No automatic transfer from local playback or real-device compatibility is guaranteed.
+
 ## Chapters
 
 `createVideoChapters(items)` from `@shelamkoff/video/chapters` returns sorted immutable chapter intervals and `at(seconds)` for a media-time lookup. Each entry has a nonnegative finite `start`, a nonempty `title`, and an optional exclusive `end`. Intervals must not overlap; without an explicit end a chapter extends to the next start (or Infinity for the last entry). Lookup returns null in gaps. Supply the same entries as `chapters` in the view options or `view.setMetadata({ title, chapters })` to show chapter markers, chapter names in seek previews and a chapter selector. The view resets chapters when new metadata omits them. Chapter metadata comes from the application; automatic manifest/WebVTT chapter ingestion is not implemented.
