@@ -468,6 +468,27 @@ const mutants=[
     "if (player.sourceRevision !== previousSourceRevision) currentIndex = null;",
     "currentIndex = null;",
     "test/playlist.test.js"
+  ],
+  [
+    "factory initial source adoption",
+    "src/browser.js",
+    "if(owned.initialSourceAccepted!==true)await player.loadSource(source);",
+    "await player.loadSource(source);",
+    "test/browser-source.test.js"
+  ],
+  [
+    "factory adoption flag validation",
+    "src/browser.js",
+    "if(owned.initialSourceAccepted!==undefined&&typeof owned.initialSourceAccepted!=='boolean')",
+    "if(false)",
+    "test/browser-source.test.js"
+  ],
+  [
+    "YouTube readiness error race",
+    "src/embeds.js",
+    "if(initialError)throw initialError;",
+    "if(false)throw initialError;",
+    "test/embeds.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

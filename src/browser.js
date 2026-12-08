@@ -86,8 +86,11 @@ export async function openVideoSource(input, { video, fullscreenTarget, baseURL,
       throw new TypeError('Invalid source factory result');
     }
     player = createVideoPlayer(owned.provider);
+    if(owned.initialSourceAccepted!==undefined&&typeof owned.initialSourceAccepted!=='boolean')throw new TypeError('Invalid initialSourceAccepted flag');
     throwIfAborted(signal);
-    await player.loadSource(source);
+    // Some SDK constructors have already accepted this exact initial source.
+    // Adopt it instead of cueing or loading the same media a second time.
+    if(owned.initialSourceAccepted!==true)await player.loadSource(source);
     throwIfAborted(signal);
   } catch (error) {
     const failures = [error];

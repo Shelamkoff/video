@@ -56,12 +56,13 @@ async function failOpening(error,engine,wrapper,clear) {
 export function createYouTubeSourceFactory(Player,{container,width=640,height=360,timeoutMs=15000,pollInterval=250}={}) {
   validateOptions(container,timeoutMs);
   if(!Number.isFinite(width)||width<200||!Number.isFinite(height)||height<200)throw new RangeError('YouTube viewport must be at least 200 × 200 pixels');
+  if(!Number.isFinite(pollInterval)||pollInterval<100||pollInterval>60000)throw new RangeError('pollInterval must be between 100 and 60000 ms');
   return async ({source,signal})=>{
     checkAbort(signal);
     const id=requireSourceKind(source,'youtube');
     if(!/^[A-Za-z0-9_-]{11}$/.test(id))throw new TypeError('Expected an 11-character YouTube video id');
     const {wrapper,target}=createMount(container);
-    let engine,ready=false,disposed=false;
+    let engine,ready=false,disposed=false,initialError=null;
     const errors=new Set();
     let resolveReady,rejectReady;
     const readiness=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject});
@@ -79,16 +80,18 @@ export function createYouTubeSourceFactory(Player,{container,width=640,height=36
             if(disposed)return;
             const code=String(event?.data??'error');
             const error={provider:'youtube',code,message:'YouTube playback error ('+code+')',fatal:true};
-            if(!ready){rejectReady(new Error(error.message));return}
+            if(!ready){initialError??=new Error(error.message);rejectReady(initialError);return}
             for(const listener of [...errors])if(errors.has(listener))listener(error);
           }
         }
       });
       await waitUntilReady(readiness,signal,timeoutMs);
       checkAbort(signal);
+      if(initialError)throw initialError;
       ready=true;
       const provider=createYouTubeProvider(engine,{pollInterval});
       return {
+        initialSourceAccepted:true,
         provider:{
           ...provider,
           subscribeErrors(listener){
@@ -127,7 +130,7 @@ export function createVimeoSourceFactory(Player,{container,width=640,timeoutMs=1
       engine=new Player(target,{...options,width,autoplay:false,controls:true,responsive:true});
       await waitUntilReady(engine.ready(),signal,timeoutMs);
       checkAbort(signal);
-      return {provider:createVimeoProvider(engine),dispose:()=>disposeEmbed(engine,wrapper)};
+      return {initialSourceAccepted:true,provider:createVimeoProvider(engine),dispose:()=>disposeEmbed(engine,wrapper)};
     }catch(error){return failOpening(error,engine,wrapper)}
   };
 }

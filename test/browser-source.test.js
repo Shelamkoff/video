@@ -146,3 +146,27 @@ test('failed disposal releases reservation after the cleanup attempt and retains
   const next=await openVideoSource(source,{video,factories:{custom:()=>fixture(()=>{})}});
   await next.destroy();
 });
+
+test('factory may adopt its accepted initial source without invoking loadSource again',async()=>{
+  const calls=[],source={kind:'custom',src:'initial'};
+  const session=await openVideoSource(source,{factories:{custom:context=>({
+    ...fixture(request=>calls.push(request.src)),initialSourceAccepted:true
+  })}});
+  assert.deepEqual(calls,[]);
+  assert.equal(session.player.sourceRevision,0);
+  assert.deepEqual(session.source,source);
+  await session.player.loadSource({kind:'custom',src:'next'});
+  assert.deepEqual(calls,['next']);assert.equal(session.player.sourceRevision,1);
+  assert.deepEqual(session.source,source);
+  await session.destroy();
+});
+test('adoption is opt-in and malformed adoption flags trigger owned cleanup',async()=>{
+  const calls=[];
+  const source={kind:'custom',src:'initial'};
+  const session=await openVideoSource(source,{factories:{custom:()=>({...fixture(request=>calls.push(request.src)),initialSourceAccepted:false})}});
+  assert.deepEqual(calls,['initial']);assert.equal(session.player.sourceRevision,1);
+  await session.destroy();
+  const log=[];
+  await assert.rejects(openVideoSource(source,{factories:{custom:()=>({...fixture(()=>log.push('load'),log),initialSourceAccepted:'true'})}}),TypeError);
+  assert.deepEqual(log,['player','engine']);
+});

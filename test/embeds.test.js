@@ -25,7 +25,9 @@ test('YouTube factory uses official controls, waits for readiness, forwards erro
   }
   const session=await openVideoSource('https://youtu.be/'+id,{factories:{youtube:createYouTubeSourceFactory(Player,{container:root})}});
   assert.equal(config.playerVars.controls,1);assert.equal(config.playerVars.autoplay,0);assert.equal(config.playerVars.origin,'https://example.com');
-  assert.equal(cued,id);assert.equal(root.children.length,2);
+  assert.equal(config.videoId,id);assert.equal(cued,undefined);assert.equal(session.player.sourceRevision,0);assert.equal(root.children.length,2);
+  await session.player.loadSource({kind:'youtube',src:'abcdefghijk'});
+  assert.equal(cued,'abcdefghijk');assert.equal(session.player.sourceRevision,1);
   const errors=[];const off=session.player.subscribeErrors(error=>errors.push(error));
   config.events.onError({data:153});
   assert.deepEqual(errors,[{provider:'youtube',code:'153',message:'YouTube playback error (153)',fatal:true}]);
@@ -64,8 +66,10 @@ test('Vimeo factory preserves unlisted URL, waits for SDK and destroys its own i
   }
   const url='https://player.vimeo.com/video/123?h=abc';
   const session=await openVideoSource(url,{factories:{vimeo:createVimeoSourceFactory(Player,{container:root})}});
-  assert.deepEqual(calls,[url,'ready',url]);
-  await session.destroy();assert.deepEqual(calls,[url,'ready',url,'destroy']);
+  assert.deepEqual(calls,[url,'ready']);assert.equal(session.player.sourceRevision,0);
+  await session.player.loadSource({kind:'vimeo',src:'456'});
+  assert.deepEqual(calls,[url,'ready',456]);
+  await session.destroy();assert.deepEqual(calls,[url,'ready',456,'destroy']);
   assert.equal(root.children.length,0);
 });
 test('Vimeo readiness rejection cleans owned embed',async()=>{
@@ -73,4 +77,21 @@ test('Vimeo readiness rejection cleans owned embed',async()=>{
   class Player{async ready(){throw Error('denied')}async destroy(){destroyed++}}
   await assert.rejects(openVideoSource({kind:'vimeo',src:'123'},{factories:{vimeo:createVimeoSourceFactory(Player,{container:root})}}),/denied/);
   assert.equal(destroyed,1);assert.equal(root.children.length,0);
+});
+
+test('YouTube error immediately after onReady is still an initialization failure',async()=>{
+  const root=container();let destroyed=0,cued=0;
+  class Player{
+    constructor(target,{events}){events.onReady();events.onError({data:153})}
+    cueVideoById(){cued++}
+    destroy(){destroyed++}
+  }
+  await assert.rejects(openVideoSource({kind:'youtube',src:id},{factories:{youtube:createYouTubeSourceFactory(Player,{container:root})}}),/153/);
+  assert.equal(cued,0);assert.equal(destroyed,1);assert.equal(root.children.length,0);
+});
+test('invalid YouTube poll interval is rejected before creating a mount or SDK',()=>{
+  const root=container();let constructed=0;
+  class Player{constructor(){constructed++}}
+  assert.throws(()=>createYouTubeSourceFactory(Player,{container:root,pollInterval:99}),RangeError);
+  assert.equal(constructed,0);assert.equal(root.children.length,0);
 });

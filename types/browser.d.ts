@@ -11,6 +11,8 @@ export interface VideoSourceContext {
 }
 export interface VideoSourceResources {
   readonly provider: VideoProvider;
+  /** True only when the factory has already accepted context.source. Opening then skips loadSource; revision starts at zero. */
+  readonly initialSourceAccepted?: boolean;
   readonly dispose?: () => void | Promise<void>;
 }
 export type VideoSourceFactory = (context: VideoSourceContext) => VideoSourceResources | Promise<VideoSourceResources>;
@@ -23,6 +25,7 @@ export interface OpenVideoSourceOptions {
 }
 export interface VideoSourceSession {
   readonly player: VideoPlayer;
+  /** Initial source used to open this session, not a mutable playback observation. */
   readonly source: VideoSource;
   destroy(): Promise<void>;
 }
