@@ -132,3 +132,10 @@ const routedViewOptions: VideoViewOptions={video,onPlay:()=>adController.play()}
 import {createAdPlaylistCompletion} from '@shelamkoff/video/ads/playlist';
 const completeWithAds=createAdPlaylistCompletion(sourcePlayer,serial,()=>adController.play());
 const coordinatedAds=createAdController(sourcePlayer,{providers:[directAds],onContentEnded:completeWithAds});
+
+import {createImaAdProvider,type ImaSdkEvents,type ImaAdsLoader} from '@shelamkoff/video/ads/ima';
+declare const ima: ImaSdkEvents;
+declare const imaLoader: ImaAdsLoader<{adTagUrl:string}>;
+const imaProvider: AdProvider=createImaAdProvider(ima,imaLoader,{
+  createRequest:()=>({adTagUrl:'https://example.com/vast'}),getSize:()=>({width:640,height:360})
+});

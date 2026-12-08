@@ -195,7 +195,28 @@ Use `createLinearAdProvider(adVideo, {resolveAds})` from `@shelamkoff/video/ads/
 
 For coordinated episode advancement, use `createAdPlaylistCompletion(player, series, () => ads.play())` from `@shelamkoff/video/ads/playlist` as `onContentEnded` in the ad controller options. The handler runs after all post-roll requests have settled, including no-fill and provider failure. It selects the next item without starting it and invokes the ad-aware play command only if the expected source and selection revisions still match. This works with flat playlists, collections and series. Do not install the independent auto-advance plugin at the same time. The app must uninstall the advertising controller before destroying the catalog. Direct source changes invalidate old end callbacks; custom completion callbacks receive a scoped abort signal.
 
-No SDK, VAST parser, consent collection, verified tracking or server-side insertion is bundled by this initial controller. Only advertise content you are authorized to monetize; YouTube's ads remain under the official player.
+### Google IMA (linear VAST)
+
+```js
+import { createImaAdProvider } from '@shelamkoff/video/ads/ima';
+
+// The application owns the official SDK, an initialized AdDisplayContainer,
+// a dedicated AdsLoader, and consent/request settings.
+const imaProvider = createImaAdProvider(google.ima, adsLoader, {
+  createRequest: () => {
+    const request = new google.ima.AdsRequest();
+    request.adTagUrl = authorizedVastTag;
+    request.linearAdSlotWidth = 640;
+    request.linearAdSlotHeight = 360;
+    return request;
+  },
+  getSize: () => ({width: 640, height: 360})
+});
+```
+
+Initialize IMA's display container directly in a user gesture and keep its SDK-rendered UI visible. Use a dedicated ad container/playback surface, not the content video as the custom ad element. Pass `imaProvider` among the controller's providers. The adapter borrows one exclusive reusable loader, creates an owned manager per matched request, and settles after the SDK's terminal event and cleanup. It supports unscheduled linear VAST responses/ad pods only; VMAP/ad rules, DAI and non-linear overlays require other modes. The official SDK owns its skip button, clicks and tracking. A start reservation is not an impression. Explicit loader no-fill may fall back; a request that reaches SDK start cannot fall back. Cancellation during a pending load waits for the correlated SDK response, then cleans it up without starting. Use the SDK's actual network tests to validate any production integration.
+
+No SDK, standalone VAST parser, consent collection, verified tracking or server-side insertion is bundled. Only advertise content you are authorized to monetize; YouTube's ads remain under the official player.
 
 ## Live and DVR
 

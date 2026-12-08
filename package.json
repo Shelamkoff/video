@@ -103,6 +103,10 @@
     "./ads/playlist": {
       "types": "./types/ads/playlist.d.ts",
       "import": "./src/ads/playlist.js"
+    },
+    "./ads/ima": {
+      "types": "./types/ads/ima.d.ts",
+      "import": "./src/ads/ima.js"
     }
   },
   "files": [
