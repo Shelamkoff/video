@@ -1,0 +1,88 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {resolveVideoSource,openVideoSource,createHlsSourceFactory,createShakaSourceFactory} from '../src/browser.js';
+
+const id='dQw4w9WgXcQ';
+test('URL resolver recognizes only supported YouTube video forms',()=>{
+  for(const url of [
+    'https://www.youtube.com/watch?v='+id+'&t=45',
+    'https://youtu.be/'+id+'?si=abc',
+    'https://www.youtube-nocookie.com/embed/'+id,
+    'https://youtube.com/shorts/'+id,
+    'https://youtube.com/live/'+id
+  ]) assert.deepEqual(resolveVideoSource(url),{kind:'youtube',src:id});
+  for(const url of ['https://youtube.com/playlist?list=x','https://youtube.com/watch?v=wrong','https://youtu.be/'+id+'/extra'])
+    assert.throws(()=>resolveVideoSource(url),TypeError);
+  assert.equal(resolveVideoSource('https://youtube.com.evil.example/watch?v='+id).kind,'native');
+});
+test('resolver preserves signed URLs, private Vimeo hashes and explicit source kinds',()=>{
+  assert.deepEqual(resolveVideoSource('https://player.vimeo.com/video/123?h=secret'),{kind:'vimeo',src:'https://player.vimeo.com/video/123?h=secret'});
+  assert.equal(resolveVideoSource('https://vimeo.com/123/abc').src,'https://vimeo.com/123/abc');
+  assert.deepEqual(resolveVideoSource('/stream.M3U8?token=abc'),{kind:'hls',src:'/stream.M3U8?token=abc'});
+  assert.deepEqual(resolveVideoSource('stream.mpd',{baseURL:'https://cdn.example/path/'}),{kind:'shaka',src:'https://cdn.example/path/stream.mpd'});
+  assert.equal(resolveVideoSource('blob:https://example.com/abc').kind,'native');
+  assert.deepEqual(resolveVideoSource({kind:'custom',src:'opaque'}),{kind:'custom',src:'opaque'});
+  for(const url of ['javascript:alert(1)','data:text/html,test','https://u:p@youtube.com/watch?v='+id,'https://vimeo.com/channels/abc'])assert.throws(()=>resolveVideoSource(url),TypeError);
+});
+function fixture(loadSource, log=[]){
+  return {provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource,destroy(){log.push('player')}},dispose(){log.push('engine')}};
+}
+test('open calls one registered factory, loads normalized source, and owns cleanup in order',async()=>{
+  const log=[];
+  const session=await openVideoSource('https://youtu.be/'+id,{factories:{youtube({source}){assert.equal(source.src,id);return fixture(s=>log.push(s.src),log)}}});
+  assert.deepEqual(log,[id]);
+  const a=session.destroy(),b=session.destroy();
+  assert.equal(a,b);
+  await a;
+  assert.deepEqual(log,[id,'player','engine']);
+  await assert.rejects(session.player.play(),/destroyed/);
+});
+test('failed opening releases controller and engine; cancellation during factory does not load',async()=>{
+  const log=[];
+  await assert.rejects(openVideoSource({kind:'custom',src:'a'},{factories:{custom:()=>fixture(()=>{throw Error('load failed')},log)}}),/load failed/);
+  assert.deepEqual(log,['player','engine']);
+  const controller=new AbortController();
+  const aborted=[];
+  await assert.rejects(openVideoSource({kind:'custom',src:'a'},{signal:controller.signal,factories:{custom(){controller.abort();return fixture(()=>aborted.push('load'),aborted)}}}),{name:'AbortError'});
+  assert.deepEqual(aborted,['engine']);
+});
+test('factory lookup excludes inherited keys and native fallback needs an element',async()=>{
+  await assert.rejects(openVideoSource({kind:'constructor',src:'a'}),/No source factory/);
+  await assert.rejects(openVideoSource('/film.mp4'),/video element/);
+  await assert.rejects(openVideoSource('/manifest.mpd'),/No source factory/);
+  const video={load(){this.loaded=true},canPlayType:()=> 'maybe'};
+  const session=await openVideoSource('/native.m3u8',{video});
+  assert.equal(video.src,'/native.m3u8');
+  assert.equal(video.loaded,true);
+  await session.destroy();
+});
+test('HLS and Shaka factories attach, load and dispose their own engine',async()=>{
+  const log=[];
+  const video={load(){throw Error('native load')},canPlayType:()=>''};
+  class Hls {
+    static isSupported(){return true}
+    attachMedia(v){assert.equal(v,video);log.push('hls attach')}
+    loadSource(url){log.push(url)}
+    destroy(){log.push('hls destroy')}
+  }
+  class Shaka {
+    async attach(v){assert.equal(v,video);log.push('shaka attach')}
+    async load(url){log.push(url)}
+    async destroy(){log.push('shaka destroy')}
+  }
+  const hls=await openVideoSource('/stream.m3u8',{video,factories:{hls:createHlsSourceFactory(Hls)}});
+  await hls.destroy();
+  const dash=await openVideoSource('/stream.mpd',{video,factories:{shaka:createShakaSourceFactory(Shaka,()=>{log.push('configure')})}});
+  await dash.destroy();
+  assert.deepEqual(log,['hls attach','/stream.m3u8','hls destroy','shaka attach','configure','/stream.mpd','shaka destroy']);
+});
+test('failed factory attachment releases SDK, and native HLS fallback uses the same source contract',async()=>{
+  const log=[];
+  class Broken {static isSupported(){return true}attachMedia(){throw Error('attach')}destroy(){log.push('destroy')}}
+  const video={load(){},canPlayType:()=> 'probably'};
+  await assert.rejects(openVideoSource('/stream.m3u8',{video,factories:{hls:createHlsSourceFactory(Broken)}}),/attach/);
+  assert.deepEqual(log,['destroy']);
+  const session=await openVideoSource('/stream.m3u8',{video,factories:{hls:createHlsSourceFactory(class {static isSupported(){return false}})}});
+  assert.equal(video.src,'/stream.m3u8');
+  await session.destroy();
+});

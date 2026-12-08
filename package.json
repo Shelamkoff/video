@@ -55,6 +55,10 @@
     "./resume": {
       "types": "./types/resume.d.ts",
       "import": "./src/resume.js"
+    },
+    "./browser": {
+      "types": "./types/browser.d.ts",
+      "import": "./src/browser.js"
     }
   },
   "files": [

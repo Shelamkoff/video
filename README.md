@@ -78,6 +78,22 @@ Attach an initialized [Shaka Player](https://shaka-project.github.io/shaka-playe
 
 Quality choices preserve the selected audio stream when its id is available; manual selection disables ABR, and `auto` re-enables it. Subtitles are controlled through Shaka, not native text tracks. The caller owns attachment, DRM/network configuration, recovery and engine destruction. The adapter does not destroy the engine.
 
+## Open a source by URL
+
+```js
+import Hls from 'hls.js';
+import { openVideoSource, createHlsSourceFactory } from '@shelamkoff/video/browser';
+
+const session = await openVideoSource('/stream.m3u8', {
+  video: document.querySelector('video'),
+  factories: { hls: createHlsSourceFactory(Hls) }
+});
+await session.player.play();
+// await session.destroy();
+```
+
+`resolveVideoSource(input, {baseURL}?)` recognizes YouTube video URLs, Vimeo video URLs, HLS manifests and DASH manifests; other media URLs use the native provider. Explicit descriptors override guessing. No network request or SDK download is performed during resolution. You can provide source factories by kind to `openVideoSource`; `createHlsSourceFactory` and `createShakaSourceFactory` own and initialize the supplied SDK constructors. Native playback works without a factory, including native HLS where advertised. For YouTube/Vimeo, supply your own factory that initializes the official SDK and returns `{provider, dispose?}`. The opening promise resolves after the provider accepts the load (not necessarily after buffering); the session owns its controller and factory cleanup. `session.destroy()` is idempotent and awaits engine cleanup. Optional abort signals are checked before/after asynchronous opening steps, not used to forcibly stop third-party SDK operations. Factories must release any resources they allocate before rejecting. Do not simultaneously open multiple sessions on the same media element.
+
 ## Change the source
 
 Use `player.loadSource({kind, src})` with the adapter already attached to the player:

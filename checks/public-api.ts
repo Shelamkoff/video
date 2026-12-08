@@ -69,3 +69,8 @@ const resume = createVideoResume(sourcePlayer,{key:'movie',storage:localStorage}
 const restored: number | null=await resume.restore();
 const removeResume=sourcePlayer.use(resume.plugin);
 removeResume();
+
+import { resolveVideoSource, openVideoSource } from '@shelamkoff/video/browser';
+const resolvedSource = resolveVideoSource('/film.mp4');
+const openedSession = await openVideoSource(resolvedSource, {video});
+await openedSession.destroy();
