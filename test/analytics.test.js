@@ -129,3 +129,58 @@ test('silent source commands expose a loading phase and reset the old metrics be
   assert.ok(snapshots.some(m=>m.sourceRevision===1&&m.phase==='loading'));
   player.destroy();
 });
+
+
+test('analytics validates options and rejects installation on an unrelated player',()=>{
+  const f=fixture(),other=fixture();
+  for(const player of [null,{}])assert.throws(()=>createVideoAnalytics(player),TypeError);
+  for(const maxGapMs of [0,-1,Infinity,NaN])assert.throws(()=>createVideoAnalytics(f.player,{maxGapMs}),RangeError);
+  for(const name of ['now','onSnapshot','onError'])assert.throws(()=>createVideoAnalytics(f.player,{[name]:null}),TypeError);
+  assert.throws(()=>other.player.use(f.analytics.plugin),/different player/);
+  assert.equal(other.listeners.size,0);
+  other.player.destroy();f.player.destroy();
+});
+
+test('analytics handles unknown observations, inclusive gap limits and absent error capability',async()=>{
+  let state={},time=0,emit;
+  const player=createVideoPlayer({getState:()=>state,subscribe(fn){emit=fn;return()=>{}},play(){},pause(){}});
+  const analytics=createVideoAnalytics(player,{now:()=>time,maxGapMs:100});
+  player.use(analytics.plugin);await flush();
+  assert.equal(analytics.getMetrics().phase,'unknown');
+  assert.equal(analytics.getMetrics().lastPosition,null);
+  state={paused:false,currentTime:1};emit();await flush();
+  time=100;emit();await flush();
+  time=201;emit();await flush();
+  assert.equal(analytics.getMetrics().observedPlayingSeconds,.1);
+  assert.equal(analytics.getMetrics().playingTransitions,1);
+  assert.equal(analytics.getMetrics().samples,4);
+  player.destroy();
+});
+
+test('analytics reports invalid clocks and read failures and survives throwing observers',async()=>{
+  const f=fixture(),errors=[],snapshots=[];
+  let time=NaN;
+  const analytics=createVideoAnalytics(f.player,{now:()=>time,onSnapshot(value){snapshots.push(value);throw Error('snapshot failure')},onError(error){errors.push(error);throw Error('error observer failure')}});
+  f.player.use(analytics.plugin);await flush();
+  assert.equal(analytics.getMetrics().samples,0);
+  assert.equal(errors[0].message,'Analytics clock must return finite milliseconds');
+  time=0;f.reader(()=>{throw Error('read failure')});await flush();
+  assert.equal(errors[1].message,'read failure');
+  f.reader(null);await flush();
+  assert.equal(analytics.getMetrics().samples,1);
+  assert.equal(errors[2].message,'snapshot failure');
+  assert.equal(snapshots.length,1);
+  time=50;f.update(50,{paused:false});await flush();
+  assert.equal(analytics.getMetrics().samples,2);
+  assert.equal(analytics.getMetrics().phase,'playing');
+  f.player.destroy();
+});
+
+test('analytics default clock and observers allow standalone operation',async()=>{
+  const player=createVideoPlayer({getState:()=>({paused:false}),subscribe:()=>()=>{},play(){},pause(){}});
+  const analytics=createVideoAnalytics(player);
+  player.use(analytics.plugin);await flush();
+  assert.equal(analytics.getMetrics().samples,1);
+  assert.equal(analytics.getMetrics().phase,'playing');
+  player.destroy();
+});
