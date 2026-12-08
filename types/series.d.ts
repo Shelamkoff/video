@@ -2,7 +2,9 @@ import type {VideoPlayer} from './index.js';
 import type {PlaylistNavigationOptions} from './playlist.js';
 import type {CollectionItem,CollectionItemInput,VideoCollection,VideoCollectionState,VideoCollectionOptions} from './collection.js';
 
-export interface VideoEpisodeInput extends CollectionItemInput {readonly number: number}
+import type {VideoSegmentInput,VideoSegments} from './segments.js';
+
+export interface VideoEpisodeInput extends CollectionItemInput {readonly number: number; readonly segments?:readonly VideoSegmentInput[]}
 export interface VideoSeasonInput {
   readonly id: string;
   readonly title?: string;
@@ -14,7 +16,7 @@ export interface VideoSeriesInput {
   readonly title?: string;
   readonly seasons: readonly VideoSeasonInput[];
 }
-export interface VideoEpisode extends CollectionItem {readonly number: number}
+export interface VideoEpisode extends CollectionItem {readonly number: number;readonly segments:VideoSegments}
 export interface VideoSeason {
   readonly id: string;
   readonly title: string;

@@ -257,6 +257,27 @@ await ads.play();
 
 History records independent positions, duration, observed completion and update time for each item in a playlist, collection or series. The application supplies a unique catalog/viewing-profile namespace and synchronous storage; there is no remote tracking. Records are immutable and newest-first; completed items remain completed until cleared. `getContinueItem()` selects the most recent unfinished item, or the next unfinished item after the latest completed item (no wrapping). The plugin saves observed playback at media-time intervals, on pause and on end, but never attributes a raw source change to an old selection. Explicit `save()` and `restore()` require an installed plugin and a matching accepted source revision. Restore never starts playback. Use `blocked` to suppress observations during ads, and call `await history.save()` from the ad completion callback before advancing the playlist, so completed episodes are recorded even when ad playback suppresses observation. Remove the plugin before destroying the playlist. Clear invalidates pending writes; later playback observations may save again. Existing single-video resume keys remain independent.
 
+
+## Intro, recap and credits
+
+```js
+import { createVideoSegments, createSegmentSkip } from '@shelamkoff/video/segments';
+
+const segments = createVideoSegments([
+  { id: 'intro', kind: 'intro', start: 5, end: 65, label: 'Skip intro' }
+]);
+// A series episode may instead supply its own segments in its metadata.
+const skip = createSegmentSkip(player, segments, {
+  blocked: () => ads.getState().busy
+});
+const candidate = await skip.getCandidate();
+// On an explicit user action:
+if (candidate) await skip.skip(candidate.id);
+skip.destroy();
+```
+
+Segments have unique IDs, extensible kinds and finite non-overlapping half-open intervals in media seconds. The session belongs to one source revision; recreate it after a source change. It rechecks current media state and seekability before issuing a seek, rejects obsolete observations and does not start playback or advance the playlist. Confirmed live, loading, ended, seeking and host-blocked states have no candidate. Series episodes accept optional `segments` metadata and expose the normalized index as `currentEpisode.segments`.
+
 ## Image previews
 
 ```js

@@ -146,3 +146,10 @@ const removeHistory=sourcePlayer.use(watchHistory.plugin);
 const savedEpisode:WatchHistoryRecord|null=await watchHistory.save();
 const resumeTime:number|null=await watchHistory.restore();
 removeHistory();
+
+import {createVideoSegments,createSegmentSkip} from '@shelamkoff/video/segments';
+const segmentIndex=createVideoSegments([{id:'intro',kind:'intro',start:0,end:15}]);
+const segmentSkip=createSegmentSkip(sourcePlayer,segmentIndex,{blocked:()=>adController.getState().busy});
+const skipCandidate=await segmentSkip.getCandidate();
+if(skipCandidate)await segmentSkip.skip(skipCandidate.id);
+segmentSkip.destroy();

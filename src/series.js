@@ -1,4 +1,5 @@
 import {createVideoCollection} from './collection.js';
+import {createVideoSegments} from './segments.js';
 
 function number(value,min,name){
   if(!Number.isSafeInteger(value)||value<min)throw new RangeError('Invalid '+name+' number');
@@ -19,7 +20,7 @@ export function createVideoSeries(player,input,options){
       const n=number(episode?.number,1,'episode');
       if(episodeNumbers.has(n))throw new TypeError('Duplicate episode number');
       episodeNumbers.add(n);
-      return {id:episode.id,title:episode.title,source:episode.source,poster:episode.poster,number:n};
+      return {id:episode.id,title:episode.title,source:episode.source,poster:episode.poster,number:n,segments:createVideoSegments(episode.segments)};
     });
     return {id:season.id,title:season.title,number:n,items:episodes};
   });
@@ -27,7 +28,7 @@ export function createVideoSeries(player,input,options){
   const normalized=collection.getState().collection;
   const seasons=Object.freeze(normalized.groups.map((group,index)=>Object.freeze({
     id:group.id,title:group.title,number:catalog[index].number,
-    episodes:Object.freeze(group.items.map((item,itemIndex)=>Object.freeze({...item,number:catalog[index].items[itemIndex].number})))
+    episodes:Object.freeze(group.items.map((item,itemIndex)=>Object.freeze({...item,number:catalog[index].items[itemIndex].number,segments:catalog[index].items[itemIndex].segments})))
   })));
   const series=Object.freeze({id:normalized.id,title:normalized.title,seasons});
   const bySeason=new Map(seasons.map(season=>[season.id,season]));

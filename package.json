@@ -111,6 +111,10 @@
     "./history": {
       "types": "./types/history.d.ts",
       "import": "./src/history.js"
+    },
+    "./segments": {
+      "types": "./types/segments.d.ts",
+      "import": "./src/segments.js"
     }
   },
   "files": [
