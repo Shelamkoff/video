@@ -328,6 +328,20 @@ const mutants=[
     "fatal:observedBoolean(error?.fatal)",
     "fatal:error?.fatal??null",
     "test/playback-status.test.js"
+  ],
+  [
+    "analytics old-source read detachment",
+    "src/plugins/analytics.js",
+    "          observedRevision=player.sourceRevision;\n          readToken=null;",
+    "          observedRevision=player.sourceRevision;",
+    "test/analytics.test.js"
+  ],
+  [
+    "analytics superseded first observation",
+    "src/plugins/analytics.js",
+    "const superseded=firstAfterSwitch&&dirty;",
+    "const superseded=false;",
+    "test/analytics.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

@@ -62,28 +62,43 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
     id:'video.analytics',
     setup({player:owner,onCleanup}){
       if(owner!==player)throw new TypeError('Analytics belongs to a different player');
-      let active=true,running=false,dirty=false;
+      let active=true,readToken=null,dirty=false;
+      let observedRevision=player.sourceRevision;
+      let firstAfterSwitch=false;
       resetIfChanged();
       previous=null;
-      onCleanup(()=>{active=false;dirty=false;previous=null});
+      onCleanup(()=>{active=false;readToken=null;dirty=false;previous=null});
       async function refresh(){
         if(!active)return;
+        if(observedRevision!==player.sourceRevision){
+          observedRevision=player.sourceRevision;
+          readToken=null;
+          firstAfterSwitch=true;
+          resetIfChanged();
+        }
         dirty=true;
-        if(running)return;
-        running=true;
+        if(readToken)return;
+        const token={};
+        const revision=observedRevision;
+        readToken=token;
+        dirty=false;
+        const current=()=>active&&readToken===token&&revision===player.sourceRevision;
         try{
-          while(active&&dirty){
-            dirty=false;
-            resetIfChanged();
-            const revision=player.sourceRevision;
-            try{
-              const state=await player.getState();
-              if(!active)break;
-              if(revision!==player.sourceRevision){resetIfChanged();dirty=true;continue}
-              observe(state,now());
-            }catch(error){if(active&&revision===player.sourceRevision)report(error)}
+          const state=await player.getState();
+          if(!current())return;
+          // If the first read during a switch was superseded, take one newer
+          // sample before attributing a phase to this source. Limit this to
+          // one read so frequent invalidations cannot starve the observer.
+          const superseded=firstAfterSwitch&&dirty;
+          firstAfterSwitch=false;
+          if(!superseded)observe(state,now());
+        }catch(error){if(current())report(error)}
+        finally{
+          if(readToken===token){
+            readToken=null;
+            if(active&&(dirty||revision!==player.sourceRevision))void refresh();
           }
-        }finally{running=false;if(active&&dirty)void refresh()}
+        }
       }
       onCleanup(player.subscribe(()=>{void refresh()}));
       if(player.capabilities.errors)onCleanup(player.subscribeErrors(error=>{

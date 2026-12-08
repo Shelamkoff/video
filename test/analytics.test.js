@@ -79,3 +79,26 @@ test('error severity is counted and pending reads cannot publish after removal',
   assert.equal(f.listeners.size,0);assert.equal(f.errors.size,0);
   f.player.destroy();
 });
+
+test('unsettled previous source observation cannot block analytics for the new source',async()=>{
+  const f=fixture();
+  f.player.use(f.analytics.plugin);
+  await flush();
+  const wait=deferred();
+  f.reader(()=>wait.promise);
+  f.reader(null);
+  await f.player.loadSource({kind:'custom',src:'next'});
+  await flush();
+  f.update(200,{currentTime:7,paused:false});
+  await flush();
+  const current=f.analytics.getMetrics();
+  assert.equal(current.sourceRevision,1);
+  assert.equal(current.lastPosition,7);
+  assert.equal(current.phase,'playing');
+  const publications=f.snapshots.length;
+  wait.resolve({paused:false,currentTime:99,buffering:true});
+  await flush();
+  assert.deepEqual(f.analytics.getMetrics(),current);
+  assert.equal(f.snapshots.length,publications);
+  f.player.destroy();
+});
