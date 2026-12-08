@@ -1,7 +1,7 @@
 import { requireSourceKind } from './source.js';
 import { subscribeEvents } from './media-events.js';
 
-const vimeoEvents = ["loaded","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","ratechange","bufferstart","bufferend","error","progress","fullscreenchange","enterpictureinpicture","leavepictureinpicture","qualitychange","texttrackchange"];
+const vimeoEvents = ["loaded","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","playbackratechange","bufferstart","bufferend","error","progress","fullscreenchange","enterpictureinpicture","leavepictureinpicture","qualitychange","texttrackchange","chapterchange"];
 
 function createVimeoFeatures(player){
   const features={};
@@ -41,26 +41,55 @@ function createVimeoFeatures(player){
       };
     }
   }
+  if(typeof player.getAudioTracks==="function"){
+    const readAudio=async()=>{
+      const unique=new Map();
+      for(const {language,kind,label,enabled} of await player.getAudioTracks()){
+        // Vimeo's selector is addressed by language and kind, not provenance.
+        const id=JSON.stringify([language,kind]);
+        const old=unique.get(id);
+        if(!old||enabled===true)unique.set(id,{id,label:label||language,language,kind,active:enabled===true});
+      }
+      return [...unique.values()];
+    };
+    features.getAudioTracks=async()=>(await readAudio()).map(({id,label,language,active})=>({id,label,language,active}));
+    if(typeof player.selectAudioTrack==="function"){
+      features.setAudioTrack=async id=>{
+        const track=(await readAudio()).find(track=>track.id===id);
+        if(!track)throw new RangeError("Unknown Vimeo audio track");
+        await player.selectAudioTrack(track.language,track.kind);
+      };
+    }
+  }
   if(typeof player.getQualities==="function")features.getQualities=()=>player.getQualities();
   if(typeof player.setQuality==="function")features.setQuality=async id=>{await player.setQuality(id)};
   return features;
 }
 
 export function createVimeoProvider(player){
+  // Buffering is an observed event state, not inferred from paused or time.
+  // When nobody observes events we cannot know whether it changed.
+  let buffering=null;
+  let subscriptions=0;
+  let loading=false;
   return {
     ...createVimeoFeatures(player),
     ...(typeof player.loadVideo==="function"?{
       async loadSource(source){
         const src=requireSourceKind(source,"vimeo");
+        let value;
         if(/^\d+$/.test(src)){
-          const id=Number(src);
-          if(!Number.isSafeInteger(id)||id<=0)throw new RangeError("Invalid Vimeo video id");
-          await player.loadVideo(id);
-          return;
+          value=Number(src);
+          if(!Number.isSafeInteger(value)||value<=0)throw new RangeError("Invalid Vimeo video id");
+        }else{
+          const url=new URL(src);
+          if(url.protocol!=="https:"||!["vimeo.com","www.vimeo.com","player.vimeo.com"].includes(url.hostname)||url.port||url.username||url.password)throw new TypeError("Expected a Vimeo HTTPS URL or numeric video id");
+          value=url.href;
         }
-        const url=new URL(src);
-        if(url.protocol!=="https:"||!["vimeo.com","www.vimeo.com","player.vimeo.com"].includes(url.hostname)||url.port||url.username||url.password)throw new TypeError("Expected a Vimeo HTTPS URL or numeric video id");
-        await player.loadVideo(url.href);
+        buffering=null;
+        loading=true;
+        try{await player.loadVideo(value)}
+        finally{loading=false}
       }
     }:{}),
     async getState(){
@@ -68,14 +97,40 @@ export function createVimeoProvider(player){
         player.getCurrentTime(),player.getDuration(),player.getPaused(),player.getEnded(),
         player.getSeeking(),player.getVolume(),player.getMuted(),player.getPlaybackRate()
       ]);
-      return {currentTime,duration,paused,ended,seeking,volume,muted,playbackRate};
+      return {currentTime,duration,paused,ended,seeking,volume,muted,playbackRate,buffering,loading:loading?true:null};
     },
     subscribeErrors(listener){
       const onError=error=>listener({provider:"vimeo",code:String(error?.name??"error"),message:String(error?.message??"Vimeo playback error"),fatal:null});
       player.on("error",onError);
       return()=>player.off("error",onError);
     },
-    subscribe(listener){return subscribeEvents(vimeoEvents,(event,fn)=>player.on(event,fn),(event,fn)=>player.off(event,fn),listener)},
+    subscribe(listener){
+      const handlers=new Map();
+      let active=true;
+      let remove;
+      try{remove=subscribeEvents(vimeoEvents,(event,notify)=>{
+        const handler=()=>{
+          if(!active)return;
+          if(event==="bufferstart")buffering=true;
+          else if(event==="bufferend"||event==="playing")buffering=false;
+          else if(event==="loaded")buffering=null;
+          notify();
+        };
+        handlers.set(event,handler);
+        player.on(event,handler);
+      },event=>{
+        const handler=handlers.get(event);
+        handlers.delete(event);
+        if(handler)player.off(event,handler);
+      },listener)}catch(error){active=false;throw error}
+      subscriptions++;
+      return()=>{
+        if(!active)return;
+        active=false;
+        if(--subscriptions===0)buffering=null;
+        remove();
+      };
+    },
     async play(){await player.play()},
     async pause(){await player.pause()},
     async seek(seconds){await player.setCurrentTime(seconds)},

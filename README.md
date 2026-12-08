@@ -33,7 +33,7 @@ const youtube = createVideoPlayer(createYouTubeProvider(youtubeSdk));
 const vimeo = createVideoPlayer(createVimeoProvider(vimeoSdk));
 ```
 
-The YouTube adapter polls observed state only while subscribed (250 ms by default; configure `pollInterval` from 100 to 60000 ms). The native and Vimeo adapters subscribe to media events. Vimeo reads several SDK properties asynchronously, so its snapshots are not atomic. YouTube volume is rounded to a whole percentage and seeking status is unknown; live duration reported by YouTube may represent elapsed stream time. Keep YouTube's native player visible and do not obscure it.
+The YouTube adapter polls observed state only while subscribed (250 ms by default; configure `pollInterval` from 100 to 60000 ms). The native and Vimeo adapters subscribe to media events. Vimeo reads several SDK properties asynchronously, so its snapshots are not atomic. Buffering is observed from SDK events while subscribed; before observations or after the last unsubscription it is unknown. Explicit source loading reports `loading: true` while the SDK load request is pending. Audio selection uses Vimeo's documented language/kind selector when exposed. Audio choices with the same language and kind are merged because the SDK does not select by provenance. YouTube volume is rounded to a whole percentage and seeking status is unknown; live duration reported by YouTube may represent elapsed stream time. Keep YouTube's native player visible and do not obscure it.
 
 Native fullscreen can target a containing element via `createNativeProvider(video, { fullscreenTarget })`. The target must belong to the same document. Native exit operations do nothing when another element owns the respective display mode. Call display-entry operations in response to a user gesture; browser restrictions still apply. YouTube display modes, manual quality and caption selection remain under its native controls. The API does not provide supported manual quality selection for YouTube.
 
@@ -267,7 +267,7 @@ Setup must return undefined (as enforced by the TypeScript contract). Plugin met
 | `setPlaybackRate(rate)` | Request a positive finite playback rate; the provider decides supported rates. |
 | `capabilities` | Immutable flags indicating optional operations exposed by this adapter, not per-media or browser guarantees. |
 | `getPlaybackRates()` | Frozen list of provider-advertised rates; YouTube. |
-| `getAudioTracks()`, `setAudioTrack(id)` | Enumerate and select an audio track by id; native when exposed, HLS.js, recent Shaka SDKs. |
+| `getAudioTracks()`, `setAudioTrack(id)` | Enumerate and select an audio track by id; native when exposed, HLS.js, recent Shaka SDKs, Vimeo when exposed. |
 | `getTextTracks()`, `setTextTrack(id)` | Enumerate captions/subtitles and select an id from the current list, or pass null to disable them; native, Vimeo, HLS.js (manifest subtitles), Shaka. |
 | `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo (subject to availability) and HLS.js. |
 | `getTimeline()` | Frozen buffered and seekable time ranges in seconds; native and Vimeo. |

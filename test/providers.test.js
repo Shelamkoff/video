@@ -74,3 +74,47 @@ test('youtube: one polling lifecycle and no notifications after unsubscribe or d
   t.mock.timers.tick(1000);
   equal(second, 2);
 });
+
+test("vimeo: correct playback rate event and observed buffering lifecycle",async()=>{
+  const sdk=vimeoFixture(), p=createVimeoProvider(sdk);
+  equal((await p.getState()).buffering,null);
+  let count=0;const a=p.subscribe(()=>count++),b=p.subscribe(()=>{});
+  sdk.emit("playbackratechange");equal(count,1);
+  sdk.emit("bufferstart");equal((await p.getState()).buffering,true);
+  sdk.emit("bufferend");equal((await p.getState()).buffering,false);
+  sdk.emit("bufferstart");a();a();equal((await p.getState()).buffering,true);
+  b();equal((await p.getState()).buffering,null);
+  sdk.emit("bufferend");equal((await p.getState()).buffering,null);
+  const c=p.subscribe(()=>{});
+  sdk.emit("playing");equal((await p.getState()).buffering,false);
+  sdk.emit("loaded");equal((await p.getState()).buffering,null);
+  c();
+});
+test("vimeo: loading is observed while an explicit SDK load is pending",async()=>{
+  const sdk=vimeoFixture();let resolve;
+  sdk.loadVideo=()=>new Promise(r=>{resolve=r});
+  const p=createVimeoProvider(sdk);
+  const request=p.loadSource({kind:"vimeo",src:"123"});
+  equal((await p.getState()).loading,true);
+  resolve();await request;
+  equal((await p.getState()).loading,null);
+});
+test("vimeo: audio tracks preserve distinguishable same-language roles and reject stale choices",async()=>{
+  const sdk=vimeoFixture();
+  let tracks=[
+    {language:"en",kind:"main",label:"English",enabled:true},
+    {language:"en",kind:"commentary",label:"Commentary",enabled:false},
+    {language:"fr",kind:"translation",label:"French",enabled:false}
+  ];
+  sdk.getAudioTracks=async()=>tracks.map(t=>({...t}));
+  sdk.selectAudioTrack=async(language,kind)=>{tracks=tracks.map(t=>({...t,enabled:t.language===language&&t.kind===kind}))};
+  const p=createVimeoProvider(sdk);
+  const original=await p.getAudioTracks();
+  equal(original.length,3);equal(original[0].active,true);
+  tracks.reverse();
+  await p.setAudioTrack(original[1].id);
+  equal((await p.getAudioTracks()).find(t=>t.active).label,"Commentary");
+  tracks=tracks.filter(t=>t.kind!=="commentary");
+  let rejected=false;try{await p.setAudioTrack(original[1].id)}catch(error){if(!(error instanceof RangeError))throw error;rejected=true}
+  equal(rejected,true);
+});

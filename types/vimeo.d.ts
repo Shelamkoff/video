@@ -3,6 +3,8 @@ import type { VideoProvider } from './index.js';
 export interface VimeoPlayer {
   loadVideo?(source: number | string): Promise<unknown>;
   getCurrentTime(): Promise<number>;
+  getAudioTracks?(): Promise<ReadonlyArray<{language: string; kind: string; label: string; enabled: boolean}>>;
+  selectAudioTrack?(language: string, kind?: string): Promise<unknown>;
   getTextTracks?(): Promise<ReadonlyArray<{language: string; kind: string; label: string; mode: string}>>;
   enableTextTrack?(language: string, kind?: string): Promise<unknown>;
   disableTextTrack?(): Promise<unknown>;
