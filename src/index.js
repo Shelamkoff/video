@@ -116,6 +116,7 @@ export function createVideoPlayer(provider) {
   const player={
     capabilities,
     get sourceRevision(){return sourceRevision},
+    get destroyed(){return destroyed},
     async getState(){
       assertActive();
       const state=await provider.getState();

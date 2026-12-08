@@ -100,6 +100,8 @@ export interface VideoPlayer {
   readonly capabilities: Readonly<{source: boolean; errors: boolean; seek: boolean; goLive: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
   /** Advances at the start of each accepted source command, even on provider failure. */
   readonly sourceRevision: number;
+  /** True after synchronous destruction begins. */
+  readonly destroyed: boolean;
   getState(): Promise<VideoState & { readonly buffering: boolean | null; readonly loading: boolean | null; readonly live: boolean | null }>;
   subscribe(listener: () => void): () => void;
   subscribeErrors(listener: (error: VideoPlaybackError) => void): () => void;

@@ -52,8 +52,8 @@ const mutants=[
   [
     "resume source isolation",
     "src/resume.js",
-    "const current = () => player.sourceRevision === revision;",
-    "const current = () => true;",
+    "const current = () => !player.destroyed && player.sourceRevision === revision;",
+    "const current = () => !player.destroyed;",
     "test/resume.test.js"
   ],
   [
@@ -241,8 +241,8 @@ const mutants=[
   [
     "live resume exclusion",
     "src/resume.js",
-    "state.live !== true && Number.isFinite(state.duration)",
-    "Number.isFinite(state.duration)",
+    "state.live !== true && state.loading !== true && Number.isFinite(state.duration)",
+    "state.loading !== true && Number.isFinite(state.duration)",
     "test/resume.test.js"
   ],
   [
@@ -342,6 +342,41 @@ const mutants=[
     "const superseded=firstAfterSwitch&&dirty;",
     "const superseded=false;",
     "test/analytics.test.js"
+  ],
+  [
+    "resume destroyed player guard",
+    "src/resume.js",
+    "const current = () => !player.destroyed && player.sourceRevision === revision;",
+    "const current = () => player.sourceRevision === revision;",
+    "test/resume.test.js"
+  ],
+  [
+    "resume older write ordering",
+    "src/resume.js",
+    "sequence<=lastWrite || !validDuration(state)",
+    "!validDuration(state)",
+    "test/resume.test.js"
+  ],
+  [
+    "resume clear invalidation",
+    "src/resume.js",
+    "lastWrite=++observationSequence;\n    restoreSequence++;",
+    "restoreSequence++;",
+    "test/resume.test.js"
+  ],
+  [
+    "resume newer restore guard",
+    "src/resume.js",
+    "ticket===restoreSequence&&write===lastWrite",
+    "write===lastWrite",
+    "test/resume.test.js"
+  ],
+  [
+    "resume loading exclusion",
+    "src/resume.js",
+    "state.live !== true && state.loading !== true && Number.isFinite(state.duration)",
+    "state.live !== true && Number.isFinite(state.duration)",
+    "test/resume.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

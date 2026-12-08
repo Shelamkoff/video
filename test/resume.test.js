@@ -110,3 +110,71 @@ test('confirmed live stream with finite duration cannot save or restore a VOD po
   assert.deepEqual(f.seeks,[]);
   f.player.destroy();
 });
+
+test('out-of-order saves cannot overwrite a newer committed position or a cleared key',async()=>{
+  const f=fixture(),old=deferred();
+  f.reader(()=>old.promise);
+  const saving=f.session.save();
+  f.reader(null);f.update({currentTime:60});
+  assert.equal(await f.session.save(),60);
+  old.resolve({duration:120,currentTime:20,paused:false});
+  assert.equal(await saving,null);
+  assert.deepEqual(f.writes,['60']);
+  const pending=deferred();
+  f.reader(()=>pending.promise);
+  const late=f.session.save();
+  f.session.clear();
+  pending.resolve({duration:120,currentTime:70});
+  assert.equal(await late,null);
+  assert.deepEqual(f.writes,['60',null]);
+  assert.equal(f.values.has(key),false);
+  f.player.destroy();
+});
+
+test('destroyed player and loading state cannot persist late observations',async()=>{
+  const f=fixture();
+  f.update({loading:true});
+  assert.equal(await f.session.save(),null);
+  const wait=deferred();f.reader(()=>wait.promise);
+  const saving=f.session.save();
+  f.player.destroy();
+  assert.equal(f.player.destroyed,true);
+  wait.resolve({duration:120,currentTime:70,loading:false});
+  assert.equal(await saving,null);
+  assert.equal(await f.session.save(),null);
+  assert.deepEqual(f.writes,[]);
+});
+
+test('clear and newer restore invalidate an outstanding restore before issuing a seek',async()=>{
+  const f=fixture(),wait=deferred();
+  f.values.set(key,'25');
+  f.reader(()=>wait.promise);
+  const restore=f.session.restore();
+  f.session.clear();
+  wait.resolve({duration:120,currentTime:0});
+  assert.equal(await restore,null);
+  assert.deepEqual(f.seeks,[]);
+  const pending=deferred();
+  f.values.set(key,'35');
+  f.reader(()=>pending.promise);
+  const older=f.session.restore();
+  f.reader(null);f.values.set(key,'60');
+  assert.equal(await f.session.restore(),60);
+  pending.resolve({duration:120,currentTime:0});
+  assert.equal(await older,null);
+  assert.deepEqual(f.seeks,[60]);
+  f.player.destroy();
+});
+
+test('an autosave read initiated before a newer explicit save cannot overwrite its value',async()=>{
+  const f=fixture(),wait=deferred();
+  f.player.use(f.session.plugin);
+  f.reader(()=>wait.promise);
+  f.reader(null);f.update({currentTime:65});
+  assert.equal(await f.session.save(),65);
+  wait.resolve({duration:120,currentTime:20,paused:false});
+  await flush();
+  assert.ok(f.writes.every(value=>value==='65'));
+  assert.equal(f.values.get(key),'65');
+  f.player.destroy();
+});

@@ -18,43 +18,48 @@ export function createVideoResume(player, {
   if (typeof onError !== 'function') throw new TypeError('onError must be a function');
   const revision = player.sourceRevision;
   const storageKey = 'video.resume.v1:' + key;
-  const current = () => player.sourceRevision === revision;
-  const validDuration = state => state.live !== true && Number.isFinite(state.duration) && state.duration > 0;
+  const current = () => !player.destroyed && player.sourceRevision === revision;
+  let observationSequence=0,lastWrite=0,restoreSequence=0;
+  const validDuration = state => state.live !== true && state.loading !== true && Number.isFinite(state.duration) && state.duration > 0;
   const validPosition = (seconds,duration) => Number.isFinite(seconds) && seconds >= minPosition && seconds > 0 && seconds < duration && duration-seconds > endThreshold;
 
-  function persist(state) {
-    if (!validDuration(state)) return null;
+  function persist(state, sequence) {
+    if (!current() || sequence<=lastWrite || !validDuration(state)) return null;
     if (state.ended === true || (Number.isFinite(state.currentTime) && state.duration-state.currentTime <= endThreshold)) {
       storage.removeItem(storageKey);
+      lastWrite=sequence;
       return null;
     }
     const time=state.currentTime;
     if (!validPosition(time,state.duration)) return null;
     storage.setItem(storageKey, String(time));
+    lastWrite=sequence;
     return time;
   }
 
   async function save() {
     if (!current()) return null;
+    const sequence=++observationSequence;
     const state=await player.getState();
-    if (!current()) return null;
-    return persist(state);
+    return persist(state,sequence);
   }
 
   async function restore() {
     if (!current()) return null;
+    const ticket=++restoreSequence,write=lastWrite;
+    const restorable=()=>current()&&ticket===restoreSequence&&write===lastWrite;
     const raw=storage.getItem(storageKey);
     if (typeof raw !== 'string' || !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(raw)) return null;
     const time=Number(raw);
     const state=await player.getState();
-    if (!current() || !validDuration(state) || !validPosition(time,state.duration)) return null;
+    if (!restorable() || !validDuration(state) || !validPosition(time,state.duration)) return null;
     if (player.capabilities.timeline) {
       const timeline=await player.getTimeline();
-      if (!current() || !timeline.seekable.some(([start,end])=>time>=start&&time<end)) return null;
+      if (!restorable() || !timeline.seekable.some(([start,end])=>time>=start&&time<end)) return null;
     }
-    if (!current()) return null;
+    if (!restorable()) return null;
     await player.seek(time);
-    return current()?time:null;
+    return restorable()?time:null;
   }
 
   const plugin=Object.freeze({
@@ -77,6 +82,7 @@ export function createVideoResume(player, {
         try{
           while(active&&current()&&dirty){
             dirty=false;
+            const sequence=++observationSequence;
             const state=await player.getState();
             if(!active||!current())break;
             if(!validDuration(state))continue;
@@ -87,7 +93,7 @@ export function createVideoResume(player, {
               Number.isFinite(time)&&(previousTime===null||Math.abs(time-previousTime)>=intervalSeconds);
             previousPaused=paused;previousEnded=ended;
             if(shouldSave){
-              persist(state);
+              persist(state,sequence);
               if(Number.isFinite(time))previousTime=time;
             }
           }
@@ -98,5 +104,10 @@ export function createVideoResume(player, {
       onCleanup(()=>{active=false;dirty=false});
     }
   });
-  return Object.freeze({save,restore,clear(){storage.removeItem(storageKey)},plugin});
+  return Object.freeze({save,restore,clear(){
+    // Invalidate outstanding storage observations before invoking storage.
+    lastWrite=++observationSequence;
+    restoreSequence++;
+    storage.removeItem(storageKey);
+  },plugin});
 }
