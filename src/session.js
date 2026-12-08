@@ -264,6 +264,7 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
     get source(){return player.sourceLoading?null:active?.session.source??null},
     get resolvedSource(){return player.sourceLoading?null:active?.session.resolvedSource??active?.session.source??null},
     get preparedSource(){return preparation?.entry&&!preparation.cleanup?preparation.source:null},
+    get preparationReserved(){return preparation!==null},
     prepare,
     clearPrepared(){return preparation?discard(preparation):Promise.resolve()},
     async open(input){return player.loadSource(resolveVideoSource(input,{baseURL}))},

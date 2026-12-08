@@ -8,7 +8,7 @@ import {createPlaylistPreload} from '../src/plugins/preload.js';
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 async function flush(){for(let i=0;i<120;i++)await Promise.resolve()}
 const items=['a','b','c'].map(id=>({id,title:'Item '+id,source:{kind:'native',src:id}}));
-function fixture({hold,volumeGate,fail=false,repeat=false,options={}}={}){
+function fixture({hold,volumeGate,onAbort,playlistItems=items,fail=false,repeat=false,options={}}={}){
   const sessions=[],calls=[],errors=[],prepared=[];
   function make(source,staged){
     let state={duration:100,currentTime:0,paused:true,ended:false,live:false,loading:false,seeking:false};
@@ -29,12 +29,13 @@ function fixture({hold,volumeGate,fail=false,repeat=false,options={}}={}){
     openSource(source){calls.push('open:'+source.src);return make(source,false)},
     async prepareSource(source,signal){
       calls.push('prepare:'+source.src);
+      if(onAbort)signal.addEventListener('abort',onAbort,{once:true});
       if(hold)await hold.promise;
       if(fail)throw Error('prepare failed');
       return make(source,true);
     }
   });
-  const playlist=createVideoPlaylist(manager.player,items,{repeat});
+  const playlist=createVideoPlaylist(manager.player,playlistItems,{repeat});
   const preload=createPlaylistPreload(manager,playlist,{leadSeconds:10,shouldPrepare:()=>true,
     onError:error=>errors.push(error),onPrepared:value=>prepared.push(value),...options});
   const current=()=>sessions.filter(entry=>!entry.session.player.destroyed&&!entry.staged).at(-1)??sessions.findLast(entry=>!entry.session.player.destroyed);
@@ -67,6 +68,7 @@ test('policy, playback state and host gate prevent speculative network work',asy
   assert.equal(checks,0);
   blocked=true;f.current().update({paused:false});await flush();assert.equal(checks,0);
   blocked=false;f.preload.refresh();await flush();assert.equal(checks,1);
+  assert.equal(f.manager.preparationReserved,false);assert.equal(f.calls.some(x=>x.startsWith('prepare:')),false);
   allowed=true;f.preload.refresh();await flush();assert.equal(f.manager.preparedSource.src,'b');
   assert.equal(f.calls.filter(x=>x.startsWith('prepare:')).length,1);
   await f.destroy();
@@ -187,4 +189,61 @@ test('the preload controller refuses another player or an already occupied prepa
   await f.manager.clearPrepared();
   const off=f.manager.player.use(f.preload.plugin);off();
   await f.destroy();await other.destroy();
+});
+
+
+test('installation rejects a pending external preparation, not just an accepted candidate',async()=>{
+  const hold=deferred(),f=fixture({hold});
+  const preparing=f.manager.prepare({kind:'native',src:'external'});
+  await flush();assert.equal(f.manager.preparationReserved,true);
+  assert.equal(f.manager.preparedSource,null);
+  assert.throws(()=>f.manager.player.use(f.preload.plugin),/empty preparation slot/);
+  hold.resolve();await preparing;await f.manager.clearPrepared();
+  assert.equal(f.manager.preparationReserved,false);
+  const off=f.manager.player.use(f.preload.plugin);off();
+  await f.destroy();
+});
+
+test('reentrant cancellation during abort dispatch returns the same terminal cleanup promise',async()=>{
+  const hold=deferred();let nested;
+  const f=fixture({hold,onAbort(){nested=f.preload.cancel()}});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();
+  const clearing=f.preload.cancel();
+  assert.equal(nested,clearing);
+  assert.equal(f.manager.preparationReserved,true);
+  hold.resolve();await clearing;await flush();
+  assert.equal(f.manager.preparationReserved,false);
+  assert.equal(f.preload.getState().phase,'idle');
+  await f.destroy();
+});
+
+test('identical source descriptors do not allocate another engine for a next-item no-op',async()=>{
+  const f=fixture({playlistItems:[items[0],{...items[1],source:items[0].source}]});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();
+  assert.equal(f.preload.getState().phase,'skipped');
+  assert.equal(f.manager.preparationReserved,false);
+  assert.deepEqual(f.calls,['open:a','play:a']);
+  await f.destroy();
+});
+
+test('a policy that reenters cancellation cannot admit a speculative source',async()=>{
+  const f=fixture({options:{shouldPrepare(){void f.preload.cancel();return true}}});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();
+  assert.equal(f.manager.preparationReserved,false);
+  assert.deepEqual(f.calls,['open:a','play:a']);
+  await f.destroy();
+});
+
+test('a late external reservation is not adopted as owned work',async()=>{
+  const f=fixture();f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  // Defensive behavior if a host violates the exclusive-slot contract.
+  await f.manager.prepare({kind:'native',src:'external'});
+  f.current().update({currentTime:95});await flush();
+  assert.equal(f.preload.getState().phase,'skipped');
+  await f.preload.cancel();
+  assert.equal(f.manager.preparedSource.src,'external');
+  await f.destroy();
 });

@@ -24,20 +24,24 @@ export function createPlaylistPreload(manager,playlist,{
     observedRevision=player.sourceRevision;
     invalidate();attemptedRevision=null;phase='idle';nextId=null;
   }
-  function eligible(){
+  function canAdmit(){
     return active&&!player.destroyed&&!player.sourceLoading&&!job&&!clearing&&
-      attemptedRevision!==observedRevision&&!blocked()&&
+      attemptedRevision!==observedRevision&&
       selection?.currentIndex!==null&&selection?.current&&selection.pendingIndex===null&&
       selection.currentSourceRevision===player.sourceRevision&&selection.canNext;
   }
+  function eligible(){return canAdmit()&&!blocked()&&canAdmit()}
   function clear(){
     if(clearing)return clearing;
     if(ownedRevision===null)return Promise.resolve();
     ownedRevision=null;
-    // Publish the reservation before any asynchronous clear completion.
-    const pending=manager.clearPrepared();
-    clearing=Promise.resolve(pending).finally(()=>{clearing=null;if(active)refresh()});
-    return clearing;
+    // Publish the shared completion before abort dispatch can reenter cancel().
+    let resolve,reject;
+    const completion=new Promise((a,b)=>{resolve=a;reject=b});
+    const pending=completion.finally(()=>{clearing=null;if(active)refresh()});
+    clearing=pending;
+    try{Promise.resolve(manager.clearPrepared()).then(resolve,reject)}catch(error){reject(error)}
+    return pending;
   }
   function cancel(){
     sync();attemptedRevision=observedRevision;invalidate();phase='idle';nextId=null;
@@ -50,7 +54,7 @@ export function createPlaylistPreload(manager,playlist,{
       // An admitted source command normally consumes or discards the slot.
       // If it failed before entering the session router, release the old slot.
       if(ownedRevision!==null&&ownedRevision!==observedRevision&&!player.sourceLoading){
-        if(job||manager.preparedSource){void clear().catch(report);return}
+        if(manager.preparationReserved){void clear().catch(report);return}
         ownedRevision=null;
       }
       dirty=true;
@@ -61,8 +65,8 @@ export function createPlaylistPreload(manager,playlist,{
       if(!next)return;
       const token={revision:observedRevision,selection:snapshot};
       readToken=token;dirty=false;
-      const current=()=>readToken===token&&active&&selection===snapshot&&
-        token.revision===player.sourceRevision&&!player.sourceLoading&&eligible();
+      const current=()=>eligible()&&readToken===token&&selection===snapshot&&
+        token.revision===player.sourceRevision;
       void (async()=>{
         try{
           const state=await player.getState();
@@ -79,7 +83,7 @@ export function createPlaylistPreload(manager,playlist,{
           if(typeof permitted!=='boolean')throw new TypeError('Preload policy must return a boolean');
           if(!permitted||!current())return;
           attemptedRevision=token.revision;
-          if(manager.preparedSource!==null){
+          if(manager.preparationReserved){
             phase='skipped';return;
           }
           ownedRevision=token.revision;phase='preparing';nextId=next.id;
@@ -110,8 +114,8 @@ export function createPlaylistPreload(manager,playlist,{
     setup({player:owner,onCleanup}){
       if(owner!==player)throw new TypeError('Preload belongs to a different player');
       if(active||disposed)throw new Error('Preload cannot be reinstalled');
-      if(manager.preparedSource!==null)throw new Error('Preload requires an empty preparation slot');
-      active=true;selection=playlist.getState();
+      if(manager.preparationReserved)throw new Error('Preload requires an empty preparation slot');
+      selection=playlist.getState();active=true;
       onCleanup(()=>{active=false;disposed=true;invalidate();void clear().catch(report)});
       onCleanup(playlist.subscribe(value=>{
         if(selection.revision!==value.revision||selection.currentIndex!==value.currentIndex||

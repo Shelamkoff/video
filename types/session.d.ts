@@ -15,6 +15,8 @@ export interface VideoSessionManager {
   readonly resolvedSource:VideoSource|null;
   /** Accepted speculative session, not a guarantee of decoder/buffer readiness. */
   readonly preparedSource:VideoSource|null;
+  /** Includes an opening, accepted or disposing speculative session. */
+  readonly preparationReserved:boolean;
   prepare(input:string|VideoSource):Promise<boolean>;
   clearPrepared():Promise<void>;
   open(input:string|VideoSource):Promise<void>;

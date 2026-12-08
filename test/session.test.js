@@ -649,7 +649,7 @@ test('prepared browser media is checked again after verification and immediately
   assert.throws(()=>createBrowserSessionOpener(container,{verifyPrepared:1}),TypeError);
 });
 
-test('a cleanup error while discarding a prepared failure remains terminal even after observer reentry',async()=>{
+test('a cleanup error while discarding a prepared failure also prohibits further preparation',async()=>{
   const log=[],manager=createVideoSessionManager({
     openSource(request){log.push('open:'+request.src);return resources(request,log).session},
     prepareSource(request){
@@ -662,4 +662,21 @@ test('a cleanup error while discarding a prepared failure remains terminal even 
   assert.deepEqual(log,['close:next']);
   await assert.rejects(manager.prepare(source('hls','other')),/requires replacement/);
   await manager.destroy();
+});
+
+
+test('a host disposing the manager from a speculative failure observer prevents cold opening',async()=>{
+  const log=[];let closing;
+  const manager=createVideoSessionManager({
+    openSource(request){log.push('open:'+request.src);return resources(request,log).session},
+    prepareSource(request){
+      const entry=resources(request,log);
+      return {...entry.session,activate(){throw new PreparedVideoSourceUnavailableError()}};
+    },
+    onError(error){if(error instanceof PreparedVideoSourceUnavailableError)closing=manager.destroy()}
+  });
+  await manager.prepare(source('hls','next'));
+  await assert.rejects(manager.open(source('hls','next')),{name:'AbortError'});
+  await closing;
+  assert.deepEqual(log,['close:next']);
 });
