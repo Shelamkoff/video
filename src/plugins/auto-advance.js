@@ -1,6 +1,6 @@
 /**
- * Advance on an observed playback-end transition, never on a stale read from
- * a previous selection. The playlist and the player must have the same owner.
+ * Advance on a confirmed end transition. Reads from obsolete playlist
+ * revisions are detached without waiting for the provider to settle.
  */
 export function createAutoAdvancePlugin(playlist, { play = true, onError = error => console.error(error) } = {}) {
   if (typeof play !== 'boolean') throw new TypeError('Play must be boolean');
@@ -9,18 +9,18 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
     id: 'video.auto-advance',
     setup({ player, onCleanup }) {
       let active = true;
-      let revision = 0;
-      let running = false;
+      let readToken = null;
       let dirty = false;
       let armed = false;
       let advancing = false;
       let selection = playlist.getState();
+      let sourceRevision = player.sourceRevision;
       const report = error => {
         if (active) {
           try { onError(error); } catch { /* Error observers do not own playback. */ }
         }
       };
-      onCleanup(() => { active = false; revision++; dirty = false; });
+      onCleanup(() => { active = false; readToken = null; dirty = false; });
 
       function eligible() {
         return active && selection.currentIndex !== null && selection.pendingIndex === null;
@@ -28,46 +28,55 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
 
       async function refresh() {
         if (!active) return;
+        if (sourceRevision !== player.sourceRevision) {
+          sourceRevision = player.sourceRevision;
+          readToken = null;
+          armed = false;
+        }
         dirty = true;
-        if (running) return;
-        running = true;
+        if (readToken || advancing || !eligible()) return;
+        const token = {};
+        const observedRevision = selection.revision;
+        const observedSource = sourceRevision;
+        readToken = token;
+        dirty = false;
+        const current = () => eligible() && readToken === token &&
+          observedRevision === selection.revision && observedSource === player.sourceRevision;
         try {
-          while (active && dirty) {
-            dirty = false;
-            if (!eligible() || advancing) continue;
-            const observedRevision = revision;
-            let state;
-            try { state = await player.getState(); }
-            catch (error) {
-              if (observedRevision === revision) report(error);
-              continue;
-            }
-            if (!eligible() || observedRevision !== revision || advancing) continue;
-            if (state.ended === false) {
-              armed = true;
-              continue;
-            }
-            if (state.ended !== true || !armed) continue;
+          const state = await player.getState();
+          if (!current()) return;
+          // Loading and live streams are not eligible for end-triggered navigation.
+          if (state.loading === true || state.live === true) {
             armed = false;
-            if (!selection.canNext) continue;
-            advancing = true;
-            try { await playlist.next({ play, expectedRevision: selection.revision }); }
-            catch (error) { report(error); }
-            finally {
-              advancing = false;
-              if (active) dirty = true;
-            }
+            return;
+          }
+          // Known paused observations must not arm a newly selected item.
+          // Minimal custom providers may leave paused unknown.
+          if (state.ended === false && state.paused !== true && state.seeking !== true) {
+            armed = true;
+            return;
+          }
+          if (state.ended !== true || !armed) return;
+          armed = false;
+          if (!selection.canNext) return;
+          advancing = true;
+          try { await playlist.next({ play, expectedRevision: selection.revision }); }
+          catch (error) { report(error); }
+          finally {
+            advancing = false;
+            if (active) dirty = true;
           }
         } catch (error) {
-          report(error);
+          if (current()) report(error);
         } finally {
-          running = false;
+          if (readToken === token) readToken = null;
+          if (eligible() && dirty && !readToken && !advancing) void refresh();
         }
       }
 
       onCleanup(playlist.subscribe(state => {
-        if (state.currentIndex !== selection.currentIndex || state.pendingIndex !== selection.pendingIndex) {
-          revision++;
+        if (state.revision !== selection.revision || state.currentIndex !== selection.currentIndex || state.pendingIndex !== selection.pendingIndex) {
+          readToken = null;
           armed = false;
         }
         selection = state;

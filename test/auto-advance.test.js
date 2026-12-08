@@ -113,3 +113,53 @@ test('end-triggered navigation does not jump over a manually queued selection',a
   assert.equal(playCount,1);
   list.destroy();player.destroy();
 });
+
+test('unsettled previous selection read cannot block auto-advance for the new selection',async()=>{
+  const f=fixture();
+  f.player.use(createAutoAdvancePlugin(f.playlist));
+  await flush();
+  const wait=deferred();
+  f.reader(()=>wait.promise);
+  f.reader(null);
+  await f.playlist.select(1);
+  await flush();
+  f.setEnded(true);
+  await flush();
+  assert.deepEqual(f.calls,['b','c']);
+  wait.resolve({ended:true});
+  await flush();
+  assert.deepEqual(f.calls,['b','c']);
+  f.playlist.destroy();f.player.destroy();
+});
+
+test('loading, paused and seeking observations cannot arm a fresh selection or advance a live stream',async()=>{
+  const f=fixture();
+  f.player.use(createAutoAdvancePlugin(f.playlist));await flush();
+  f.reader(()=>({ended:false,paused:true,loading:true}));
+  await f.playlist.select(1);
+  await flush();
+  f.reader(()=>({ended:false,paused:true,loading:false}));await flush();
+  f.reader(()=>({ended:false,paused:false,seeking:true}));await flush();
+  f.reader(()=>({ended:true,paused:true}));await flush();
+  assert.deepEqual(f.calls,['b']);
+  f.reader(()=>({ended:false,paused:false,live:true}));await flush();
+  f.reader(()=>({ended:true,paused:true,live:true}));await flush();
+  assert.deepEqual(f.calls,['b']);
+  f.reader(()=>({ended:false,paused:false,live:false}));await flush();
+  f.reader(()=>({ended:true,paused:true,live:false}));await flush();
+  assert.deepEqual(f.calls,['b','c']);
+  f.playlist.destroy();f.player.destroy();
+});
+
+test('stale end notification during a managed load cannot trigger another transition',async()=>{
+  const f=fixture();
+  f.player.use(createAutoAdvancePlugin(f.playlist));await flush();
+  await f.playlist.select(1);
+  f.reader(()=>({ended:false,paused:false,loading:true}));await flush();
+  f.reader(()=>({ended:true,paused:true,loading:true}));await flush();
+  assert.deepEqual(f.calls,['b']);
+  f.reader(()=>({ended:false,paused:false,loading:false}));await flush();
+  f.reader(()=>({ended:true,paused:true,loading:false}));await flush();
+  assert.deepEqual(f.calls,['b','c']);
+  f.playlist.destroy();f.player.destroy();
+});
