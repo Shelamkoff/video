@@ -95,3 +95,38 @@ test('volume zero updates the mute icon even when its action label is unchanged'
   await expect(volume).toHaveAttribute('aria-valuetext','50%');
   expect(await mute.locator('svg').innerHTML()).toBe(original);
 });
+
+test('open settings reflect external track changes and ignore a second pending selection',async({page})=>{
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.id='dynamic-settings';root.style.width='640px';root.append(video);document.body.append(root);
+    let qualities=[{id:'auto',label:'Auto',active:true},{id:'low',label:'Low',active:false}],audio=[],text=[],readCount=0;
+    let complete;const calls=[];const listeners=new Set();
+    const emit=()=>{for(const listener of listeners)listener()};
+    const p=createVideoPlayer({getState:()=>({paused:true,ended:false,currentTime:0,duration:100,playbackRate:1,volume:1,muted:false}),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},play(){},pause(){},getQualities(){readCount++;return qualities},setQuality(id){calls.push(id);return new Promise(resolve=>{complete=()=>{qualities=qualities.map(q=>({...q,active:q.id===id}));emit();resolve()}})},getAudioTracks(){return audio},setAudioTrack(){},getTextTracks(){return text},setTextTrack(){}});
+    const view=mountVideoView(root,p,{video,autoChapters:false,settingsRefreshInterval:250});
+    window.dynamicSettings={view,p,calls,reads:()=>readCount,change(){qualities=[...qualities,{id:'high',label:'High',active:false}];audio=[{id:'en',label:'English',language:'en',active:true},{id:'fr',label:'French',language:'fr',active:false}];text=[{id:'en',label:'English',language:'en',kind:'subtitles',active:false}];emit()},complete(){complete()}};
+  });
+  const root=page.locator('#dynamic-settings'),settings=root.getByRole('button',{name:'Settings'});
+  await settings.click();
+  const quality=root.getByRole('combobox',{name:'Quality'});
+  await expect(quality).toHaveValue('auto');
+  await page.evaluate(()=>window.dynamicSettings.change());
+  await expect(quality.locator('option')).toHaveCount(3);
+  await expect(root.getByRole('combobox',{name:'Audio track'})).toBeVisible();
+  await expect(root.getByRole('combobox',{name:'Subtitles'})).toBeVisible();
+  await quality.selectOption('low');
+  await expect(quality).toHaveAttribute('aria-disabled','true');
+  await quality.evaluate(el=>{el.value='high';el.dispatchEvent(new Event('change',{bubbles:true}))});
+  await expect(quality).toHaveValue('low');
+  expect(await page.evaluate(()=>window.dynamicSettings.calls)).toEqual(['low']);
+  await page.evaluate(()=>window.dynamicSettings.complete());
+  await expect(quality).not.toHaveAttribute('aria-disabled');
+  await expect(quality).toHaveValue('low');
+  await settings.click();
+  const count=await page.evaluate(()=>window.dynamicSettings.reads());
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(()=>window.dynamicSettings.reads())).toBe(count);
+  await page.evaluate(()=>{window.dynamicSettings.view.destroy();window.dynamicSettings.p.destroy()});
+});

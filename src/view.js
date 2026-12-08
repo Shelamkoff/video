@@ -65,7 +65,7 @@ function createOption(document, value, label) {
  * Do not mount over third-party embeds that prohibit overlays.
  */
 export function mountVideoView(root, player, options) {
-  const { video, onBack, onPrevious, onNext, hideDelay = 3000, doubleTapSeek = 10, autoChapters = true, chapterLanguage, accessibleLabel = 'Video player' } = options;
+  const { video, onBack, onPrevious, onNext, hideDelay = 3000, doubleTapSeek = 10, autoChapters = true, chapterLanguage, accessibleLabel = 'Video player', settingsRefreshInterval = 1000 } = options;
   if (!root || !video || video.parentElement !== root || video.localName !== 'video') {
     throw new TypeError('The root must contain the supplied video element');
   }
@@ -75,6 +75,7 @@ export function mountVideoView(root, player, options) {
   if (typeof autoChapters !== 'boolean') throw new TypeError('autoChapters must be boolean');
   if (chapterLanguage !== undefined && typeof chapterLanguage !== 'string') throw new TypeError('chapterLanguage must be a string');
   if (typeof accessibleLabel !== 'string' || !accessibleLabel.trim()) throw new TypeError('accessibleLabel must be nonempty');
+  if (!Number.isFinite(settingsRefreshInterval) || settingsRefreshInterval < 250 || settingsRefreshInterval > 60000) throw new RangeError('settingsRefreshInterval must be 250–60000 ms');
   const document = root.ownerDocument;
   const window = document.defaultView;
   const events = new window.AbortController();
@@ -170,6 +171,11 @@ export function mountVideoView(root, player, options) {
   let activeThumbnail = null;
   let menuRevision = 0;
   let menuEvents = null;
+  let menuTimer;
+  let menuRead = null;
+  let menuDirty = false;
+  const pendingSettings = new Map();
+  const settingReads = new Map();
   let bufferSignature = '';
   let indexedChapters = null;
   let indexedStart;
@@ -194,14 +200,14 @@ export function mountVideoView(root, player, options) {
     showControls();
   }
 
-  function run(action, {navigation=false, refreshSettings=false} = {}) {
+  function run(action, {navigation=false} = {}) {
     if (!active) return;
     status.hidden = true;
     const revision = player.sourceRevision, epoch = mediaEpoch;
     const currentSource=()=>active&&revision===player.sourceRevision&&epoch===mediaEpoch;
     const finished=()=>{
       requestRefresh();
-      if(refreshSettings&&currentSource()&&!menu.hidden)void populateMenu();
+
     };
     const failed = error => {
       if(active && (navigation || currentSource())) report(error);
@@ -229,8 +235,14 @@ export function mountVideoView(root, player, options) {
     }
   }
 
+  function stopMenuRefresh() {
+    window.clearTimeout(menuTimer);menuTimer=undefined;
+    menuRead=null;menuDirty=false;
+  }
+
   function closeMenu(returnFocus = false) {
     menuRevision++;
+    stopMenuRefresh();
     lastMenuChapter = null;
     const focused=menu.contains(document.activeElement);
     menuEvents?.abort();
@@ -258,58 +270,109 @@ export function mountVideoView(root, player, options) {
     if (existing.length !== options.length || existing.some((item, index) => item.value !== options[index][0] || item.textContent !== options[index][1])) {
       select.replaceChildren(...options.map(([value, label]) => createOption(document, value, label)));
     }
-    select.value = String(selected ?? '');
-    select.disabled=options.length===0;
+    const value=String(selected ?? '');
+    if(select.value!==value)select.value=value;
+    select.disabled=options.length===0||pendingSettings.has(select);
     select.removeAttribute('aria-busy');
-    if (focused && document.activeElement !== select) select.focus();
+    if (focused && document.activeElement !== select&&!select.disabled) select.focus();
+  }
+
+  function scheduleMenuRefresh() {
+    window.clearTimeout(menuTimer);
+    if(active&&!menu.hidden)menuTimer=window.setTimeout(()=>{menuTimer=undefined;void populateMenu()},settingsRefreshInterval);
+  }
+
+  function updateSetting(select, action) {
+    if(!active||select.disabled)return;
+    if(pendingSettings.has(select)){select.value=pendingSettings.get(select).value;return}
+    const token={value:select.value};
+    settingReads.delete(select);
+    const epoch=mediaEpoch,revision=player.sourceRevision;
+    pendingSettings.set(select,token);
+    // Keep focus on the control while a command is pending. A native disabled
+    // select can lose focus and close the disclosure in some browsers.
+    select.setAttribute('aria-disabled','true');
+    select.setAttribute('aria-busy','true');
+    const chosen=select.value;
+    status.hidden=true;
+    const current=()=>active&&epoch===mediaEpoch&&revision===player.sourceRevision&&pendingSettings.get(select)===token;
+    const done=error=>{
+      if(!current())return;
+      pendingSettings.delete(select);
+      select.removeAttribute('aria-disabled');
+      select.removeAttribute('aria-busy');
+      if(error!==undefined)report(error);
+      requestRefresh();
+      if(!menu.hidden){menuDirty=true;void populateMenu()}
+    };
+    try{Promise.resolve(action(chosen)).then(()=>done(),error=>done(error??Error('Settings command failed')))}
+    catch(error){done(error)}
   }
 
   async function populateMenu(initial = false) {
+    if(!active||menu.hidden)return;
+    if(menuRead){menuDirty=true;return}
+    const token={};
+    menuRead=token;
+    menuDirty=false;
     const revision = ++menuRevision;
     const sourceRevision=player.sourceRevision, epoch=mediaEpoch;
-    const valid = () => active && !menu.hidden && revision === menuRevision && sourceRevision===player.sourceRevision && epoch===mediaEpoch;
+    const valid = () => active && !menu.hidden && menuRead===token && revision === menuRevision && sourceRevision===player.sourceRevision && epoch===mediaEpoch;
     const c = player.capabilities;
     updateChapters();
     if(initial){
       for(const select of [rate,quality,audio,captions]){
-        if(select.parentElement.hidden)continue;
-        select.replaceChildren();select.disabled=true;select.setAttribute('aria-busy','true');
+        if(pendingSettings.has(select))continue;
+        select.replaceChildren();select.disabled=true;
+        if(!select.parentElement.hidden)select.setAttribute('aria-busy','true');
       }
     }
     const tasks = [];
-    if (c.playbackRate) tasks.push((async () => {
-      const rates = c.playbackRates ? await player.getPlaybackRates() : [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2];
-      if (!valid()) return;
+    // Each read captures the command token at start. Responses that overlap a
+    // command are obsolete, even if the command has already settled.
+    const add=(select,read,apply)=>{
+      if(pendingSettings.has(select))return;
+      const ticket={};
+      settingReads.set(select,ticket);
+      const current=()=>valid()&&settingReads.get(select)===ticket&&!pendingSettings.has(select);
+      tasks.push((async()=>{
+        try{
+          const values=await read();
+          if(current())apply(values);
+        }catch(error){
+          if(current()){
+            select.disabled=true;select.replaceChildren();select.removeAttribute('aria-busy');
+            if(initial)report(error);
+          }
+        }
+      })());
+    };
+    if (c.playbackRate) add(rate,()=>c.playbackRates?player.getPlaybackRates():Promise.resolve([.25,.5,.75,1,1.25,1.5,1.75,2]),rates=>{
       const values = [...new Set([...rates, state?.playbackRate].filter(value => Number.isFinite(value) && value > 0))].sort((a, b) => a - b);
       setSelect(rate, values.map(value => [String(value), value === 1 ? 'Normal' : value + '×']), state?.playbackRate);
-    })());
-    if (c.qualities && c.qualitySelection) tasks.push((async () => {
-      const values = await player.getQualities();
-      if (valid()) {
-        find('quality-row').hidden=values.length===0;
-        setSelect(quality, values.map(item => [item.id, item.label]), values.find(item => item.active)?.id);
-      }
-    })());
-    if (c.audioTracks && c.audioTrackSelection) tasks.push((async () => {
-      const values = await player.getAudioTracks();
-      if (!valid()) return;
-      find('audio-row').hidden = values.length < 2;
+    });
+    if (c.qualities && c.qualitySelection) add(quality,()=>player.getQualities(),values=>{
+      find('quality-row').hidden=values.length===0;
+      setSelect(quality, values.map(item => [item.id, item.label]), values.find(item => item.active)?.id);
+    });
+    if (c.audioTracks && c.audioTrackSelection) add(audio,()=>player.getAudioTracks(),values=>{
+      find('audio-row').hidden=values.length<2;
       setSelect(audio, values.map(item => [item.id, item.label || item.language]), values.find(item => item.active)?.id);
-    })());
-    if (c.textTracks && c.textTrackSelection) tasks.push((async () => {
-      const values = await player.getTextTracks();
-      if (valid()) {
-        find('captions-row').hidden=values.length===0;
-        setSelect(captions, [['', 'Off'], ...values.map(item => [item.id, item.label || item.language])], values.find(item => item.active)?.id ?? '');
+    });
+    if (c.textTracks && c.textTrackSelection) add(captions,()=>player.getTextTracks(),values=>{
+      find('captions-row').hidden=values.length===0;
+      setSelect(captions, [['', 'Off'], ...values.map(item => [item.id, item.label || item.language])], values.find(item => item.active)?.id ?? '');
+    });
+    try{await Promise.all(tasks)}
+    finally{
+      if(valid()){
+        menuRead=null;
+        if(menuDirty)void populateMenu();
+        else scheduleMenuRefresh();
       }
-    })());
-    const results = await Promise.allSettled(tasks);
-    if (valid()) {
-      for(const select of [rate,quality,audio,captions])select.removeAttribute('aria-busy');
-      const failure = results.find(result => result.status === 'rejected');
-      if (failure) report(failure.reason);
     }
   }
+
 
   function hidePreview() {
     requestedPreview = null;
@@ -483,7 +546,7 @@ export function mountVideoView(root, player, options) {
     setAttribute(volume,'aria-valuetext',state.volume===null?'Unknown':Math.round(Number(volume.value)*100)+'%');
     setLabel(fullscreen, display?.fullscreen ? 'minimize' : 'fullscreen', display?.fullscreen ? 'Exit fullscreen' : 'Fullscreen');
     setText(pip,display?.pictureInPicture?'Exit picture in picture':'Picture in picture');
-    if (!menu.hidden && state.playbackRate !== null && document.activeElement !== rate) rate.value = String(state.playbackRate);
+    if (!menu.hidden && state.playbackRate !== null && document.activeElement !== rate&&!pendingSettings.has(rate)) rate.value = String(state.playbackRate);
     if (changedPlayback) showControls();
   }
 
@@ -496,8 +559,9 @@ export function mountVideoView(root, player, options) {
     state=null;display=null;bounds=null;scrubbing=false;
     resetGesture();hidePreview();
     if(!menu.hidden)closeMenu();
+    pendingSettings.clear();settingReads.clear();
     for(const select of [rate,quality,audio,captions]){
-      select.replaceChildren();select.disabled=true;select.removeAttribute('aria-busy');
+      select.replaceChildren();select.disabled=true;select.removeAttribute('aria-busy');select.removeAttribute('aria-disabled');
     }
     status.hidden=true;
     seek.disabled=true;
@@ -667,6 +731,7 @@ export function mountVideoView(root, player, options) {
     stopChapters = null;
     events.abort();
     menuEvents?.abort();menuEvents=null;
+    stopMenuRefresh();pendingSettings.clear();settingReads.clear();
     clearHide();
     if(refreshFrame!==null)window.cancelAnimationFrame(refreshFrame);
     refreshFrame=null;readToken=null;dirty=false;
@@ -737,10 +802,10 @@ export function mountVideoView(root, player, options) {
       if (target >= bounds.start && target < bounds.end) run(() => player.seek(target));
     }
   });
-  listen(rate, 'change', () => {if(!rate.disabled)run(() => player.setPlaybackRate(Number(rate.value)),{refreshSettings:true});});
-  listen(quality, 'change', () => {if(!quality.disabled)run(() => player.setQuality(quality.value),{refreshSettings:true});});
-  listen(audio, 'change', () => {if(!audio.disabled)run(() => player.setAudioTrack(audio.value),{refreshSettings:true});});
-  listen(captions, 'change', () => {if(!captions.disabled)run(() => player.setTextTrack(captions.value || null),{refreshSettings:true});});
+  listen(rate,'change',()=>updateSetting(rate,value=>player.setPlaybackRate(Number(value))));
+  listen(quality,'change',()=>updateSetting(quality,value=>player.setQuality(value)));
+  listen(audio,'change',()=>updateSetting(audio,value=>player.setAudioTrack(value)));
+  listen(captions,'change',()=>updateSetting(captions,value=>player.setTextTrack(value || null)));
   listen(pip, 'click', () => run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture()));
   listen(goLive,'click',()=>{if(state?.live===true&&bounds)run(()=>player.goLive())});
   listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });

@@ -22,6 +22,8 @@ export interface VideoViewOptions extends VideoMetadata {
   /** Optional exact language tag for native chapter selection. */
   readonly chapterLanguage?: string;
   readonly hideDelay?: number;
+  /** Open settings refresh interval in milliseconds, 250–60000; defaults to 1000. */
+  readonly settingsRefreshInterval?: number;
   /** Seconds per double tap on a side of the video; defaults to 10, 0 disables seeking. */
   readonly doubleTapSeek?: number;
 }
