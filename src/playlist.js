@@ -1,0 +1,158 @@
+import { normalizeVideoSource } from './source.js';
+
+export class PlaylistDestroyedError extends Error {
+  constructor() {
+    super('Video playlist has been destroyed');
+    this.name = 'PlaylistDestroyedError';
+  }
+}
+
+function normalizeItems(items) {
+  if (!Array.isArray(items)) throw new TypeError('Playlist items must be an array');
+  const ids = new Set();
+  return Object.freeze(Array.from(items, item => {
+    if (!item || typeof item.id !== 'string' || !item.id.trim() || ids.has(item.id)) {
+      throw new TypeError('Playlist item ids must be unique nonempty strings');
+    }
+    ids.add(item.id);
+    const { id, title } = item;
+    if (title !== undefined && typeof title !== 'string') throw new TypeError('Item title must be a string');
+    return Object.freeze({ id, title: title ?? '', source: normalizeVideoSource(item.source) });
+  }));
+}
+
+export function createVideoPlaylist(player, input, { initialIndex = null, repeat = false, onListenerError = error => console.error(error) } = {}) {
+  if (!player?.capabilities?.source) throw new TypeError('Playlist requires a source-capable player');
+  const items = normalizeItems(input);
+  const isIndex = index => Number.isInteger(index) && index >= 0 && index < items.length;
+  if (initialIndex !== null && !isIndex(initialIndex)) throw new RangeError('Invalid initial playlist index');
+  if (typeof repeat !== 'boolean') throw new TypeError('Repeat must be boolean');
+  if (typeof onListenerError !== 'function') throw new TypeError('onListenerError must be a function');
+
+  let currentIndex = initialIndex;
+  let pendingIndex = null;
+  let destroyed = false;
+  let activeJob = null;
+  const queue = [];
+  const listeners = new Set();
+
+  function target(direction) {
+    if (!items.length) return null;
+    if (currentIndex === null) return direction === 1 ? 0 : items.length - 1;
+    const candidate = currentIndex + direction;
+    if (isIndex(candidate)) return candidate;
+    return repeat && items.length > 1 ? (candidate + items.length) % items.length : null;
+  }
+
+  function snapshot() {
+    return Object.freeze({
+      items,
+      currentIndex,
+      pendingIndex,
+      current: currentIndex === null ? null : items[currentIndex],
+      canNext: target(1) !== null,
+      canPrevious: target(-1) !== null,
+      repeat
+    });
+  }
+
+  function notify() {
+    if (destroyed || !listeners.size) return;
+    const state = snapshot();
+    for (const listener of [...listeners]) {
+      if (destroyed) break;
+      if (!listeners.has(listener)) continue;
+      try { listener(state); }
+      catch (error) {
+        try { onListenerError(error); }
+        catch { /* Observers cannot invalidate a source transaction. */ }
+      }
+    }
+  }
+
+  async function process(job) {
+    try {
+      const index = job.index ?? target(job.direction);
+      if (index === null) return snapshot();
+      if (index !== currentIndex) {
+        pendingIndex = index;
+        notify();
+        if (destroyed) throw new PlaylistDestroyedError();
+        try { await player.loadSource(items[index].source); }
+        catch (error) {
+          if (!destroyed) {
+            // A rejected provider request may already have changed its media.
+            currentIndex = null;
+            pendingIndex = null;
+            notify();
+          }
+          throw error;
+        }
+        if (destroyed) throw new PlaylistDestroyedError();
+        currentIndex = index;
+        pendingIndex = null;
+        notify();
+      }
+      if (destroyed) throw new PlaylistDestroyedError();
+      if (job.play) await player.play();
+      if (destroyed) throw new PlaylistDestroyedError();
+      return snapshot();
+    } finally {
+      if (!destroyed && pendingIndex !== null) {
+        pendingIndex = null;
+        notify();
+      }
+    }
+  }
+
+  function pump() {
+    if (destroyed || activeJob || !queue.length) return;
+    const job = queue.shift();
+    activeJob = job;
+    // process starts immediately, preserving activation where the provider allows it.
+    process(job).then(job.resolve, job.reject).finally(() => {
+      activeJob = null;
+      pump();
+    });
+  }
+
+  function enqueue(index, direction, options = {}) {
+    if (destroyed) return Promise.reject(new PlaylistDestroyedError());
+    const { play = false } = options;
+    if (typeof play !== 'boolean') return Promise.reject(new TypeError('Play must be boolean'));
+    if (queue.length >= 32) return Promise.reject(new RangeError('Playlist navigation queue is full'));
+    return new Promise((resolve, reject) => {
+      queue.push({ index, direction, play, resolve, reject });
+      pump();
+    });
+  }
+
+  return Object.freeze({
+    getState() {
+      if (destroyed) throw new PlaylistDestroyedError();
+      return snapshot();
+    },
+    subscribe(listener) {
+      if (destroyed) throw new PlaylistDestroyedError();
+      if (typeof listener !== 'function') throw new TypeError('Listener must be a function');
+      const subscription = state => listener(state);
+      listeners.add(subscription);
+      return () => { listeners.delete(subscription); };
+    },
+    async select(index, options) {
+      if (destroyed) throw new PlaylistDestroyedError();
+      if (!isIndex(index)) throw new RangeError('Invalid playlist index');
+      return enqueue(index, 0, options);
+    },
+    async next(options) { return enqueue(null, 1, options); },
+    async previous(options) { return enqueue(null, -1, options); },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      listeners.clear();
+      activeJob?.reject(new PlaylistDestroyedError());
+      for (const job of queue.splice(0)) job.reject(new PlaylistDestroyedError());
+      // An accepted provider load cannot be rolled back by destroying its caller.
+    }
+  });
+}

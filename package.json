@@ -35,6 +35,10 @@
     "./styles.css": {
       "types": "./types/styles.d.ts",
       "default": "./src/styles.css"
+    },
+    "./playlist": {
+      "types": "./types/playlist.d.ts",
+      "import": "./src/playlist.js"
     }
   },
   "files": [

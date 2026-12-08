@@ -1,0 +1,147 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createVideoPlayer } from '../src/index.js';
+import { createVideoPlaylist, PlaylistDestroyedError } from '../src/playlist.js';
+
+function deferred() {
+  let resolve, reject;
+  const promise=new Promise((a,b)=>{resolve=a;reject=b});
+  return {promise,resolve,reject};
+}
+function fixture(loadSource, play=()=>{}) {
+  const calls=[];
+  const player=createVideoPlayer({
+    getState:()=>({}),subscribe:()=>()=>{},pause(){},play,
+    loadSource(source){calls.push(source.src);return loadSource?.(source);}
+  });
+  const items=['a','b','c'].map(id=>({id,title:id,source:{kind:'custom',src:id}}));
+  return {player,items,calls};
+}
+
+test('playlist owns immutable metadata and does not reload an adopted source',async()=>{
+  const {player,items,calls}=fixture();
+  const playlist=createVideoPlaylist(player,items,{initialIndex:0});
+  items[0].source.src='changed';
+  const state=playlist.getState();
+  assert.equal(state.current.source.src,'a');
+  assert.equal(Object.isFrozen(state.items),true);
+  assert.equal(Object.isFrozen(state.current.source),true);
+  await playlist.select(0);
+  assert.deepEqual(calls,[]);
+  await playlist.next();
+  assert.deepEqual(calls,['b']);
+  assert.equal(playlist.getState().currentIndex,1);
+  playlist.destroy();
+  player.destroy();
+});
+
+test('queued next actions resolve against committed indices in order',async()=>{
+  const first=deferred(), second=deferred();
+  const {player,items,calls}=fixture(source=>source.src==='b'?first.promise:second.promise);
+  const playlist=createVideoPlaylist(player,items,{initialIndex:0});
+  const pending=playlist.next();
+  const queued=playlist.next();
+  assert.deepEqual(calls,['b']);
+  assert.equal(playlist.getState().pendingIndex,1);
+  assert.equal(playlist.getState().currentIndex,0);
+  first.resolve();
+  const firstState=await pending;
+  assert.equal(firstState.currentIndex,1);
+  await Promise.resolve();
+  assert.deepEqual(calls,['b','c']);
+  second.resolve();
+  assert.equal((await queued).currentIndex,2);
+  assert.equal(playlist.getState().canNext,false);
+  playlist.destroy();player.destroy();
+});
+
+test('repeat wraps; nonrepeating boundary and empty playlist do nothing',async()=>{
+  const {player,items,calls}=fixture();
+  const none=createVideoPlaylist(player,items,{initialIndex:2});
+  assert.equal((await none.next()).currentIndex,2);
+  none.destroy();
+  const loop=createVideoPlaylist(player,items,{initialIndex:2,repeat:true});
+  assert.equal((await loop.next()).currentIndex,0);
+  assert.equal((await loop.previous()).currentIndex,2);
+  loop.destroy();
+  const empty=createVideoPlaylist(player,[]);
+  assert.equal((await empty.next()).currentIndex,null);
+  assert.equal((await empty.previous()).canPrevious,false);
+  await assert.rejects(empty.select(0),RangeError);
+  assert.deepEqual(calls,['a','c']);
+  empty.destroy();player.destroy();
+});
+
+test('load failure clears uncertain selection; playback failure preserves accepted selection',async()=>{
+  const {player,items,calls}=fixture(source=>{if(source.src==='b')throw Error('load failed')},()=>{throw Error('autoplay blocked')});
+  const list=createVideoPlaylist(player,items,{initialIndex:0});
+  await assert.rejects(list.select(1),/load failed/);
+  assert.equal(list.getState().currentIndex,null);
+  await assert.rejects(list.select(2,{play:true}),/autoplay blocked/);
+  assert.equal(list.getState().currentIndex,2);
+  assert.deepEqual(calls,['b','c']);
+  list.destroy();player.destroy();
+});
+
+test('destruction rejects active and queued waits and prevents late playback or notification',async()=>{
+  const wait=deferred();
+  let played=0, notifications=0;
+  const {player,items,calls}=fixture(()=>wait.promise,()=>played++);
+  const list=createVideoPlaylist(player,items);
+  list.subscribe(()=>notifications++);
+  const pending=list.select(0,{play:true});
+  const queued=list.select(1);
+  const first=assert.rejects(pending,PlaylistDestroyedError);
+  const second=assert.rejects(queued,PlaylistDestroyedError);
+  assert.equal(notifications,1);
+  list.destroy();list.destroy();
+  await Promise.all([first,second]);
+  wait.resolve();
+  await Promise.resolve();await Promise.resolve();await Promise.resolve();
+  assert.equal(played,0);
+  assert.equal(notifications,1);
+  assert.deepEqual(calls,['a']);
+  await assert.rejects(list.next(),PlaylistDestroyedError);
+  assert.throws(()=>list.getState(),PlaylistDestroyedError);
+  player.destroy();
+});
+
+test('observer errors and independent unsubscription cannot corrupt navigation',async()=>{
+  const {player,items}=fixture();
+  let failures=0, notices=0;
+  const list=createVideoPlaylist(player,items,{onListenerError:()=>failures++});
+  list.subscribe(()=>{throw Error('observer')});
+  const listener=()=>notices++;
+  const off=list.subscribe(listener);
+  list.subscribe(listener);
+  off();off();
+  const result=await list.next();
+  assert.equal(result.currentIndex,0);
+  assert.equal(failures,2);
+  assert.equal(notices,2);
+  list.destroy();player.destroy();
+});
+
+test('invalid inputs do not request media',async()=>{
+  const {player,items,calls}=fixture();
+  assert.throws(()=>createVideoPlaylist(player,[items[0],items[0]]),TypeError);
+  assert.throws(()=>createVideoPlaylist(player,items,{initialIndex:3}),RangeError);
+  const list=createVideoPlaylist(player,items);
+  await assert.rejects(list.select(-1),RangeError);
+  await assert.rejects(list.next({play:1}),TypeError);
+  assert.deepEqual(calls,[]);
+  list.destroy();player.destroy();
+});
+
+test('navigation queue is bounded',async()=>{
+  const wait=deferred();
+  const {player,items}=fixture(()=>wait.promise);
+  const list=createVideoPlaylist(player,items);
+  const jobs=Array.from({length:33},()=>list.next());
+  await assert.rejects(list.next(),/queue is full/);
+  const settled=Promise.allSettled(jobs);
+  list.destroy();
+  assert.equal((await settled).filter(result=>result.status==='rejected').length,33);
+  wait.resolve();
+  player.destroy();
+});

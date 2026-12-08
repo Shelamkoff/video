@@ -85,6 +85,22 @@ Use `player.loadSource({kind, src})` with the adapter already attached to the pl
 
 The promise confirms the provider's source request; native/HLS/YouTube may still be loading or cueing. Vimeo waits for the SDK's load promise. Loading does not request playback, but underlying autoplay configuration may apply. Check `capabilities.source`; older/custom SDKs without source loading reject as unsupported. A second load while the first is pending rejects with `SourceLoadInProgressError`. A rejection may leave the provider partially changed. Switch within the existing adapter; switching between different provider kinds requires a different adapter. Source ownership and network readiness remain with the provider.
 
+## Playlists
+
+```js
+import { createVideoPlaylist } from './src/playlist.js';
+
+const playlist = createVideoPlaylist(player, [
+  { id: 'one', title: 'First', source: { kind: 'native', src: '/first.mp4' } },
+  { id: 'two', title: 'Second', source: { kind: 'native', src: '/second.mp4' } }
+], { repeat: true });
+await playlist.select(0);
+await playlist.next({ play: true });
+// On teardown: playlist.destroy(); player.destroy();
+```
+
+The playlist borrows a source-capable player and serializes its navigation commands (up to 32 waiting requests). Items and snapshots are immutable. By default no item is selected; `initialIndex` adopts a source the caller already loaded. `repeat` wraps navigation, and `select(index)`, `next()`, `previous()` return snapshots after acceptance of the source and optional playback request. A boundary or reselect is a no-op (reselect can still request play). `subscribe(listener)` delivers changed selection/pending snapshots; returns an unsubscriber; observer exceptions are sent to `onListenerError` (defaults to console.error). `getState()` reads the current snapshot including `currentIndex`, `pendingIndex`, `current`, `canNext`, `canPrevious`. Failed source loads clear the uncertain selection; rejected playback does not undo an accepted source. Autoplay and user activation restrictions remain in effect. Do not issue direct source loads while the playlist owns selection. `destroy()` rejects active/queued navigation waits and prevents late notifications or follow-up playback, but does not cancel an already accepted provider load or destroy the player. Auto-advance on end is not provided yet.
+
 ## Styled controls
 
 ```html
