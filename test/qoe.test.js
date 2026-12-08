@@ -191,6 +191,7 @@ test('a stalled or failed diagnostic read cannot stall phase observation',async(
   const f=fixture(),hold=deferred();f.player.use(f.qoe.plugin);await flush();
   f.diagReader(()=>hold.promise);await flush();
   f.update(100,{paused:false,currentTime:1});await flush();
+  f.update(150,{currentTime:1.5});await flush();
   f.update(200,{currentTime:2,buffering:true});await flush();
   assert.equal(f.qoe.getMetrics().phase,'rebuffering');
   hold.reject(Error('diagnostic read failed'));await flush();
@@ -198,5 +199,18 @@ test('a stalled or failed diagnostic read cannot stall phase observation',async(
   assert.equal(f.reports[0].message,'diagnostic read failed');
   f.diagReader(null);await flush();
   assert.equal(f.qoe.getMetrics().diagnostics.width,640);
+  f.player.destroy();
+});
+
+
+test('paired frame counters decreasing at different rates must not produce negative deltas',async()=>{
+  const f=fixture();f.player.use(f.qoe.plugin);await flush();
+  f.update(100,{},{totalVideoFrames:50,droppedVideoFrames:8});await flush();
+  f.update(200,{},{totalVideoFrames:49,droppedVideoFrames:4});await flush();
+  assert.equal(f.qoe.getMetrics().observedTotalFrames,50);
+  assert.equal(f.qoe.getMetrics().observedDroppedFrames,8);
+  f.update(300,{},{totalVideoFrames:60,droppedVideoFrames:5});await flush();
+  assert.equal(f.qoe.getMetrics().observedTotalFrames,61);
+  assert.equal(f.qoe.getMetrics().observedDroppedFrames,9);
   f.player.destroy();
 });
