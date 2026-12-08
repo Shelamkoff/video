@@ -122,3 +122,12 @@
   .vp-player .vp-menu { border:1px solid CanvasText; }
 }
 .vp-player .vp-live { min-height:24px; min-width:24px; }
+
+
+/* Optional catalog selector; keep its styling scoped outside the player. */
+.vp-collection-selector { display: flex; flex-wrap: wrap; gap: 12px; color: var(--vp-color,inherit); }
+.vp-collection-selector label { display: grid; gap: 5px; flex: 1 1 150px; min-width: 0; font: inherit; }
+.vp-collection-selector label > span { font-size: .75rem; }
+.vp-collection-selector select { min-width: 0; width: 100%; color: inherit; font: inherit; background: var(--vp-menu-bg,#25242c); color-scheme: dark; border: 1px solid #ffffff30; border-radius: 8px; padding: 8px 10px; min-height: 40px; }
+.vp-collection-selector select:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.vp-collection-selector select:disabled { opacity: .6; cursor: default; }

@@ -123,3 +123,8 @@ removeAds();
 import {createLinearAdProvider} from '@shelamkoff/video/ads/linear';
 declare const adVideo: HTMLVideoElement;
 const directAds: AdProvider=createLinearAdProvider(adVideo,{resolveAds:()=>[{src:'/ad.mp4',skippableAfter:5}]});
+
+import {mountCollectionSelector} from '@shelamkoff/video/collection-view';
+const seriesSelector=mountCollectionSelector(root,serial,{groupLabel:'Season',itemLabel:'Episode'});
+seriesSelector.setDisabled(true);seriesSelector.destroy();
+const routedViewOptions: VideoViewOptions={video,onPlay:()=>adController.play()};

@@ -95,6 +95,10 @@
     "./ads/linear": {
       "types": "./types/ads/linear.d.ts",
       "import": "./src/ads/linear.js"
+    },
+    "./collection-view": {
+      "types": "./types/collection-view.d.ts",
+      "import": "./src/collection-view.js"
     }
   },
   "files": [

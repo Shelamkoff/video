@@ -17,6 +17,8 @@ export interface VideoViewOptions extends VideoMetadata {
   readonly onBack?: () => void | Promise<void>;
   readonly onPrevious?: () => void | Promise<void>;
   readonly onNext?: () => void | Promise<void>;
+  /** Optional content-start route, e.g. pre-roll coordination. Pause remains native. */
+  readonly onPlay?: () => void | Promise<void>;
   /** Discover native chapter cues when explicit chapters are omitted (default true). */
   readonly autoChapters?: boolean;
   /** Optional exact language tag for native chapter selection. */

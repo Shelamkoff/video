@@ -65,11 +65,12 @@ function createOption(document, value, label) {
  * Do not mount over third-party embeds that prohibit overlays.
  */
 export function mountVideoView(root, player, options) {
-  const { video, onBack, onPrevious, onNext, hideDelay = 3000, doubleTapSeek = 10, autoChapters = true, chapterLanguage, accessibleLabel = 'Video player', settingsRefreshInterval = 1000 } = options;
+  const { video, onBack, onPrevious, onNext, onPlay, hideDelay = 3000, doubleTapSeek = 10, autoChapters = true, chapterLanguage, accessibleLabel = 'Video player', settingsRefreshInterval = 1000 } = options;
   if (!root || !video || video.parentElement !== root || video.localName !== 'video') {
     throw new TypeError('The root must contain the supplied video element');
   }
   if (mounted.has(root)) throw new Error('A video view is already mounted here');
+  if (onPlay !== undefined && typeof onPlay !== 'function') throw new TypeError('onPlay must be a function');
   if (!Number.isFinite(hideDelay) || hideDelay < 0) throw new RangeError('hideDelay must be nonnegative and finite');
   if (!Number.isFinite(doubleTapSeek) || doubleTapSeek < 0) throw new RangeError('doubleTapSeek must be finite and nonnegative');
   if (typeof autoChapters !== 'boolean') throw new TypeError('autoChapters must be boolean');
@@ -742,7 +743,7 @@ export function mountVideoView(root, player, options) {
   function togglePlayback() {
     if (!state || state.paused === null) return;
     if (state.paused === false && !state.ended) return player.pause();
-    return player.play();
+    return onPlay ? onPlay() : player.play();
   }
 
   function toggleFullscreen() {

@@ -445,3 +445,65 @@ test('native provider changes progressive sources repeatedly without explicit du
   expect(result.durations).toHaveLength(4);
   for(const duration of result.durations){expect(duration).toBeGreaterThan(11.9);expect(duration).toBeLessThan(12.1)}
 });
+
+
+test('collection selector follows season and episode selection, preserves unrelated DOM and cleans subscriptions',async({page})=>{
+  await page.goto('/browser/streaming.html');
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createVideoSeries}=await import('/src/series.js');
+    const {mountCollectionSelector}=await import('/src/collection-view.js');
+    const root=document.createElement('div');root.id='collection-controls';
+    const marker=document.createElement('span');marker.id='unrelated-collection';root.append(marker);document.body.append(root);
+    const calls=[];
+    const player=createVideoPlayer({getState:()=>({paused:true}),subscribe:()=>()=>{},play(){},pause(){},loadSource(source){calls.push(source.src)}});
+    const series=createVideoSeries(player,{id:'show',seasons:[
+      {id:'s1',title:'Season 1',number:1,episodes:[{id:'e1',title:'Episode 1',number:1,source:{kind:'custom',src:'e1'}},{id:'e2',title:'Episode 2',number:2,source:{kind:'custom',src:'e2'}}]},
+      {id:'empty',title:'Unavailable',number:2,episodes:[]},
+      {id:'s3',title:'Season 3',number:3,episodes:[{id:'e3',title:'Episode 1',number:1,source:{kind:'custom',src:'e3'}}]}
+    ]},{initialItemId:'e1'});
+    const selected=[];
+    const selector=mountCollectionSelector(root,series,{groupLabel:'Season',itemLabel:'Episode',onSelected:state=>selected.push(state.currentItem.id)});
+    window.collectionTest={player,series,selector,calls,selected};
+  });
+  const season=page.getByLabel('Season',{exact:true}),episode=page.getByLabel('Episode',{exact:true});
+  await expect(season).toHaveValue('s1');await expect(episode).toHaveValue('e1');
+  await expect(season.locator('option[value="empty"]')).toBeDisabled();
+  await episode.selectOption('e2');
+  await expect.poll(()=>page.evaluate(()=>window.collectionTest.selected)).toEqual(['e2']);
+  await season.selectOption('s3');
+  await expect(episode).toHaveValue('e3');
+  await expect.poll(()=>page.evaluate(()=>window.collectionTest.selected)).toEqual(['e2','e3']);
+  await page.evaluate(()=>window.collectionTest.series.previousEpisode());
+  await expect(season).toHaveValue('s1');await expect(episode).toHaveValue('e2');
+  await page.evaluate(()=>window.collectionTest.selector.setDisabled(true));
+  await expect(season).toBeDisabled();await expect(episode).toBeDisabled();
+  await page.evaluate(()=>{const t=window.collectionTest;t.selector.destroy();t.series.destroy();t.player.destroy()});
+  await expect(season).toHaveCount(0);await expect(page.locator('#unrelated-collection')).toHaveCount(1);
+});
+
+test('native control view routes play through an optional host command and leaves pause unchanged',async({page})=>{
+  await page.goto('/browser/streaming.html');
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.id='routed-player';root.append(video);document.body.append(root);
+    let paused=true,emit;
+    const calls=[];
+    const player=createVideoPlayer({
+      getState:()=>({paused,ended:false,currentTime:0,duration:12}),
+      subscribe(fn){emit=fn;return()=>{}},
+      play(){calls.push('raw-play');paused=false;emit()},
+      pause(){calls.push('pause');paused=true;emit()}
+    });
+    const view=mountVideoView(root,player,{video,onPlay:async()=>{calls.push('routed-play');await player.play()}});
+    window.routedTest={player,view,calls};
+  });
+  const button=page.locator('#routed-player [data-vp=play]');
+  await expect(button).toBeEnabled();await button.click();
+  await expect.poll(()=>page.evaluate(()=>window.routedTest.calls)).toEqual(['routed-play','raw-play']);
+  await expect(button).toHaveAttribute('aria-label','Pause');
+  await button.click();
+  await expect.poll(()=>page.evaluate(()=>window.routedTest.calls)).toEqual(['routed-play','raw-play','pause']);
+  await page.evaluate(()=>{window.routedTest.view.destroy();window.routedTest.player.destroy()});
+});
