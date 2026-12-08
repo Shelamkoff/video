@@ -95,3 +95,84 @@ test('HLS changes manifest via engine without altering attached video or reusing
   assert.throws(()=>adapter.setQuality(old),RangeError);
   assert.equal(createHlsProvider(video,{}).loadSource,undefined);
 });
+
+test('silent source commands notify at start and settlement and never query obsolete media while pending',async()=>{
+  const wait=deferred();let calls=0,reads=0,src='old';
+  const p=createVideoPlayer(provider({
+    getState(){reads++;return {currentTime:src==='old'?75:2,duration:100,loading:false}},
+    getTimeline(){reads++;return {buffered:[[0,100]],seekable:[[0,100]]}},
+    getQualities(){reads++;return [{id:'old',label:'Old',active:true}]},
+    getAudioTracks(){reads++;return []},getTextTracks(){reads++;return []},getPlaybackRates(){reads++;return [1]},
+    async loadSource(source){calls++;await wait.promise;src=source.src}
+  }));
+  const notices=[],observations=[];
+  p.subscribe(()=>{notices.push([p.sourceRevision,p.sourceLoading]);observations.push(p.getState())});
+  const load=p.loadSource({kind:'custom',src:'new'});
+  assert.equal(calls,1);
+  assert.deepEqual(notices,[[1,true]]);
+  assert.equal(p.sourceLoading,true);
+  assert.equal((await observations[0]).loading,true);
+  assert.equal((await observations[0]).currentTime,null);
+  assert.deepEqual(await p.getTimeline(),{buffered:[],seekable:[]});
+  for(const name of ['getQualities','getAudioTracks','getTextTracks','getPlaybackRates'])assert.deepEqual(await p[name](),[]);
+  assert.equal(reads,0);
+  await assert.rejects(p.loadSource({kind:'custom',src:'other'}),SourceLoadInProgressError);
+  assert.deepEqual(notices,[[1,true]]);
+  wait.resolve();await load;
+  assert.deepEqual(notices,[[1,true],[1,false]]);
+  assert.equal((await observations[1]).currentTime,2);
+  assert.equal(reads,1);
+  p.destroy();
+});
+
+test('failed accepted source commands invalidate subscribers at settlement and rejected inputs do not',async()=>{
+  const failure=Error('load failed');
+  const p=createVideoPlayer(provider({loadSource(){throw failure}}));
+  const notices=[];
+  p.subscribe(()=>notices.push([p.sourceRevision,p.sourceLoading]));
+  await assert.rejects(p.loadSource(null),TypeError);
+  assert.deepEqual(notices,[]);
+  await assert.rejects(p.loadSource({kind:'custom',src:'a'}),error=>error===failure);
+  assert.deepEqual(notices,[[1,true],[1,false]]);
+  assert.equal(p.sourceLoading,false);
+  p.destroy();
+});
+
+test('observer errors and reentrant unsubscribe do not interrupt source loading or other listeners',async()=>{
+  let called=0;
+  const failures=[],notices=[];
+  const p=createVideoPlayer(provider({loadSource(){called++}}),{onListenerError:error=>{failures.push(error.message)}});
+  p.subscribe(()=>{throw Error('sync observer')});
+  p.subscribe(async()=>{throw Error('async observer')});
+  let off;
+  off=p.subscribe(()=>{notices.push('removed');off()});
+  p.subscribe(()=>notices.push(p.sourceLoading));
+  await p.loadSource({kind:'custom',src:'a'});
+  await Promise.resolve();
+  assert.equal(called,1);
+  assert.deepEqual(notices,['removed',true,false]);
+  assert.deepEqual(failures.sort(),['async observer','async observer','sync observer','sync observer']);
+  p.destroy();
+});
+
+test('destroying during a source notification prevents provider invocation and late notifications',async()=>{
+  let called=0,notices=0;
+  const p=createVideoPlayer(provider({loadSource(){called++}}));
+  p.subscribe(()=>{notices++;p.destroy()});
+  p.subscribe(()=>notices++);
+  await assert.rejects(p.loadSource({kind:'custom',src:'a'}),/destroyed/);
+  assert.equal(called,0);
+  assert.equal(notices,1);
+  assert.equal(p.sourceLoading,false);
+});
+
+test('pending source load settles without notifications after destruction',async()=>{
+  const wait=deferred();
+  const p=createVideoPlayer(provider({loadSource:()=>wait.promise}));
+  let count=0;p.subscribe(()=>count++);
+  const load=p.loadSource({kind:'custom',src:'a'});
+  assert.equal(count,1);
+  p.destroy();wait.resolve();await load;
+  assert.equal(count,1);
+  assert.equal(p.sourceLoading,false);
+});

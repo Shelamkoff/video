@@ -143,8 +143,8 @@ const mutants=[
   [
     "notification argument isolation",
     "src/index.js",
-    "return subscribeOwned(notify=>provider.subscribe(notify),()=>listener());",
-    "return subscribeOwned(notify=>provider.subscribe(notify),listener);",
+    "return subscribeOwned(notify=>provider.subscribe(notify),()=>listener(),stateListeners);",
+    "return subscribeOwned(notify=>provider.subscribe(notify),listener,stateListeners);",
     "test/plugins.test.js"
   ],
   [
@@ -377,6 +377,27 @@ const mutants=[
     "state.live !== true && state.loading !== true && Number.isFinite(state.duration)",
     "state.live !== true && Number.isFinite(state.duration)",
     "test/resume.test.js"
+  ],
+  [
+    "source begin invalidation",
+    "src/index.js",
+    "        invalidateState();\n        await invoke(\"loadSource\",request);",
+    "        await invoke(\"loadSource\",request);",
+    "test/source.test.js"
+  ],
+  [
+    "source settlement invalidation",
+    "src/index.js",
+    "        loadingSource=false;\n        invalidateState();",
+    "        loadingSource=false;",
+    "test/source.test.js"
+  ],
+  [
+    "source pending observation isolation",
+    "src/index.js",
+    "return loadingSource?fallback:await provider[name]();",
+    "return await provider[name]();",
+    "test/source.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

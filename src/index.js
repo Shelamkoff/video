@@ -50,11 +50,13 @@ function ensureSyncCleanup(result, name){
   }
 }
 
-export function createVideoPlayer(provider) {
+export function createVideoPlayer(provider, {onListenerError=error=>console.error(error)} = {}) {
+  if(typeof onListenerError!=="function")throw new TypeError("Listener error callback must be a function");
   let destroyed=false;
   let loadingSource=false;
   let sourceRevision=0;
   const subscriptions=new Set();
+  const stateListeners=new Set();
   const plugins=new Map();
   let installingPlugin=false;
   for(const name of ["getState","subscribe","play","pause"]){
@@ -89,13 +91,35 @@ export function createVideoPlayer(provider) {
   const requireNumber=(value,min,max,name)=>{
     if(!Number.isFinite(value)||value<min||value>max)throw new RangeError(`${name} is outside the supported numeric range`);
   };
-  const subscribeOwned=(register,listener)=>{
+  // A subscriber is an observer, not part of a provider command transaction.
+  const reportListenerError=error=>{
+    try{
+      const result=onListenerError(error);
+      if(result&&typeof result.then==="function")Promise.resolve(result).catch(()=>{});
+    }catch{/* An error observer cannot own playback. */}
+  };
+  const invalidateState=()=>{
+    for(const notify of [...stateListeners])if(stateListeners.has(notify))notify();
+  };
+  const readSource=async(name,fallback)=>{
+    assertActive();
+    if(typeof provider[name]!=="function")throw new UnsupportedOperationError(name);
+    return loadingSource?fallback:await provider[name]();
+  };
+  const subscribeOwned=(register,listener,localListeners=null)=>{
     assertActive();
     if(typeof listener!=="function")throw new TypeError("Listener must be a function");
     let active=true;
     let remove;
+    const notify=(...args)=>{
+      if(!active||destroyed)return;
+      try{
+        const result=listener(...args);
+        if(result&&typeof result.then==="function")Promise.resolve(result).catch(reportListenerError);
+      }catch(error){reportListenerError(error)}
+    };
     try{
-      remove=register((...args)=>{if(active&&!destroyed)listener(...args)});
+      remove=register(notify);
       if(typeof remove!=="function"){
         if(remove&&typeof remove.then==="function")Promise.resolve(remove).catch(()=>{});
         throw new TypeError("Provider subscription must return an unsubscribe function");
@@ -107,19 +131,21 @@ export function createVideoPlayer(provider) {
     }
     const unsubscribe=()=>{
       if(!active)return;
-      active=false;subscriptions.delete(unsubscribe);ensureSyncCleanup(remove(),"Provider unsubscribe");
+      active=false;subscriptions.delete(unsubscribe);localListeners?.delete(notify);ensureSyncCleanup(remove(),"Provider unsubscribe");
     };
     if(destroyed){unsubscribe();return unsubscribe}
     subscriptions.add(unsubscribe);
+    localListeners?.add(notify);
     return unsubscribe;
   };
   const player={
     capabilities,
     get sourceRevision(){return sourceRevision},
+    get sourceLoading(){return loadingSource&&!destroyed},
     get destroyed(){return destroyed},
     async getState(){
       assertActive();
-      const state=await provider.getState();
+      const state=await readSource("getState",{loading:true});
       if(!state||typeof state!=="object")throw new TypeError("Provider must return a video state object");
       return Object.freeze({
         currentTime:observedNumber(state.currentTime,0),
@@ -136,10 +162,10 @@ export function createVideoPlayer(provider) {
       });
     },
     async getPlaybackRates(){
-      return Object.freeze([...(await invoke("getPlaybackRates"))]);
+      return Object.freeze([...(await readSource("getPlaybackRates",[]))]);
     },
     async getAudioTracks(){
-      return Object.freeze((await invoke("getAudioTracks")).map(({id,label,language,active})=>Object.freeze({id,label,language,active})));
+      return Object.freeze((await readSource("getAudioTracks",[])).map(({id,label,language,active})=>Object.freeze({id,label,language,active})));
     },
     async setAudioTrack(id){
       assertActive();
@@ -147,7 +173,7 @@ export function createVideoPlayer(provider) {
       await invoke("setAudioTrack",id);
     },
     async getTextTracks(){
-      return Object.freeze((await invoke("getTextTracks")).map(({id,label,language,kind,active})=>Object.freeze({id,label,language,kind,active})));
+      return Object.freeze((await readSource("getTextTracks",[])).map(({id,label,language,kind,active})=>Object.freeze({id,label,language,kind,active})));
     },
     async setTextTrack(id){
       assertActive();
@@ -155,7 +181,7 @@ export function createVideoPlayer(provider) {
       await invoke("setTextTrack",id);
     },
     async getQualities(){
-      return Object.freeze((await invoke("getQualities")).map(({id,label,active})=>Object.freeze({id,label,active})));
+      return Object.freeze((await readSource("getQualities",[])).map(({id,label,active})=>Object.freeze({id,label,active})));
     },
     async setQuality(id){
       assertActive();
@@ -163,7 +189,7 @@ export function createVideoPlayer(provider) {
       await invoke("setQuality",id);
     },
     async getTimeline(){
-      const timeline=await invoke("getTimeline");
+      const timeline=await readSource("getTimeline",{buffered:[],seekable:[]});
       if(!timeline||typeof timeline!=="object")throw new TypeError("Provider must return a timeline object");
       return Object.freeze({buffered:normalizeRanges(timeline.buffered),seekable:normalizeRanges(timeline.seekable)});
     },
@@ -178,7 +204,7 @@ export function createVideoPlayer(provider) {
     exitPictureInPicture:()=>invoke("exitPictureInPicture"),
     subscribe(listener){
       if(typeof listener!=="function")throw new TypeError("Listener must be a function");
-      return subscribeOwned(notify=>provider.subscribe(notify),()=>listener());
+      return subscribeOwned(notify=>provider.subscribe(notify),()=>listener(),stateListeners);
     },
     subscribeErrors(listener){
       assertActive();
@@ -242,8 +268,13 @@ export function createVideoPlayer(provider) {
       if(!capabilities.source)throw new UnsupportedOperationError("loadSource");
       loadingSource=true;
       sourceRevision++;
-      try{await invoke("loadSource",request)}
-      finally{loadingSource=false}
+      try{
+        invalidateState();
+        await invoke("loadSource",request);
+      }finally{
+        loadingSource=false;
+        invalidateState();
+      }
     },
     goLive:()=>invoke("goLive"),
     play:()=>invoke("play"),

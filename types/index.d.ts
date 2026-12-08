@@ -100,6 +100,8 @@ export interface VideoPlayer {
   readonly capabilities: Readonly<{source: boolean; errors: boolean; seek: boolean; goLive: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
   /** Advances at the start of each accepted source command, even on provider failure. */
   readonly sourceRevision: number;
+  /** Whether a source command is pending, not whether media is ready. */
+  readonly sourceLoading: boolean;
   /** True after synchronous destruction begins. */
   readonly destroyed: boolean;
   getState(): Promise<VideoState & { readonly buffering: boolean | null; readonly loading: boolean | null; readonly live: boolean | null }>;
@@ -136,4 +138,8 @@ export class UnsupportedOperationError extends Error {
 export class SourceLoadInProgressError extends Error {
   constructor();
 }
-export function createVideoPlayer(provider: VideoProvider): VideoPlayer;
+export interface VideoPlayerOptions {
+  /** Receives synchronous or asynchronous observer failures; defaults to console.error. */
+  readonly onListenerError?: (error: unknown) => void | Promise<void>;
+}
+export function createVideoPlayer(provider: VideoProvider, options?: VideoPlayerOptions): VideoPlayer;
