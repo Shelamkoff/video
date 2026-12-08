@@ -38,6 +38,14 @@ export function resolveVideoSource(input, { baseURL } = {}) {
   return Object.freeze({kind,src:baseURL === undefined ? src : url.href});
 }
 
+function nativeHlsProvider(video,fullscreenTarget) {
+  const native=createNativeProvider(video,{fullscreenTarget});
+  return {...native,loadSource(source) {
+    if(source.kind!=='hls')throw new TypeError('Expected HLS source');
+    return native.loadSource({kind:'native',src:source.src});
+  }};
+}
+
 function throwIfAborted(signal) {
   if (signal?.aborted) throw signal.reason ?? new Error('Source opening aborted');
 }
@@ -58,17 +66,16 @@ export async function openVideoSource(input, { video, fullscreenTarget, baseURL,
       owned = await factory(Object.freeze({source,video,fullscreenTarget,signal}));
     } else if (source.kind === 'native' || source.kind === 'hls' && video?.canPlayType?.('application/vnd.apple.mpegurl')) {
       if (!video) throw new TypeError('Native playback requires a video element');
-      owned = {provider:createNativeProvider(video,{fullscreenTarget})};
+      owned = {provider:source.kind==='hls'?nativeHlsProvider(video,fullscreenTarget):createNativeProvider(video,{fullscreenTarget})};
     } else {
       throw new Error('No source factory registered for '+source.kind);
     }
-    throwIfAborted(signal);
     if (!owned || typeof owned !== 'object' || (owned.dispose !== undefined && typeof owned.dispose !== 'function')) {
       throw new TypeError('Invalid source factory result');
     }
     player = createVideoPlayer(owned.provider);
-    const request = factory === undefined && source.kind === 'hls' ? {kind:'native',src:source.src} : source;
-    await player.loadSource(request);
+    throwIfAborted(signal);
+    await player.loadSource(source);
     throwIfAborted(signal);
   } catch (error) {
     const failures = [error];
@@ -103,8 +110,7 @@ export function createHlsSourceFactory(Hls, config) {
     if (!video) throw new TypeError('HLS requires a video element');
     if (!Hls.isSupported()) {
       if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        const native=createNativeProvider(video,{fullscreenTarget});
-        return {provider:{...native,loadSource(source){return native.loadSource({kind:'native',src:source.src})}}};
+        return {provider:nativeHlsProvider(video,fullscreenTarget)};
       }
       throw new Error('HLS is not supported');
     }

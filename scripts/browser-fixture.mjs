@@ -8,3 +8,11 @@ execFileSync('ffmpeg', [
   '-t', '12', '-c:v', 'libvpx', '-b:v', '300k', '-threads', '1',
   '-c:a', 'libopus', '.test-media/fixture.webm'
 ], { stdio: 'inherit' });
+
+mkdirSync('.test-media/hls', { recursive: true });
+mkdirSync('.test-media/dash', { recursive: true });
+const ffmpeg = args => execFileSync('ffmpeg', ['-hide_banner','-loglevel','error','-y',...args], {stdio:'inherit'});
+// The same short, deterministic source is encoded once and remuxed into both formats.
+ffmpeg(['-i','.test-media/fixture.webm','-c:v','libx264','-preset','ultrafast','-profile:v','baseline','-pix_fmt','yuv420p','-g','48','-keyint_min','48','-sc_threshold','0','-threads','1','-c:a','aac','-b:a','64k','.test-media/fixture.mp4']);
+ffmpeg(['-i','.test-media/fixture.mp4','-c','copy','-f','hls','-hls_time','2','-hls_playlist_type','vod','-hls_segment_type','fmp4','.test-media/hls/index.m3u8']);
+ffmpeg(['-i','.test-media/fixture.mp4','-c','copy','-f','dash','-seg_duration','2','-use_template','1','-use_timeline','1','-adaptation_sets','id=0,streams=v id=1,streams=a','.test-media/dash/index.mpd']);

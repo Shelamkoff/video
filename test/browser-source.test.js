@@ -44,7 +44,7 @@ test('failed opening releases controller and engine; cancellation during factory
   const controller=new AbortController();
   const aborted=[];
   await assert.rejects(openVideoSource({kind:'custom',src:'a'},{signal:controller.signal,factories:{custom(){controller.abort();return fixture(()=>aborted.push('load'),aborted)}}}),{name:'AbortError'});
-  assert.deepEqual(aborted,['engine']);
+  assert.deepEqual(aborted,['player','engine']);
 });
 test('factory lookup excludes inherited keys and native fallback needs an element',async()=>{
   await assert.rejects(openVideoSource({kind:'constructor',src:'a'}),/No source factory/);
@@ -54,6 +54,9 @@ test('factory lookup excludes inherited keys and native fallback needs an elemen
   const session=await openVideoSource('/native.m3u8',{video});
   assert.equal(video.src,'/native.m3u8');
   assert.equal(video.loaded,true);
+  await session.player.loadSource({kind:'hls',src:'/second.m3u8'});
+  assert.equal(video.src,'/second.m3u8');
+  await assert.rejects(session.player.loadSource({kind:'native',src:'/wrong.mp4'}),TypeError);
   await session.destroy();
 });
 test('HLS and Shaka factories attach, load and dispose their own engine',async()=>{
