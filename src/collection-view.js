@@ -15,7 +15,8 @@ export function mountCollectionSelector(container,collection,{
   }
   function field(label){
     const wrapper=document.createElement('label'),caption=document.createElement('span'),select=document.createElement('select');
-    caption.textContent=label;wrapper.append(caption,select);root.append(wrapper);return select;
+    caption.textContent=label;select.setAttribute('aria-label',label);
+    wrapper.append(caption,select);root.append(wrapper);return select;
   }
   const groups=field(groupLabel),items=field(itemLabel);
   groups.append(option('',groupPlaceholder,true));
