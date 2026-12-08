@@ -283,8 +283,8 @@ const mutants=[
   [
     "auto-advance pending read detachment",
     "src/plugins/auto-advance.js",
-    "          readToken = null;\n          armed = false;\n        }\n        selection = state;",
-    "          armed = false;\n        }\n        selection = state;",
+    "      function invalidateObservation() {\n        readToken = null;\n        armed = false;",
+    "      function invalidateObservation() {\n        armed = false;",
     "test/auto-advance.test.js"
   ],
   [

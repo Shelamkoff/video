@@ -26,12 +26,16 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
         return active && selection.currentIndex !== null && selection.pendingIndex === null;
       }
 
+      function invalidateObservation() {
+        readToken = null;
+        armed = false;
+      }
+
       async function refresh() {
         if (!active) return;
         if (sourceRevision !== player.sourceRevision) {
           sourceRevision = player.sourceRevision;
-          readToken = null;
-          armed = false;
+          invalidateObservation();
         }
         dirty = true;
         if (readToken || advancing || !eligible()) return;
@@ -76,8 +80,7 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
 
       onCleanup(playlist.subscribe(state => {
         if (state.revision !== selection.revision || state.currentIndex !== selection.currentIndex || state.pendingIndex !== selection.pendingIndex) {
-          readToken = null;
-          armed = false;
+          invalidateObservation();
         }
         selection = state;
         void refresh();
