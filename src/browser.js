@@ -105,14 +105,19 @@ export async function openVideoSource(input, { video, fullscreenTarget, baseURL,
     player,source,
     destroy() {
       if (!closing) {
-        // Defer cleanup so reentrant destroy observes the same promise.
-        closing = Promise.resolve().then(async () => {
-          const failures = [];
-          try { player.destroy(); } catch (error) { failures.push(error); }
-          try { await owned.dispose?.(); } catch (error) { failures.push(error); }
-          finally { release(); }
-          if (failures.length) throw new AggregateError(failures,'Video source cleanup failed');
-        });
+        // Publish the closing promise before synchronously destroying the
+        // controller. Reentrant cleanup sees the same promise; callers
+        // cannot issue another command in the intervening microtask.
+        let resolve,reject;
+        closing=new Promise((a,b)=>{resolve=a;reject=b});
+        const failures=[];
+        try{player.destroy()}catch(error){failures.push(error)}
+        void (async()=>{
+          try{await owned.dispose?.()}catch(error){failures.push(error)}
+          finally{release()}
+          if(failures.length)reject(new AggregateError(failures,'Video source cleanup failed'));
+          else resolve();
+        })();
       }
       return closing;
     }

@@ -27,6 +27,7 @@ export interface VideoSourceSession {
   readonly player: VideoPlayer;
   /** Initial source used to open this session, not a mutable playback observation. */
   readonly source: VideoSource;
+  /** Destroy the controller immediately, then await owned SDK cleanup. */
   destroy(): Promise<void>;
 }
 export function openVideoSource(input: string | VideoSource, options?: OpenVideoSourceOptions): Promise<VideoSourceSession>;

@@ -170,3 +170,22 @@ test('adoption is opt-in and malformed adoption flags trigger owned cleanup',asy
   await assert.rejects(openVideoSource(source,{factories:{custom:()=>({...fixture(()=>log.push('load'),log),initialSourceAccepted:'true'})}}),TypeError);
   assert.deepEqual(log,['player','engine']);
 });
+
+test('session teardown immediately rejects new controller commands and preserves reentrant closing identity',async()=>{
+  const video={},source={kind:'custom',src:'initial'},calls=[];
+  let finish;
+  const gate=new Promise(resolve=>{finish=resolve});
+  const options={video,factories:{custom:()=>({...fixture(()=>{},calls),dispose(){calls.push('dispose');return gate}})}};
+  const session=await openVideoSource(source,options);
+  let reentrant;
+  session.player.use({id:'reentrant-close',setup({onCleanup}){onCleanup(()=>{reentrant=session.destroy()})}});
+  const closing=session.destroy();
+  assert.equal(session.player.destroyed,true);
+  assert.equal(reentrant,closing);assert.equal(session.destroy(),closing);
+  await assert.rejects(session.player.play(),/destroyed/);
+  assert.deepEqual(calls,['player','dispose']);
+  await assert.rejects(openVideoSource(source,options),VideoSourceInUseError);
+  finish();await closing;
+  const reopened=await openVideoSource(source,options);
+  await reopened.destroy();
+});

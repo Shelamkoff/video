@@ -489,6 +489,13 @@ const mutants=[
     "if(initialError)throw initialError;",
     "if(false)throw initialError;",
     "test/embeds.test.js"
+  ],
+  [
+    "session synchronous destruction",
+    "src/browser.js",
+    "        try{player.destroy()}catch(error){failures.push(error)}\n        void (async()=>{",
+    "        void (async()=>{\n          await Promise.resolve();\n          try{player.destroy()}catch(error){failures.push(error)}",
+    "test/browser-source.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
