@@ -25,6 +25,7 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
   };
   const stop=()=>{if(timer!==undefined){clearInterval(timer);timer=undefined}previous=undefined};
   return {
+    ...(typeof player.getAvailablePlaybackRates==="function"?{getPlaybackRates:()=>player.getAvailablePlaybackRates()}:{}),
     getState,
     subscribe(listener){
       const subscription=()=>listener();

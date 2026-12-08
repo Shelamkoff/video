@@ -7,6 +7,7 @@ export interface YouTubePlayer {
   getVolume(): number;
   isMuted(): boolean;
   getPlaybackRate(): number;
+  getAvailablePlaybackRates?(): number[];
   playVideo(): void;
   pauseVideo(): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;

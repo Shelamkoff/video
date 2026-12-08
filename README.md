@@ -33,7 +33,7 @@ const vimeo = createVideoPlayer(createVimeoProvider(vimeoSdk));
 
 The YouTube adapter polls observed state only while subscribed (250 ms by default; configure `pollInterval` from 100 to 60000 ms). The native and Vimeo adapters subscribe to media events. Vimeo reads several SDK properties asynchronously, so its snapshots are not atomic. YouTube volume is rounded to a whole percentage and seeking status is unknown; live duration reported by YouTube may represent elapsed stream time. Keep YouTube's native player visible and do not obscure it.
 
-Native fullscreen can target a containing element via `createNativeProvider(video, { fullscreenTarget })`. The target must belong to the same document. Native exit operations do nothing when another element owns the respective display mode. Call display-entry operations in response to a user gesture; browser restrictions still apply. YouTube display modes remain under its native controls.
+Native fullscreen can target a containing element via `createNativeProvider(video, { fullscreenTarget })`. The target must belong to the same document. Native exit operations do nothing when another element owns the respective display mode. Call display-entry operations in response to a user gesture; browser restrictions still apply. YouTube display modes, manual quality and caption selection remain under its native controls. The API does not provide supported manual quality selection for YouTube.
 
 All three adapters borrow their media element or SDK instance. Destroying the controller removes its subscriptions, but does not stop or remove the borrowed player. The caller manages SDK initialization, autoplay policy, source selection, and SDK destruction.
 
@@ -50,6 +50,9 @@ A custom `VideoProvider` may implement the [public contract](types/index.d.ts). 
 | `setVolume(volume)`, `setMuted(muted)` | Request volume in [0,1] or a boolean mute state. |
 | `setPlaybackRate(rate)` | Request a positive finite playback rate; the provider decides supported rates. |
 | `capabilities` | Immutable flags indicating optional operations exposed by this adapter, not per-media or browser guarantees. |
+| `getPlaybackRates()` | Frozen list of provider-advertised rates; YouTube. |
+| `getTextTracks()`, `setTextTrack(id)` | Enumerate captions/subtitles and select an id from the current list, or pass null to disable them; native and Vimeo. |
+| `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo, subject to video/account availability. |
 | `getTimeline()` | Frozen buffered and seekable time ranges in seconds; native and Vimeo. |
 | `getDisplayState()` | Observed fullscreen and picture-in-picture status; unknown values are null. |
 | `requestFullscreen()`, `exitFullscreen()` | Request or exit fullscreen when supported. |

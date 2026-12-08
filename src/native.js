@@ -30,10 +30,33 @@ function createNativeDisplayFeatures(video,target){
   return provider;
 }
 
+function createNativeTextTrackFeatures(video){
+  if(!video.textTracks)return {};
+  const ids=new WeakMap();
+  let nextId=0;
+  const getTracks=()=>Array.from(video.textTracks).filter(track=>track.kind==="captions"||track.kind==="subtitles");
+  const getId=track=>{
+    if(!ids.has(track))ids.set(track,`track-${++nextId}`);
+    return ids.get(track);
+  };
+  return {
+    getTextTracks(){
+      return getTracks().map(track=>({id:getId(track),label:track.label,language:track.language,kind:track.kind,active:track.mode==="showing"}));
+    },
+    setTextTrack(id){
+      const tracks=getTracks();
+      const selected=id===null?null:tracks.find(track=>getId(track)===id);
+      if(id!==null&&!selected)throw new RangeError("Unknown text track");
+      for(const track of tracks)track.mode=track===selected?"showing":"disabled";
+    }
+  };
+}
+
 export function createNativeProvider(video,{fullscreenTarget=video}={}){
   const document=video.ownerDocument;
   return {
     ...createNativeDisplayFeatures(video,fullscreenTarget),
+    ...createNativeTextTrackFeatures(video),
     getTimeline(){return {buffered:timeRanges(video.buffered),seekable:timeRanges(video.seekable)}},
     getState(){
       return {
@@ -46,7 +69,9 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
     subscribe(listener){
       const events=[...nativeEvents,"enterpictureinpicture","leavepictureinpicture"];
       if(document)events.push("fullscreenchange");
-      const target=event=>event==="fullscreenchange"?document:video;
+      const trackEvents=["change","addtrack","removetrack"];
+      if(video.textTracks)events.push(...trackEvents);
+      const target=event=>event==="fullscreenchange"?document:trackEvents.includes(event)?video.textTracks:video;
       return subscribeEvents(events,(event,fn)=>target(event).addEventListener(event,fn),(event,fn)=>target(event).removeEventListener(event,fn),listener);
     },
     play:()=>video.play(),

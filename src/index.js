@@ -13,6 +13,11 @@ export function createVideoPlayer(provider) {
     volume:typeof provider.setVolume==="function",
     mute:typeof provider.setMuted==="function",
     playbackRate:typeof provider.setPlaybackRate==="function",
+    playbackRates:typeof provider.getPlaybackRates==="function",
+    textTracks:typeof provider.getTextTracks==="function",
+    textTrackSelection:typeof provider.setTextTrack==="function",
+    qualities:typeof provider.getQualities==="function",
+    qualitySelection:typeof provider.setQuality==="function",
     timeline:typeof provider.getTimeline==="function",
     displayState:typeof provider.getDisplayState==="function",
     fullscreen:typeof provider.requestFullscreen==="function"&&typeof provider.exitFullscreen==="function",
@@ -37,6 +42,25 @@ export function createVideoPlayer(provider) {
         ended:state.ended,seeking:state.seeking,volume:state.volume,
         muted:state.muted,playbackRate:state.playbackRate
       });
+    },
+    async getPlaybackRates(){
+      return Object.freeze([...(await invoke("getPlaybackRates"))]);
+    },
+    async getTextTracks(){
+      return Object.freeze((await invoke("getTextTracks")).map(({id,label,language,kind,active})=>Object.freeze({id,label,language,kind,active})));
+    },
+    async setTextTrack(id){
+      assertActive();
+      if(id!==null&&(typeof id!=="string"||!id.length))throw new TypeError("Text track id must be a nonempty string or null");
+      await invoke("setTextTrack",id);
+    },
+    async getQualities(){
+      return Object.freeze((await invoke("getQualities")).map(({id,label,active})=>Object.freeze({id,label,active})));
+    },
+    async setQuality(id){
+      assertActive();
+      if(typeof id!=="string"||!id.length)throw new TypeError("Quality id must be a nonempty string");
+      await invoke("setQuality",id);
     },
     async getTimeline(){
       const timeline=await invoke("getTimeline");

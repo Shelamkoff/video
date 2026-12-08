@@ -1,6 +1,6 @@
 import { subscribeEvents } from './media-events.js';
 
-const vimeoEvents = ["loaded","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","ratechange","bufferstart","bufferend","error","progress","fullscreenchange","enterpictureinpicture","leavepictureinpicture"];
+const vimeoEvents = ["loaded","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","ratechange","bufferstart","bufferend","error","progress","fullscreenchange","enterpictureinpicture","leavepictureinpicture","qualitychange","texttrackchange"];
 
 function createVimeoFeatures(player){
   const features={};
@@ -19,6 +19,29 @@ function createVimeoFeatures(player){
   for(const name of ["requestFullscreen","exitFullscreen","requestPictureInPicture","exitPictureInPicture"]){
     if(typeof player[name]==="function")features[name]=async()=>{await player[name]()};
   }
+  if(typeof player.getTextTracks==="function"){
+    features.getTextTracks=async()=>{
+      const tracks=await player.getTextTracks();
+      const unique=new Map();
+      for(const {language,kind,label,mode} of tracks){
+        if(kind!=="captions"&&kind!=="subtitles")continue;
+        const id=JSON.stringify([language,kind]);
+        const existing=unique.get(id);
+        if(!existing||mode==="showing")unique.set(id,{id,language,kind,label,active:mode==="showing"});
+      }
+      return [...unique.values()];
+    };
+    if(typeof player.enableTextTrack==="function"&&typeof player.disableTextTrack==="function"){
+      features.setTextTrack=async id=>{
+        if(id===null){await player.disableTextTrack();return}
+        const track=(await features.getTextTracks()).find(track=>track.id===id);
+        if(!track)throw new RangeError("Unknown text track");
+        await player.enableTextTrack(track.language,track.kind);
+      };
+    }
+  }
+  if(typeof player.getQualities==="function")features.getQualities=()=>player.getQualities();
+  if(typeof player.setQuality==="function")features.setQuality=async id=>{await player.setQuality(id)};
   return features;
 }
 

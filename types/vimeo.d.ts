@@ -2,6 +2,11 @@ import type { VideoProvider } from './index.js';
 /** The documented subset of an initialized Vimeo Player SDK instance. */
 export interface VimeoPlayer {
   getCurrentTime(): Promise<number>;
+  getTextTracks?(): Promise<ReadonlyArray<{language: string; kind: string; label: string; mode: string}>>;
+  enableTextTrack?(language: string, kind?: string): Promise<unknown>;
+  disableTextTrack?(): Promise<unknown>;
+  getQualities?(): Promise<ReadonlyArray<{id: string; label: string; active: boolean}>>;
+  setQuality?(id: string): Promise<unknown>;
   getBuffered?(): Promise<ReadonlyArray<readonly [number, number]>>;
   getSeekable?(): Promise<ReadonlyArray<readonly [number, number]>>;
   getFullscreen?(): Promise<boolean>;
