@@ -51,3 +51,38 @@ test('real Shaka initializes through a source factory and plays local MPEG-DASH'
   });
   await checkPlayback(page);
 });
+
+test('real HLS manifest subtitle selection reports the requested engine track',async({page})=>{
+  await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});
+  await page.evaluate(async()=>{
+    const {openVideoSource,createHlsSourceFactory}=await import('/src/browser.js');
+    window.session=await openVideoSource('/.test-media/hls/master.m3u8',{video:document.querySelector('#media'),factories:{hls:createHlsSourceFactory(window.Hls,{enableWorker:false})}});
+  });
+  const tracks=()=>page.evaluate(()=>window.session.player.getTextTracks());
+  await expect.poll(async()=> (await tracks()).map(t=>t.language).sort(),{timeout:15000}).toEqual(['en','fr']);
+  const french=(await tracks()).find(track=>track.language==='fr');
+  await page.evaluate(id=>window.session.player.setTextTrack(id),french.id);
+  await expect.poll(async()=> (await tracks()).find(track=>track.active)?.language).toBe('fr');
+  await page.evaluate(()=>window.session.player.setTextTrack(null));
+  await expect.poll(async()=> (await tracks()).some(track=>track.active)).toBe(false);
+  await page.evaluate(()=>window.session.destroy());
+});
+
+test('real Shaka selects and unloads an added WebVTT subtitle through its public SDK',async({page})=>{
+  await page.addScriptTag({url:'/node_modules/shaka-player/dist/shaka-player.compiled.js'});
+  await page.evaluate(()=>window.shaka.polyfill.installAll());
+  await page.evaluate(async()=>{
+    const {openVideoSource,createShakaSourceFactory}=await import('/src/browser.js');
+    let engine;
+    window.session=await openVideoSource('/.test-media/dash/index.mpd',{video:document.querySelector('#media'),factories:{shaka:createShakaSourceFactory(window.shaka.Player, value=>{engine=value})}});
+    await engine.addTextTrackAsync('/.test-media/dash/captions.vtt','en','subtitle','text/vtt',undefined,'English');
+  });
+  const tracks=()=>page.evaluate(()=>window.session.player.getTextTracks());
+  const english=(await tracks()).find(track=>track.language==='en');
+  expect(english).toBeTruthy();
+  await page.evaluate(id=>window.session.player.setTextTrack(id),english.id);
+  await expect.poll(async()=> (await tracks()).find(track=>track.active)?.language).toBe('en');
+  await page.evaluate(()=>window.session.player.setTextTrack(null));
+  await expect.poll(async()=> (await tracks()).some(track=>track.active)).toBe(false);
+  await page.evaluate(()=>window.session.destroy());
+});

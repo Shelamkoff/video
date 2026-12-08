@@ -32,6 +32,18 @@ ffmpeg(['-i','.test-media/fixture.mp4','-vf','scale=320:180','-c:v','libx264','-
 ffmpeg(['-i','.test-media/hls/low/source.mp4','-c','copy','-f','hls','-hls_time','2','-hls_playlist_type','vod','-hls_segment_type','fmp4','.test-media/hls/low/index.m3u8']);
 writeFileSync('.test-media/hls/master.m3u8', [
   '#EXTM3U','#EXT-X-VERSION:7',
-  '#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=480x270','index.m3u8',
-  '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=320x180','low/index.m3u8',''
+  '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI="subs/en.m3u8"',
+  '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="French",LANGUAGE="fr",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI="subs/fr.m3u8"',
+  '#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=480x270,SUBTITLES="subs"','index.m3u8',
+  '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=320x180,SUBTITLES="subs"','low/index.m3u8',''
 ].join('\n'));
+
+mkdirSync('.test-media/hls/subs',{recursive:true});
+for(const [language,label] of [['en','English sample'],['fr','Exemple français']]){
+  writeFileSync('.test-media/hls/subs/'+language+'.m3u8',[
+    '#EXTM3U','#EXT-X-VERSION:3','#EXT-X-TARGETDURATION:12','#EXT-X-MEDIA-SEQUENCE:0',
+    '#EXTINF:12.0,',language+'.vtt','#EXT-X-ENDLIST',''
+  ].join('\n'));
+  writeFileSync('.test-media/hls/subs/'+language+'.vtt','WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00.000 --> 00:11.900\n'+label+'\n');
+}
+writeFileSync('.test-media/dash/captions.vtt','WEBVTT\n\n00:00.000 --> 00:11.900\nDASH sample captions\n');
