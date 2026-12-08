@@ -21,7 +21,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run test:mutation
         if: matrix.node == 24
-      - run: npm pack --dry-run
+      - run: npm run test:package
   browser:
     runs-on: ubuntu-latest
     strategy:

@@ -1,6 +1,6 @@
 # Video
 
-A framework-independent JavaScript video controller with a provider contract for integrating playback engines. This initial alpha wraps native HTML video, an initialized YouTube iframe player, or an initialized Vimeo SDK player, or an HTML video element connected to HLS.js. The npm release is not yet available.
+A framework-independent JavaScript video controller with a provider contract for integrating playback engines. Adapters cover native HTML video, HLS.js, Shaka Player (DASH/DRM), initialized YouTube and Vimeo players, and active Google Cast sessions. Optional modules provide a native control view, playlists, live navigation, chapters, thumbnails, resume positions, remote playback and analytics. The npm release is not yet available.
 
 [Demo (GitHub Pages)](https://shelamkoff.github.io/video/) — the root `index.html` also works from an ordinary static web server.
 
