@@ -190,9 +190,9 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
   }
   async function command(name,...args){
     if(closed)throw aborted();
+    if(opening||player.sourceLoading)throw new Error('Video source session is switching');
     const entry=active;
     if(!entry)throw new NoVideoSourceError();
-    if(opening)throw new Error('Video source session is switching');
     if(optional[name]&&!entry.session.player.capabilities[optional[name]])throw new UnsupportedOperationError(name);
     commands.set(name,(commands.get(name)??0)+1);
     try{return await entry.session.player[name](...args)}
@@ -237,13 +237,13 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
   for(const [name,capability] of Object.entries(optional)){
     const method=Object.hasOwn(reads,name)?()=>read(name):(...args)=>command(name,...args);
     Object.defineProperty(provider,name,{get(){
-      return !closed&&active?.session.player.capabilities[capability]?method:undefined;
+      return !closed&&!player?.sourceLoading&&active?.session.player.capabilities[capability]?method:undefined;
     }});
   }
   player=createVideoPlayer(provider,{dynamicCapabilities:true,onListenerError:report});
   return Object.freeze({
     player,
-    get source(){return active?.session.source??null},
+    get source(){return player.sourceLoading?null:active?.session.source??null},
     get preparedSource(){return preparation?.entry&&!preparation.cleanup?preparation.source:null},
     prepare,
     clearPrepared(){return preparation?discard(preparation):Promise.resolve()},

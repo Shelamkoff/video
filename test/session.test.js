@@ -370,3 +370,119 @@ test('browser opener cancellation and initialization failures leave unrelated DO
   await assert.rejects(uncertain(source('native','a'),new AbortController().signal),VideoSessionCleanupError);
   assert.deepEqual(container.children,[unrelated]);
 });
+
+
+test('all supported optional operations route to the current provider; no operation is fabricated',async()=>{
+  const calls=[];
+  const manager=createVideoSessionManager({openSource(request){
+    const provider={
+      getState:()=>({paused:true,duration:20}),subscribe:()=>()=>{},
+      play(){calls.push('play')},pause(){calls.push('pause')},
+      getPlaybackRates:()=>[1,2],getAudioTracks:()=>[{id:'audio',label:'English',language:'en',active:true}],
+      getTextTracks:()=>[{id:'text',label:'English',language:'en',kind:'subtitles',active:true}],
+      getQualities:()=>[{id:'auto',label:'Auto',active:true}],getTimeline:()=>({buffered:[[0,5]],seekable:[[0,20]]}),
+      getDisplayState:()=>({fullscreen:false,pictureInPicture:false}),
+      ...Object.fromEntries(['seek','goLive','setVolume','setMuted','setPlaybackRate','setAudioTrack','setTextTrack','setQuality','requestFullscreen','exitFullscreen','requestPictureInPicture','exitPictureInPicture'].map(name=>[name,(...args)=>{calls.push([name,...args])}]))
+    };
+    const player=createVideoPlayer(provider);
+    return {source:request,player,async destroy(){player.destroy()}};
+  }});
+  await manager.open(source('native','complete'));
+  const player=manager.player;
+  assert.equal(player.capabilities.errors,true);
+  for(const name of ['getPlaybackRates','getAudioTracks','getTextTracks','getQualities'])assert.ok((await player[name]()).length);
+  assert.deepEqual(await player.getTimeline(),{buffered:[[0,5]],seekable:[[0,20]]});
+  assert.deepEqual(await player.getDisplayState(),{fullscreen:false,pictureInPicture:false});
+  const commands=[['seek',4],['goLive'],['setVolume',.3],['setMuted',true],['setPlaybackRate',2],['setAudioTrack','audio'],['setTextTrack',null],['setQuality','auto'],['requestFullscreen'],['exitFullscreen'],['requestPictureInPicture'],['exitPictureInPicture']];
+  for(const [name,...args] of commands)await player[name](...args);
+  assert.deepEqual(calls,commands);
+  await player.pause();assert.equal(calls.at(-1),'pause');
+  await manager.destroy();
+});
+
+test('same-source preparation pending at switch is awaited, not started again',async()=>{
+  const hold=deferred(),log=[];
+  const manager=createVideoSessionManager({
+    openSource(request){log.push('open:'+request.src);return resources(request,log).session},
+    async prepareSource(request){await hold.promise;return stagedResources(request,log).session}
+  });
+  await manager.open(source('native','a'));
+  const prep=manager.prepare(source('native','b'));
+  const switching=manager.open(source('native','b'));
+  await flush();assert.equal(manager.source,null);assert.equal(manager.player.capabilities.seek,false);
+  await assert.rejects(manager.player.pause(),/switching/);
+  await assert.rejects(manager.prepare(source('native','c')),/switching/);
+  hold.resolve();await prep;await switching;
+  assert.deepEqual(log,['open:a','close:a','activate:b']);
+  await manager.destroy();
+});
+
+test('invalid manager and preparer inputs fail without opening or retaining resources',async()=>{
+  assert.throws(()=>createVideoSessionManager(),TypeError);
+  assert.throws(()=>createVideoSessionManager({openSource(){},prepareSource:null}),TypeError);
+  const plain=createVideoSessionManager({openSource:request=>resources(request,[]).session});
+  await assert.rejects(plain.prepare(source('native','a')),{name:'UnsupportedOperationError'});
+  await plain.clearPrepared();await plain.destroy();
+  await assert.rejects(plain.prepare(source('native','b')),{name:'AbortError'});
+  const log=[],manager=createVideoSessionManager({
+    openSource:request=>resources(request,log).session,
+    prepareSource:request=>resources(request,log).session
+  });
+  await assert.rejects(manager.prepare(source('native','a')),TypeError);
+  assert.deepEqual(log,['close:a']);assert.equal(manager.preparedSource,null);
+  await manager.open(source('native','b'));await manager.destroy();
+});
+
+test('a late speculative cleanup error is reported to both preparation and clear',async()=>{
+  const wait=deferred();
+  const manager=createVideoSessionManager({
+    openSource:request=>resources(request,[]).session,
+    async prepareSource(request){await wait.promise;return stagedResources(request,[],{dispose(){throw Error('cleanup failed')}}).session}
+  });
+  const pending=manager.prepare(source('native','a')),prepareFailure=assert.rejects(pending,AggregateError);
+  await flush();const clearing=manager.clearPrepared(),clearFailure=assert.rejects(clearing,AggregateError);
+  wait.resolve();await prepareFailure;await clearFailure;
+  assert.equal(manager.preparedSource,null);
+  await assert.rejects(manager.open(source('native','b')),/requires replacement/);
+  await manager.destroy();
+});
+
+test('overlapping non-source commands are counted independently until each settles',async()=>{
+  const first=deferred(),second=deferred(),log=[];
+  let count=0;
+  const manager=createVideoSessionManager({openSource:request=>resources(request,log,{volume:()=>++count===1?first.promise:second.promise}).session});
+  await manager.open(source('native','a'));
+  const one=manager.player.setVolume(.2),two=manager.player.setVolume(.4);
+  first.resolve();await one;
+  await assert.rejects(manager.open(source('native','b')),SourceCommandInProgressError);
+  second.resolve();await two;
+  await manager.open(source('native','b'));await manager.destroy();
+});
+
+test('browser opener conservatively rejects aggregate SDK errors as uncertain cleanup',async()=>{
+  const {container}=fakeDom();
+  const opener=createBrowserSessionOpener(container,{createFactories:()=>({
+    native(){throw new AggregateError([Error('open'),Error('cleanup')],'SDK failed')}
+  })});
+  await assert.rejects(opener(source('native','a'),new AbortController().signal),VideoSessionCleanupError);
+  assert.deepEqual(container.children,[]);
+});
+
+test('stale choice and display reads cannot report the previous provider after replacement',async()=>{
+  const waits=[deferred(),deferred(),deferred(),deferred(),deferred(),deferred()];
+  const manager=createVideoSessionManager({openSource(request){
+    const player=createVideoPlayer({
+      getState:()=>({paused:true}),subscribe:()=>()=>{},play(){},pause(){},
+      getPlaybackRates:()=>waits[0].promise,getAudioTracks:()=>waits[1].promise,getTextTracks:()=>waits[2].promise,
+      getQualities:()=>waits[3].promise,getTimeline:()=>waits[4].promise,getDisplayState:()=>waits[5].promise
+    });
+    return {source:request,player,async destroy(){player.destroy()}};
+  }});
+  await manager.open(source('native','a'));
+  const player=manager.player;
+  const pending=['getPlaybackRates','getAudioTracks','getTextTracks','getQualities','getTimeline','getDisplayState'].map(name=>player[name]());
+  await manager.open(source('native','b'));
+  for(const gate of waits)gate.reject(Error('obsolete provider'));
+  assert.deepEqual(await Promise.all(pending),[[],[],[],[],{buffered:[],seekable:[]},{fullscreen:null,pictureInPicture:null}]);
+  await manager.destroy();
+});
