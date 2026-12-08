@@ -421,3 +421,20 @@ const onContentEnded = createAdPlaylistCompletion(player, series, () => ads.play
 ```
 
 The optional gate starts after post-roll cleanup and before selecting the next item. Expiry or `advance()` allows continuation; `cancel()` leaves the completed item selected. Replay, source changes and removal of the ad controller invalidate the old decision. The helper rechecks the accepted source and playlist selection, and actual end state after the gate. The default without a gate remains immediate. Destroy the countdown when removing its surrounding view; the countdown does not own the player, ads or playlist.
+
+
+## Viewer preferences
+
+```js
+import { createVideoPreferences } from '@shelamkoff/video/preferences';
+
+const preferences = createVideoPreferences({ key: 'profile-42', storage: localStorage });
+// After a successful user setting command:
+await preferences.capture(player, { fields: ['playbackRate'] });
+// Or update explicit semantic preferences:
+preferences.update({ text: false, quality: { mode: 'auto' } });
+// After another source is ready, before playback:
+const result = await preferences.apply(player, { blocked: () => ads.getState().busy });
+```
+
+Volume, mute, rate, audio, captions/subtitles and quality are stored independently of watch history. Null leaves a preference unspecified; false for text explicitly disables subtitles. Audio and text use semantic language/label metadata (text also uses kind), not provider track IDs. An empty label allows unique language matching; manual quality requires an unambiguous exact label, automatic quality uses the provider's `auto` choice. Unsupported or unavailable choices are reported without arbitrary substitution. Captures are explicit and cannot overwrite newer edits to the same field. Source changes and host cancellation prevent late commands, but cannot undo accepted SDK operations. The application owns the timing of capture/apply; no settings observation or network synchronization is installed automatically.

@@ -160,3 +160,10 @@ const delayedCompletion=createAdPlaylistCompletion(sourcePlayer,serial,()=>adCon
 const nextCountdownState=nextCountdown.getState();
 const remainingSeconds:number=nextCountdownState.remainingSeconds;
 nextCountdown.cancel();nextCountdown.destroy();
+
+import {createVideoPreferences,type ViewerPreferences,type PreferenceApplyResult} from '@shelamkoff/video/preferences';
+const viewerPreferences=createVideoPreferences({key:'profile',storage:localStorage});
+const savedSettings:ViewerPreferences=viewerPreferences.update({volume:.5,text:false,quality:{mode:'auto'}});
+await viewerPreferences.capture(sourcePlayer,{fields:['audio','text']});
+const appliedSettings:PreferenceApplyResult=await viewerPreferences.apply(sourcePlayer,{blocked:()=>adController.getState().busy});
+viewerPreferences.clear();

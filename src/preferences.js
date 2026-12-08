@@ -1,0 +1,192 @@
+const fields=Object.freeze(['volume','muted','playbackRate','audio','text','quality']);
+const fieldSet=new Set(fields);
+const empty=()=>Object.freeze(Object.fromEntries(fields.map(field=>[field,null])));
+function object(value){return value!==null&&typeof value==='object'&&!Array.isArray(value)}
+function descriptor(value,withKind){
+  if(!object(value)||typeof value.language!=='string'||typeof value.label!=='string'||
+    (!value.language.trim()&&!value.label.trim()))throw new TypeError('Expected semantic track metadata');
+  if(withKind&&value.kind!=='captions'&&value.kind!=='subtitles')throw new TypeError('Invalid text track kind');
+  return Object.freeze({language:value.language,label:value.label,...(withKind?{kind:value.kind}:{})});
+}
+function normalize(field,value){
+  if(value===null)return null;
+  switch(field){
+    case 'volume':
+      if(!Number.isFinite(value)||value<0||value>1)throw new RangeError('Volume must be between zero and one');
+      return value;
+    case 'muted':
+      if(typeof value!=='boolean')throw new TypeError('Muted must be boolean');
+      return value;
+    case 'playbackRate':
+      if(!Number.isFinite(value)||value<=0)throw new RangeError('Playback rate must be positive and finite');
+      return value;
+    case 'audio':return descriptor(value,false);
+    case 'text':return value===false?false:descriptor(value,true);
+    case 'quality':
+      if(object(value)&&value.mode==='auto')return Object.freeze({mode:'auto'});
+      if(object(value)&&value.mode==='manual'&&typeof value.label==='string'&&value.label.trim())return Object.freeze({mode:'manual',label:value.label});
+      throw new TypeError('Expected automatic or labelled manual quality');
+    default:throw new TypeError('Unknown preference field');
+  }
+}
+function patchOf(input){
+  if(!object(input))throw new TypeError('Expected a preference patch');
+  const result={};
+  for(const field of Object.keys(input)){
+    if(!fieldSet.has(field))throw new TypeError('Unknown preference field: '+field);
+    result[field]=normalize(field,input[field]);
+  }
+  return result;
+}
+function selectedFields(input=fields){
+  if(!Array.isArray(input)||input.some(field=>!fieldSet.has(field)))throw new TypeError('Expected known preference fields');
+  const wanted=new Set(input);
+  return fields.filter(field=>wanted.has(field));
+}
+function playerBoundary(player,blocked,signal){
+  if(!player?.capabilities||typeof player.getState!=='function')throw new TypeError('Expected a video player');
+  if(typeof blocked!=='function')throw new TypeError('Expected a synchronous preference gate');
+  if(signal!==undefined&&typeof signal?.aborted!=='boolean')throw new TypeError('Expected an AbortSignal');
+  const revision=player.sourceRevision;
+  return ()=>!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision&&!signal?.aborted&&!blocked();
+}
+function activeChoice(choices){
+  const active=choices.filter(choice=>choice.active===true);
+  return active.length===1?active[0]:null;
+}
+function captureTrack(choices,text){
+  const active=activeChoice(choices);
+  if(active&&(active.language.trim()||active.label.trim()))return descriptor(active,text);
+  if(text&&choices.length&&choices.every(choice=>choice.active===false))return false;
+  return undefined;
+}
+function resolveTrack(choices,preference,text){
+  const matching=choices.filter(choice=>choice.language.toLowerCase()===preference.language.toLowerCase()&&
+    (!text||choice.kind===preference.kind)&&(!preference.label||choice.label===preference.label));
+  return matching.length===1?matching[0].id:undefined;
+}
+function resolveQuality(choices,preference){
+  const matching=choices.filter(choice=>preference.mode==='auto'?choice.id==='auto':choice.id!=='auto'&&choice.label===preference.label);
+  return matching.length===1?matching[0].id:undefined;
+}
+
+/** Explicit, portable settings; never persist transient provider identifiers. */
+export function createVideoPreferences({key,storage}={}){
+  if(typeof key!=='string'||!key.trim())throw new TypeError('Preference key must be nonempty');
+  for(const name of ['getItem','setItem','removeItem'])if(typeof storage?.[name]!=='function')throw new TypeError('Preference storage must implement '+name+'()');
+  const storageKey='video.preferences.v1:'+JSON.stringify(key);
+  let generation=0,applying=false;
+  const tickets=new Map();
+  function get(){
+    const raw=storage.getItem(storageKey);
+    if(typeof raw!=='string'||raw.length>16384)return empty();
+    try{return Object.freeze({...empty(),...patchOf(JSON.parse(raw))})}
+    catch{return empty()}
+  }
+  function invalidate(names){
+    const ticket=++generation;
+    for(const field of names)tickets.set(field,ticket);
+    return ticket;
+  }
+  function persist(patch){
+    const before=get(),after=Object.freeze({...before,...patch});
+    if(JSON.stringify(before)!==JSON.stringify(after)){
+      const encoded=JSON.stringify(after);
+      if(encoded.length>16384)throw new RangeError('Preference record exceeds size limit');
+      storage.setItem(storageKey,encoded);
+    }
+    return after;
+  }
+  async function capture(player,{fields:requested,signal,blocked=()=>false}={}){
+    const names=selectedFields(requested),current=playerBoundary(player,blocked,signal);
+    if(!current())return null;
+    const ticket=invalidate(names),patch={};
+    const scalar=names.filter(field=>field==='volume'||field==='muted'||field==='playbackRate');
+    if(scalar.length){
+      const state=await player.getState();
+      if(!current())return null;
+      if(state.loading!==true)for(const field of scalar){
+        if(state[field]!==null&&state[field]!==undefined)patch[field]=normalize(field,state[field]);
+      }
+    }
+    for(const field of names){
+      if(!current())return null;
+      const c=player.capabilities;
+      if(field==='audio'&&c.audioTracks){
+        const value=captureTrack(await player.getAudioTracks(),false);
+        if(value!==undefined)patch.audio=value;
+      }else if(field==='text'&&c.textTracks){
+        const value=captureTrack(await player.getTextTracks(),true);
+        if(value!==undefined)patch.text=value;
+      }else if(field==='quality'&&c.qualities){
+        const choice=activeChoice(await player.getQualities());
+        if(choice?.id==='auto')patch.quality=Object.freeze({mode:'auto'});
+        else if(choice?.label.trim())patch.quality=Object.freeze({mode:'manual',label:choice.label});
+      }
+    }
+    if(!current())return null;
+    const accepted=Object.fromEntries(Object.entries(patch).filter(([field])=>tickets.get(field)===ticket));
+    if(Object.keys(accepted).length)generation++;
+    return persist(accepted);
+  }
+  async function apply(player,{fields:requested,signal,blocked=()=>false}={}){
+    const names=selectedFields(requested),bound=playerBoundary(player,blocked,signal);
+    if(applying)throw new Error('A preference application is already pending');
+    const preferences=get(),version=generation;
+    const current=()=>bound()&&generation===version;
+    const applied=[],skipped=[];
+    const skip=(field,reason)=>skipped.push(Object.freeze({field,reason}));
+    const result=()=>Object.freeze({applied:Object.freeze(applied),skipped:Object.freeze(skipped),cancelled:!current()});
+    if(!current())return result();
+    applying=true;
+    try{
+      const c=player.capabilities;
+      for(const field of names){
+        if(!current())break;
+        const preference=preferences[field];
+        if(preference===null)continue;
+        let method,value=preference;
+        switch(field){
+          case 'volume':if(c.volume)method='setVolume';break;
+          case 'muted':if(c.mute)method='setMuted';break;
+          case 'playbackRate':
+            if(c.playbackRate){
+              method='setPlaybackRate';
+              if(c.playbackRates&&!(await player.getPlaybackRates()).includes(preference))value=undefined;
+            }
+            break;
+          case 'audio':
+            if(c.audioTracks&&c.audioTrackSelection){
+              method='setAudioTrack';value=resolveTrack(await player.getAudioTracks(),preference,false);
+            }
+            break;
+          case 'text':
+            if(c.textTrackSelection&&(preference===false||c.textTracks)){
+              method='setTextTrack';value=preference===false?null:resolveTrack(await player.getTextTracks(),preference,true);
+            }
+            break;
+          case 'quality':
+            if(c.qualities&&c.qualitySelection){
+              method='setQuality';value=resolveQuality(await player.getQualities(),preference);
+            }
+            break;
+        }
+        if(!current())break;
+        if(!method){skip(field,'unsupported');continue}
+        if(value===undefined){skip(field,'unavailable');continue}
+        await player[method](value);
+        // An acknowledged command may already have taken effect; do not
+        // claim rollback or issue further commands after invalidation.
+        applied.push(field);
+      }
+      return result();
+    }finally{applying=false}
+  }
+  return Object.freeze({
+    get,capture,apply,
+    update(input){
+      const patch=patchOf(input);invalidate(Object.keys(patch));return persist(patch);
+    },
+    clear(){invalidate(fields);storage.removeItem(storageKey)}
+  });
+}

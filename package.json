@@ -119,6 +119,10 @@
     "./countdown": {
       "types": "./types/countdown.d.ts",
       "import": "./src/countdown.js"
+    },
+    "./preferences": {
+      "types": "./types/preferences.d.ts",
+      "import": "./src/preferences.js"
     }
   },
   "files": [
