@@ -91,6 +91,10 @@
     "./ads": {
       "types": "./types/ads.d.ts",
       "import": "./src/ads.js"
+    },
+    "./ads/linear": {
+      "types": "./types/ads/linear.d.ts",
+      "import": "./src/ads/linear.js"
     }
   },
   "files": [

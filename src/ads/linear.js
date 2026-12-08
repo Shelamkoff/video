@@ -1,0 +1,97 @@
+import {normalizeVideoSource,requireMediaUrl} from '../source.js';
+
+// A dedicated ad element must never have two active owners.
+const reservedElements=new WeakSet();
+function aborted(signal){
+  if(signal.aborted)throw signal.reason??Object.assign(new Error('Advertising aborted'),{name:'AbortError'});
+}
+function clips(input){
+  if(!Array.isArray(input))throw new TypeError('Expected an array of linear advertisements');
+  return Array.from(input,clip=>{
+    const src=requireMediaUrl(normalizeVideoSource({kind:'native',src:clip?.src}).src,true);
+    const skippableAfter=clip.skippableAfter??null;
+    if(skippableAfter!==null&&(!Number.isFinite(skippableAfter)||skippableAfter<0))throw new RangeError('Invalid skip delay');
+    return Object.freeze({src,skippableAfter});
+  });
+}
+
+/** A trusted direct-video ad provider using its own dedicated media element. */
+export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
+  if(!video||typeof video!=='object'||['addEventListener','removeEventListener','play','pause','removeAttribute','load'].some(name=>typeof video[name]!=='function'))throw new TypeError('Expected a dedicated video element');
+  if(typeof id!=='string'||!id.trim()||typeof resolveAds!=='function')throw new TypeError('Expected a provider id and ad resolver');
+  let active=null;
+
+  function playClip(session,clip,first){
+    const {context}=session,signal=context.signal;
+    return new Promise((resolve,reject)=>{
+      const listeners=[];
+      let settled=false,ownsMedia=false;
+      const task={clip,finish:null,requested:false};
+      session.task=task;
+      const finish=(outcome,error)=>{
+        if(settled)return;
+        settled=true;session.task=null;
+        const failures=[];
+        for(const [target,name,handler] of listeners.splice(0)){
+          try{target.removeEventListener(name,handler)}catch(cleanup){failures.push(cleanup)}
+        }
+        if(ownsMedia){
+          for(const clean of [()=>video.pause(),()=>video.removeAttribute('src'),()=>video.load()]){
+            try{clean()}catch(cleanup){failures.push(cleanup)}
+          }
+        }
+        if(failures.length){reject(new AggregateError(error===undefined?failures:[error,...failures],'Linear advertisement cleanup failed'));return}
+        if(outcome==='error')reject(error);
+        else resolve(outcome);
+      };
+      task.finish=finish;
+      const listen=(target,name,handler)=>{
+        listeners.push([target,name,handler]);target.addEventListener(name,handler);
+      };
+      try{
+        aborted(signal);
+        listen(video,'ended',()=>{if(task.requested&&video.ended===true)finish('completed')});
+        listen(video,'error',()=>{if(task.requested&&video.error)finish('error',new Error(video.error.message||'Advertisement playback failed'))});
+        listen(signal,'abort',()=>finish('error',signal.reason??new Error('Advertising aborted')));
+        aborted(signal);
+        if(first&&!context.markStarted())throw signal.reason??new Error('Advertising request is no longer current');
+        // markStarted can synchronously notify observers that cancel the request.
+        if(settled)return;
+        aborted(signal);
+        ownsMedia=true;
+        video.src=clip.src;
+        if(settled)return;
+        task.requested=true;
+        Promise.resolve(video.play()).catch(error=>finish('error',error));
+      }catch(error){finish('error',error)}
+    });
+  }
+
+  return Object.freeze({
+    id,
+    async playBreak(context){
+      if(active||reservedElements.has(video))throw new Error('Advertisement element is already reserved');
+      aborted(context.signal);
+      if(video.srcObject!=null||video.loop===true||video.hasAttribute?.('src')||video.querySelector?.('source'))throw new Error('Expected an empty, non-looping advertisement element');
+      const session={context,task:null};
+      active=session;reservedElements.add(video);
+      try{
+        const list=clips(await resolveAds(context));
+        aborted(context.signal);
+        if(!list.length)return 'no-fill';
+        let skipped=false;
+        for(const [index,clip] of list.entries()){
+          aborted(context.signal);
+          if(await playClip(session,clip,index===0)==='skipped')skipped=true;
+        }
+        return skipped?'skipped':'completed';
+      }finally{active=null;reservedElements.delete(video)}
+    },
+    skip(context){
+      const task=active?.task;
+      if(active?.context!==context||context.signal.aborted||!task?.requested||task.clip.skippableAfter===null)return false;
+      if(video.currentSrc!==video.src||video.readyState<1||!Number.isFinite(video.currentTime)||video.currentTime<task.clip.skippableAfter)return false;
+      task.finish('skipped');return true;
+    }
+  });
+}

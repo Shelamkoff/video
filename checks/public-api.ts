@@ -119,3 +119,7 @@ await adController.play();
 const outcome=await adController.runBreak('pre');
 const didSkip: boolean=await adController.skip();
 removeAds();
+
+import {createLinearAdProvider} from '@shelamkoff/video/ads/linear';
+declare const adVideo: HTMLVideoElement;
+const directAds: AdProvider=createLinearAdProvider(adVideo,{resolveAds:()=>[{src:'/ad.mp4',skippableAfter:5}]});

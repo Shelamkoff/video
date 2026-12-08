@@ -191,6 +191,8 @@ Providers implement `playBreak({ break, sourceRevision, signal, markStarted })` 
 
 The plugin schedules mid-rolls for observed playing VOD at or beyond their time markers and post-rolls after an observed playback-to-end transition; it does not schedule mid/post-roll for confirmed live streams. Each break is attempted at most once per source revision. Source changes and removal abort active ads; a stalled provider retains the reservation until it settles. Mid-roll resumes only previously playing content, post-roll does not resume. Route content starts through `ads.play()`; the existing native view and direct player commands do not enforce this routing. Do not issue raw content play/seek commands during an ad or combine automatic playlist advance with post-roll until ordering is integrated. Remove the plugin before destroying its external ad container. The controller cannot be reinstalled after removal.
 
+Use `createLinearAdProvider(adVideo, {resolveAds})` from `@shelamkoff/video/ads/linear` for direct ad clips. The resolver returns an ordered array of `{src, skippableAfter?}` or an empty array for no-fill. The provider plays clips on a dedicated, initially empty, non-looping video element (not the content video), supports per-clip skipping and clears its own media and listeners before settling. The application owns the ad element's layout, user activation and ad authorization. A clip that starts but fails is not replayed through another provider. A break returns skipped if at least one clip was skipped.
+
 No SDK, VAST parser, consent collection, verified tracking or server-side insertion is bundled by this initial controller. Only advertise content you are authorized to monetize; YouTube's ads remain under the official player.
 
 ## Live and DVR
