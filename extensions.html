@@ -27,7 +27,14 @@
         </section>
       </div>
       <div id="series-controls" class="extension-controls"></div>
-      <p class="extension-note">Sample media, pre-roll, mid-roll and post-roll. No ad requests or tracking are sent to an advertising network.</p>
+      <div class="extension-actions">
+        <p id="episode-progress" role="status">No saved progress</p>
+        <div class="extension-action-buttons">
+          <button type="button" id="skip-segment" hidden>Skip intro</button>
+          <button type="button" id="continue-watching" disabled>Continue watching</button>
+        </div>
+      </div>
+      <p class="extension-note">Sample media and marked segments, pre-roll, mid-roll and post-roll. Watch history stays in this browser; no advertising network requests are made.</p>
       <p id="demo-error" role="status" aria-live="polite" hidden></p>
       <footer>
         <span><a href="./index.html">Player demo</a> <span class="dot">·</span> <a href="https://github.com/Shelamkoff/video">Video</a></span>

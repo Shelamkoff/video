@@ -567,3 +567,37 @@ test('series advertising demo coordinates post-roll and next-episode pre-roll wi
   await expect.poll(()=>content.evaluate(el=>el.paused),{timeout:15000}).toBe(false);
   await expect(page.locator('#demo-error')).toBeHidden();
 });
+
+
+test('series demo exposes a user-controlled intro skip without starting playback',async({page})=>{
+  await page.goto('/extensions.html');
+  const content=page.locator('#media');
+  const intro=page.getByRole('button',{name:'Skip intro',exact:true});
+  await expect(intro).toBeVisible({timeout:15000});
+  await intro.click();
+  await expect.poll(()=>content.evaluate(el=>el.currentTime)).toBeCloseTo(3,0);
+  await expect(intro).toBeHidden();
+  expect(await content.evaluate(el=>el.paused)).toBe(true);
+  await expect(page.locator('#demo-error')).toBeHidden();
+});
+
+test('continue watching selects the saved episode, restores its time and routes playback through pre-roll',async({page})=>{
+  test.setTimeout(60000);
+  await page.addInitScript(()=>{
+    if(location.pathname.endsWith('/extensions.html'))localStorage.setItem('video.history.v1:'+JSON.stringify(['demo-series','s1e2']),JSON.stringify({position:4,duration:12,completed:false,updatedAt:100}));
+  });
+  await page.goto('/extensions.html');
+  const continueButton=page.getByRole('button',{name:'Continue watching'});
+  const episode=page.getByLabel('Episode',{exact:true}),content=page.locator('#media'),ad=page.locator('#advertisement');
+  await expect(continueButton).toBeEnabled();await continueButton.click();
+  await expect(episode).toHaveValue('s1e2');
+  await expect(ad).toBeVisible({timeout:15000});
+  expect(await content.evaluate(el=>el.paused)).toBe(true);
+  await expect.poll(()=>content.evaluate(el=>el.currentTime)).toBeCloseTo(4,0);
+  const skip=page.getByRole('button',{name:'Skip ad',exact:true});
+  await expect(skip).toBeEnabled({timeout:15000});await skip.click();
+  await expect(ad).toBeHidden();
+  await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
+  await expect(page.locator('#episode-progress')).toContainText('Saved at');
+  await expect(page.locator('#demo-error')).toBeHidden();
+});

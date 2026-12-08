@@ -6,13 +6,19 @@ import {mountCollectionSelector} from './src/collection-view.js';
 import {createAdController} from './src/ads.js';
 import {createAdPlaylistCompletion} from './src/ads/playlist.js';
 import {createLinearAdProvider} from './src/ads/linear.js';
+import {createVideoHistory} from './src/history.js';
+import {createSegmentSkip} from './src/segments.js';
 
 const stage=document.querySelector('#extension-stage'),root=document.querySelector('#player');
 const video=document.querySelector('#media'),adVideo=document.querySelector('#ad-media');
 const adPanel=document.querySelector('#advertisement'),skipButton=document.querySelector('#skip-ad'),adTime=document.querySelector('#ad-time');
 const errorMessage=document.querySelector('#demo-error');
+const progressLabel=document.querySelector('#episode-progress'),continueButton=document.querySelector('#continue-watching'),segmentButton=document.querySelector('#skip-segment');
+const events=new AbortController();
 const source=name=>'https://media.w3.org/2010/05/'+name+'/trailer.mp4';
-const episode=(id,number,title,name)=>({id,number,title,source:{kind:'native',src:source(name)},poster:'https://media.w3.org/2010/05/'+name+'/poster.png'});
+const episode=(id,number,title,name)=>({id,number,title,source:{kind:'native',src:source(name)},
+  poster:'https://media.w3.org/2010/05/'+name+'/poster.png',
+  segments:[{id:'sample-intro',kind:'intro',start:0,end:3,label:'Skip intro'}]});
 const player=createVideoPlayer(createNativeProvider(video,{fullscreenTarget:stage}));
 const series=createVideoSeries(player,{id:'demo-series',title:'Blender film collection',seasons:[
   {id:'season-1',number:1,title:'Season 1',episodes:[
@@ -23,9 +29,11 @@ const series=createVideoSeries(player,{id:'demo-series',title:'Blender film coll
   ]}
 ]},{initialItemId:'s1e1'});
 function report(error){
+  if(events.signal.aborted)return;
   errorMessage.textContent=error instanceof Error?error.message:String(error);
   errorMessage.hidden=false;
 }
+const finishEpisode=createAdPlaylistCompletion(player,series,()=>ads.play());
 const ads=createAdController(player,{
   providers:[
     {id:'empty-example',playBreak:()=> 'no-fill'},
@@ -33,8 +41,20 @@ const ads=createAdController(player,{
   ],
   schedule:[{id:'pre',position:'pre'},{id:'mid',position:6},{id:'post',position:'post'}],
   onError:report,
-  onContentEnded:createAdPlaylistCompletion(player,series,()=>ads.play())
+  async onContentEnded(context){
+    try{await history.save()}catch(error){report(error)}
+    if(!context.signal.aborted)await finishEpisode(context);
+  }
 });
+const history=createVideoHistory(player,series,{
+  key:'demo-series',storage:{
+    getItem:key=>localStorage.getItem(key),
+    setItem:(key,value)=>localStorage.setItem(key,value),
+    removeItem:key=>localStorage.removeItem(key)
+  },
+  blocked:()=>ads.getState().busy,onError:report,onChange:()=>renderHistory()
+});
+const removeHistory=player.use(history.plugin);
 const removeAds=player.use(ads.plugin);
 function metadata(state){
   const item=state.currentEpisode;
@@ -42,20 +62,80 @@ function metadata(state){
 }
 const view=mountVideoView(root,player,{
   video,...metadata(series.getState()),onPlay:()=>ads.play(),
-  onPrevious:async()=>{if(!ads.getState().busy)await series.previousEpisode()},
-  onNext:async()=>{if(!ads.getState().busy)await series.nextEpisode()}
+  onPrevious:async()=>{if(!gated())await series.previousEpisode()},
+  onNext:async()=>{if(!gated())await series.nextEpisode()}
 });
 const selector=mountCollectionSelector(document.querySelector('#series-controls'),series,{
   groupLabel:'Season',itemLabel:'Episode',groupPlaceholder:'Choose a season',itemPlaceholder:'Choose an episode',onError:report
 });
-let currentId=series.getCurrentEpisode()?.id,priorFocus=null;
+let currentId=series.getCurrentEpisode()?.id,priorFocus=null,continuing=false,nextItem=null;
+let segmentSession=null,segmentBinding=null,segmentRead=null,segmentFrame=null,segmentDirty=false,segmentCandidate=null,segmentSkipping=false;
+const gated=()=>continuing||ads.getState().busy;
+function timeLabel(seconds){
+  return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
+}
+function renderHistory(){
+  if(events.signal.aborted)return;
+  try{
+    const selected=series.getCurrentEpisode();
+    const record=selected?history.get(selected.id):null;
+    progressLabel.textContent=record?.completed?'Watched':record?'Saved at '+timeLabel(record.position)+' / '+timeLabel(record.duration):'No saved progress';
+    nextItem=history.getContinueItem();
+    continueButton.textContent=nextItem?'Continue watching':'All episodes watched';
+  }catch(error){nextItem=null;progressLabel.textContent='History unavailable';report(error)}
+  updateGate();
+}
+function updateGate(){
+  const blocked=gated();
+  if(blocked&&!root.inert&&root.contains(document.activeElement))priorFocus=document.activeElement;
+  root.inert=blocked;
+  selector.setDisabled(blocked);
+  continueButton.disabled=blocked||!nextItem||!video.paused||series.getState().pendingIndex!==null;
+  segmentButton.disabled=blocked||segmentSkipping;
+  if(blocked||!segmentCandidate)segmentButton.hidden=true;
+  else{segmentButton.textContent=segmentCandidate.label;segmentButton.hidden=false}
+  if(!blocked&&priorFocus){
+    if(document.activeElement===document.body||adPanel.contains(document.activeElement))priorFocus.focus({preventScroll:true});
+    priorFocus=null;
+  }
+}
+function refreshSegment(){
+  if(events.signal.aborted)return;
+  const state=series.getState(),item=state.currentEpisode;
+  const binding=item&&state.pendingIndex===null&&state.currentSourceRevision===player.sourceRevision?item.id+':'+player.sourceRevision:null;
+  if(binding!==segmentBinding){
+    segmentSession?.destroy();segmentSession=null;segmentRead=null;segmentCandidate=null;segmentBinding=binding;
+    if(binding)segmentSession=createSegmentSkip(player,item.segments,{blocked:gated});
+    updateGate();
+  }
+  if(!segmentSession||gated()||segmentSkipping){segmentCandidate=null;updateGate();return}
+  segmentDirty=true;
+  if(segmentRead||segmentFrame!==null)return;
+  segmentFrame=requestAnimationFrame(()=>{
+    segmentFrame=null;
+    const session=segmentSession;
+    if(!session||gated()||segmentSkipping||events.signal.aborted)return;
+    const token={};segmentRead=token;segmentDirty=false;
+    void session.getCandidate().then(candidate=>{
+      if(segmentRead===token&&session===segmentSession&&!events.signal.aborted&&!gated()){
+        segmentCandidate=candidate;updateGate();
+      }
+    }).catch(error=>{if(segmentRead===token)report(error)}).finally(()=>{
+      if(segmentRead===token){segmentRead=null;if(segmentDirty)refreshSegment()}
+    });
+  });
+}
 const stopSeries=series.subscribe(state=>{
+  refreshSegment();updateGate();
   if(state.pendingIndex!==null)return;
-  if(state.currentEpisode?.id===currentId)return;
-  currentId=state.currentEpisode?.id;
-  video.poster=state.currentEpisode?.poster??'';
-  view.setMetadata(metadata(state));
+  if(state.currentEpisode?.id!==currentId){
+    currentId=state.currentEpisode?.id;
+    video.poster=state.currentEpisode?.poster??'';
+    view.setMetadata(metadata(state));
+  }
+  renderHistory();
 });
+const stopContent=player.subscribe(()=>{updateGate();refreshSegment()});
 function updateAdTime(){
   const time=adVideo.currentTime;
   const ready=adVideo.readyState>=1&&adVideo.currentSrc===adVideo.src;
@@ -66,26 +146,70 @@ function updateAdTime(){
 }
 const updateAds=state=>{
   const show=state.phase==='playing';
-  if(state.busy&&!root.inert&&root.contains(document.activeElement))priorFocus=document.activeElement;
-  root.inert=state.busy;
-  selector.setDisabled(state.busy);
   if(show&&adPanel.hidden){adPanel.hidden=false;adPanel.focus({preventScroll:true})}
   else if(!show&&!adPanel.hidden)adPanel.hidden=true;
-  if(!state.busy&&priorFocus){
-    if(document.activeElement===document.body||adPanel.contains(document.activeElement))priorFocus.focus({preventScroll:true});
-    priorFocus=null;
-  }
-  updateAdTime();
+  updateGate();refreshSegment();updateAdTime();
 };
 const stopAds=ads.subscribe(updateAds);
-updateAds(ads.getState());
-const events=new AbortController();
+function waitForResume(position,revision){
+  return new Promise((resolve,reject)=>{
+    const names=['loadedmetadata','durationchange','canplay','progress','error','emptied'];
+    const finish=(callback,value)=>{
+      clearTimeout(timer);
+      for(const name of names)video.removeEventListener(name,check);
+      events.signal.removeEventListener('abort',abort);
+      callback(value);
+    };
+    const abort=()=>finish(reject,events.signal.reason??Error('Playback cancelled'));
+    function check(){
+      if(events.signal.aborted){abort();return}
+      if(player.sourceRevision!==revision){finish(reject,Error('Selected episode changed'));return}
+      if(video.error){finish(reject,Error(video.error.message||'Video could not be loaded'));return}
+      if(video.currentSrc!==video.src||video.readyState<1||!(video.duration>0))return;
+      if(position>=video.duration){finish(reject,Error('Saved position is outside this video'));return}
+      for(let i=0;i<video.seekable.length;i++)if(position>=video.seekable.start(i)&&position<video.seekable.end(i)){finish(resolve);return}
+    }
+    const timer=setTimeout(()=>finish(reject,Error('Saved position is not seekable yet')),15000);
+    for(const name of names)video.addEventListener(name,check);
+    events.signal.addEventListener('abort',abort,{once:true});check();
+  });
+}
+async function continueWatching(){
+  if(gated()||!nextItem||!video.paused)return;
+  const target=nextItem;
+  continuing=true;updateGate();
+  try{
+    const accepted=await series.selectEpisode(target.id);
+    const revision=accepted.currentSourceRevision;
+    const valid=()=>!events.signal.aborted&&series.getState().currentEpisode?.id===target.id&&series.getState().pendingIndex===null&&player.sourceRevision===revision;
+    if(!valid())return;
+    const record=history.get(target.id);
+    if(record&&!record.completed){
+      await waitForResume(record.position,revision);
+      if(!valid())return;
+      if(await history.restore()===null)throw Error('Saved position could not be restored');
+    }
+    if(valid())await ads.play();
+  }catch(error){report(error)}
+  finally{continuing=false;if(!events.signal.aborted){updateGate();refreshSegment()}}
+}
+continueButton.addEventListener('click',()=>{void continueWatching()},{signal:events.signal});
+segmentButton.addEventListener('click',async()=>{
+  if(gated()||!segmentSession||!segmentCandidate||segmentSkipping)return;
+  const session=segmentSession,id=segmentCandidate.id;
+  segmentSkipping=true;updateGate();
+  try{await session.skip(id)}catch(error){report(error)}
+  finally{segmentSkipping=false;segmentCandidate=null;if(!events.signal.aborted){updateGate();refreshSegment()}}
+},{signal:events.signal});
 for(const name of ['timeupdate','durationchange','loadedmetadata','emptied'])adVideo.addEventListener(name,updateAdTime,{signal:events.signal});
 skipButton.addEventListener('click',()=>{void ads.skip().catch(report)},{signal:events.signal});
+renderHistory();updateAds(ads.getState());
 window.addEventListener('pagehide',event=>{
   if(event.persisted)return;
   events.abort();
-  for(const destroy of [stopAds,stopSeries,selector.destroy,removeAds,view.destroy,series.destroy,player.destroy]){
+  if(segmentFrame!==null)cancelAnimationFrame(segmentFrame);
+  segmentSession?.destroy();
+  for(const destroy of [stopAds,stopSeries,stopContent,selector.destroy,removeAds,removeHistory,view.destroy,series.destroy,player.destroy]){
     try{destroy()}catch(error){console.error(error)}
   }
 });
