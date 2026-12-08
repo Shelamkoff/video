@@ -4,6 +4,12 @@ import { createNativeProvider } from './native.js';
 import { createHlsProvider } from './hls.js';
 import { createShakaProvider } from './shaka.js';
 
+const reservedVideos = new WeakSet();
+
+export class VideoSourceInUseError extends Error {
+  constructor(){super('A video source session already owns this media element');this.name='VideoSourceInUseError'}
+}
+
 const youtubeHosts = new Set(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtube-nocookie.com','www.youtube-nocookie.com','youtu.be']);
 const vimeoHosts = new Set(['vimeo.com','www.vimeo.com','player.vimeo.com']);
 
@@ -60,6 +66,12 @@ export async function openVideoSource(input, { video, fullscreenTarget, baseURL,
   const factory = Object.hasOwn(factories,source.kind) ? factories[source.kind] : undefined;
   let owned;
   let player;
+  if(video!==undefined){
+    if(!video||typeof video!=='object')throw new TypeError('Expected a media element');
+    if(reservedVideos.has(video))throw new VideoSourceInUseError();
+    reservedVideos.add(video);
+  }
+  const release=()=>{if(video!==undefined)reservedVideos.delete(video)};
   try {
     if (factory !== undefined) {
       if (typeof factory !== 'function') throw new TypeError('Invalid source factory');
@@ -81,6 +93,7 @@ export async function openVideoSource(input, { video, fullscreenTarget, baseURL,
     const failures = [error];
     try { player?.destroy(); } catch (cleanup) { failures.push(cleanup); }
     try { if (typeof owned?.dispose === 'function') await owned.dispose(); } catch (cleanup) { failures.push(cleanup); }
+    finally { release(); }
     if (failures.length > 1) throw new AggregateError(failures,'Video source initialization and cleanup failed');
     throw error;
   }
@@ -94,6 +107,7 @@ export async function openVideoSource(input, { video, fullscreenTarget, baseURL,
           const failures = [];
           try { player.destroy(); } catch (error) { failures.push(error); }
           try { await owned.dispose?.(); } catch (error) { failures.push(error); }
+          finally { release(); }
           if (failures.length) throw new AggregateError(failures,'Video source cleanup failed');
         });
       }

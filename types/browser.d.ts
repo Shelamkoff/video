@@ -39,3 +39,6 @@ export function createShakaSourceFactory<V extends ShakaVariant,T extends ShakaT
   attach(video: HTMLVideoElement): Promise<unknown>;
   destroy(): Promise<unknown>;
 }>(Player: new() => E, configure?: (engine:E) => void | Promise<void>): VideoSourceFactory;
+
+/** The provided media element is reserved by an opening or live session. */
+export class VideoSourceInUseError extends Error { constructor(); }

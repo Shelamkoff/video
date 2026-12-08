@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveVideoSource,openVideoSource,createHlsSourceFactory,createShakaSourceFactory} from '../src/browser.js';
+import {resolveVideoSource,openVideoSource,createHlsSourceFactory,createShakaSourceFactory,VideoSourceInUseError} from '../src/browser.js';
 
 const id='dQw4w9WgXcQ';
 test('URL resolver recognizes only supported YouTube video forms',()=>{
@@ -88,4 +88,60 @@ test('failed factory attachment releases SDK, and native HLS fallback uses the s
   const session=await openVideoSource('/stream.m3u8',{video,factories:{hls:createHlsSourceFactory(class {static isSupported(){return false}})}});
   assert.equal(video.src,'/stream.m3u8');
   await session.destroy();
+});
+
+test('one video element is reserved during opening, playback and asynchronous disposal',async()=>{
+  const video={}, otherVideo={};
+  let finishOpening, finishDisposal, calls=0;
+  const openingGate=new Promise(resolve=>{finishOpening=resolve});
+  const disposalGate=new Promise(resolve=>{finishDisposal=resolve});
+  const options={video,factories:{custom:async()=>{
+    calls++;
+    await openingGate;
+    return {...fixture(()=>{}),dispose:()=>disposalGate};
+  }}};
+  const source={kind:'custom',src:'movie'};
+  const opening=openVideoSource(source,options);
+  await assert.rejects(openVideoSource(source,options),VideoSourceInUseError);
+  assert.equal(calls,1);
+  const independent=await openVideoSource(source,{...options,video:otherVideo,factories:{custom:()=>fixture(()=>{})}});
+  await independent.destroy();
+  finishOpening();
+  const session=await opening;
+  await assert.rejects(openVideoSource(source,options),VideoSourceInUseError);
+  const closing=session.destroy();
+  await assert.rejects(openVideoSource(source,options),VideoSourceInUseError);
+  finishDisposal();
+  await closing;
+  const second=await openVideoSource(source,options);
+  assert.equal(calls,2);
+  await second.destroy();
+});
+
+test('failed or aborted opening releases element reservation after cleanup',async()=>{
+  const video={};
+  const source={kind:'custom',src:'movie'};
+  let finishCleanup;
+  const gate=new Promise(resolve=>{finishCleanup=resolve});
+  let cleanupStarted=false;
+  const failed=openVideoSource(source,{video,factories:{custom:()=>({...fixture(()=>{throw Error('load failed')}),dispose(){cleanupStarted=true;return gate}})}});
+  const rejected=assert.rejects(failed,/load failed/);
+  while(!cleanupStarted)await Promise.resolve();
+  await assert.rejects(openVideoSource(source,{video,factories:{custom:()=>fixture(()=>{})}}),VideoSourceInUseError);
+  finishCleanup();await rejected;
+  const controller=new AbortController();
+  await assert.rejects(openVideoSource(source,{video,signal:controller.signal,factories:{custom:()=>{controller.abort();return fixture(()=>{})}}}),{name:'AbortError'});
+  const next=await openVideoSource(source,{video,factories:{custom:()=>fixture(()=>{})}});
+  await next.destroy();
+});
+
+test('failed disposal releases reservation after the cleanup attempt and retains the rejection',async()=>{
+  const video={};
+  const source={kind:'custom',src:'movie'};
+  const session=await openVideoSource(source,{video,factories:{custom:()=>({...fixture(()=>{}),dispose(){throw Error('engine cleanup')}})}});
+  const closing=session.destroy();
+  await assert.rejects(closing,AggregateError);
+  assert.equal(session.destroy(),closing);
+  const next=await openVideoSource(source,{video,factories:{custom:()=>fixture(()=>{})}});
+  await next.destroy();
 });
