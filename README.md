@@ -404,3 +404,20 @@ Setup must return undefined (as enforced by the TypeScript contract). Plugin met
 Choice lists are immutable snapshots in provider order, with unique nonblank opaque ids, string labels/languages and boolean active flags. Malformed choice lists and invalid rates reject rather than expose ambiguous selections; empty labels/languages are permitted. Selection ids are not trimmed or reinterpreted, and `null` disables text tracks. Commands and state reads reject after destruction. Unsupported optional operations reject with `UnsupportedOperationError`; invalid values reject without calling the provider. Provider errors propagate. Apart from the source transition barrier, concurrent requests are not serialized or cancelled by the controller; pending requests may settle after destruction. Subscriptions stop delivering after unsubscription or destruction. Listener failures (including rejected promises) are reported to the optional `createVideoPlayer(provider, {onListenerError})` callback, which defaults to `console.error`; they do not interrupt commands or other subscriptions. Adapter authors must implement independent subscriptions and release their owned resources; the controller does not own borrowed media elements or SDK instances unless the adapter contract says otherwise.
 
 [MIT](LICENSE)
+
+
+### Next-item countdown
+
+```js
+import { createNextItemCountdown } from '@shelamkoff/video/countdown';
+import { createAdPlaylistCompletion } from '@shelamkoff/video/ads/playlist';
+
+const countdown = createNextItemCountdown({ delayMs: 5000 });
+const onContentEnded = createAdPlaylistCompletion(player, series, () => ads.play(), {
+  beforeNext: countdown.wait
+});
+// Pass onContentEnded to createAdController's options.
+// Render countdown.getState() / subscribe(); call cancel() or advance().
+```
+
+The optional gate starts after post-roll cleanup and before selecting the next item. Expiry or `advance()` allows continuation; `cancel()` leaves the completed item selected. Replay, source changes and removal of the ad controller invalidate the old decision. The helper rechecks the accepted source and playlist selection, and actual end state after the gate. The default without a gate remains immediate. Destroy the countdown when removing its surrounding view; the countdown does not own the player, ads or playlist.

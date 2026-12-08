@@ -4,6 +4,7 @@ import {createVideoPlayer} from '../src/index.js';
 import {createVideoSeries} from '../src/series.js';
 import {createAdController} from '../src/ads.js';
 import {createAdPlaylistCompletion} from '../src/ads/playlist.js';
+import {createNextItemCountdown} from '../src/countdown.js';
 
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 async function flush(){for(let i=0;i<160;i++)await Promise.resolve()}
@@ -145,5 +146,62 @@ test('removing the advertising controller during automatic source loading never 
   off();held.resolve();await flush();
   assert.deepEqual(f.calls,['play','load:b']);
   assert.equal(f.series.getCurrentEpisode().id,'b');
+  f.player.destroy();f.series.destroy();
+});
+
+
+test('countdown begins only after post-roll and advance releases the next pre-roll',async()=>{
+  const f=fixture(),post=deferred(),countdown=createNextItemCountdown();
+  const ads=createAdController(f.player,{schedule,providers:[{id:'direct',async playBreak(ctx){
+    f.calls.push(ctx.break.id+':'+ctx.sourceRevision);ctx.markStarted();
+    if(ctx.break.id==='post')await post.promise;return 'completed'
+  }}],onContentEnded:createAdPlaylistCompletion(f.player,f.series,()=>ads.play(),{beforeNext:countdown.wait})});
+  f.player.use(ads.plugin);
+  await ads.play();await flush();f.end();await flush();
+  assert.equal(countdown.getState().phase,'idle');
+  post.resolve();await flush();
+  assert.equal(countdown.getState().phase,'waiting');assert.equal(countdown.getState().next.id,'b');
+  assert.deepEqual(f.calls,['pre:0','play','post:0']);
+  countdown.advance();await flush();
+  assert.deepEqual(f.calls,['pre:0','play','post:0','load:b','pre:1','play']);
+  countdown.destroy();f.player.destroy();f.series.destroy();
+});
+
+test('cancel, replay and manual selection supersede a pending automatic transition',async()=>{
+  for(const action of ['cancel','replay','select','remove']){
+    const f=fixture(),countdown=createNextItemCountdown();
+    const ads=createAdController(f.player,{providers:[],onContentEnded:createAdPlaylistCompletion(f.player,f.series,()=>ads.play(),{beforeNext:countdown.wait})});
+    const off=f.player.use(ads.plugin);
+    await ads.play();await flush();f.end();await flush();
+    assert.equal(countdown.getState().phase,'waiting');
+    if(action==='cancel')countdown.cancel();
+    if(action==='replay')await ads.play();
+    if(action==='select')await f.series.selectEpisode('c');
+    if(action==='remove')off();
+    await flush();assert.equal(countdown.advance(),false);
+    assert.deepEqual(f.calls,action==='replay'?['play','play']:action==='select'?['play','load:c']:['play']);
+    if(action==='replay'){
+      f.end();await flush();assert.equal(countdown.getState().phase,'waiting');countdown.cancel();
+    }
+    countdown.destroy();f.player.destroy();f.series.destroy();
+  }
+});
+
+test('a late decision cannot navigate when the user has resumed the same source',async()=>{
+  const f=fixture(),gate=deferred();
+  const ads=createAdController(f.player,{providers:[],onContentEnded:createAdPlaylistCompletion(f.player,f.series,()=>ads.play(),{beforeNext:()=>gate.promise})});
+  f.player.use(ads.plugin);await ads.play();await flush();f.end();await flush();
+  // Even a raw host playback command invalidates the ended-state observation.
+  await f.player.play();gate.resolve(true);await flush();
+  assert.deepEqual(f.calls,['play','play']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('unmanaged source identity cannot trigger automatic playlist completion',async()=>{
+  const f=fixture(),decisions=[];
+  const ads=createAdController(f.player,{providers:[],onContentEnded:createAdPlaylistCompletion(f.player,f.series,()=>ads.play(),{beforeNext:ctx=>{decisions.push(ctx);return true}})});
+  f.player.use(ads.plugin);await f.player.loadSource({kind:'custom',src:'external'});
+  await ads.play();await flush();f.end();await flush();
+  assert.deepEqual(f.calls,['load:external','play']);assert.deepEqual(decisions,[]);
   f.player.destroy();f.series.destroy();
 });

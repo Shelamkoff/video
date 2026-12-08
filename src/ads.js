@@ -225,6 +225,12 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
     },
     async play(){
       requireIdle();
+      // A replay of this source supersedes any outstanding end-of-content
+      // decision. Detach the old observation even if the host ignores abort.
+      if(completion){
+        const previousCompletion=completion;completion=null;readToken=null;armed=false;dirty=false;
+        previousCompletion.abort(cancellation('Content replayed'));
+      }
       const result=await operate(pre.filter(value=>!attempted.has(value.id)),'play');
       if(result==='cancelled')throw cancellation('Content playback cancelled');
     },

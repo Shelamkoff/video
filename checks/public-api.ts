@@ -153,3 +153,10 @@ const segmentSkip=createSegmentSkip(sourcePlayer,segmentIndex,{blocked:()=>adCon
 const skipCandidate=await segmentSkip.getCandidate();
 if(skipCandidate)await segmentSkip.skip(skipCandidate.id);
 segmentSkip.destroy();
+
+import {createNextItemCountdown} from '@shelamkoff/video/countdown';
+const nextCountdown=createNextItemCountdown({delayMs:5000});
+const delayedCompletion=createAdPlaylistCompletion(sourcePlayer,serial,()=>adController.play(),{beforeNext:nextCountdown.wait});
+const nextCountdownState=nextCountdown.getState();
+const remainingSeconds:number=nextCountdownState.remainingSeconds;
+nextCountdown.cancel();nextCountdown.destroy();

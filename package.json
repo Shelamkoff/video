@@ -115,6 +115,10 @@
     "./segments": {
       "types": "./types/segments.d.ts",
       "import": "./src/segments.js"
+    },
+    "./countdown": {
+      "types": "./types/countdown.d.ts",
+      "import": "./src/countdown.js"
     }
   },
   "files": [
