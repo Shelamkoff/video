@@ -84,3 +84,53 @@ test('Cast polls local receiver observations only while subscribed and cleanup d
   player.subscribe(()=>count++);player.destroy();t.mock.timers.tick(1000);
   assert.equal(count,2);assert.equal(f.session.state,'SESSION_STARTED');
 });
+
+
+test('Cast does not infer a known playback or end state from absent receiver observations',async()=>{
+  const f=fixture(),player=createVideoPlayer(createCastProvider(f.session,f.api));
+  for(const status of [undefined,null,'UNRECOGNIZED']){
+    f.media.playerState=status;
+    const state=await player.getState();
+    assert.equal(state.paused,null);
+    assert.equal(state.ended,null);
+    assert.equal(state.buffering,null);
+  }
+  f.media.playerState='IDLE';
+  f.media.idleReason=null;
+  assert.equal((await player.getState()).ended,null);
+  for(const reason of ['CANCELLED','INTERRUPTED','ERROR']){
+    f.media.idleReason=reason;
+    assert.equal((await player.getState()).ended,false);
+  }
+  f.media.idleReason='FINISHED';
+  assert.equal((await player.getState()).ended,true);
+  f.media.playerState='PLAYING';
+  assert.equal((await player.getState()).ended,false);
+  assert.equal((await player.getState()).buffering,false);
+  player.destroy();
+});
+
+test('Cast validates constructor contracts and distinguishes missing and invalid observations',async()=>{
+  const f=fixture();
+  for(const pollInterval of [NaN,Infinity,99,60001])assert.throws(()=>createCastProvider(f.session,f.api,{pollInterval}),RangeError);
+  assert.throws(()=>createCastProvider(f.session,f.api,{contentType:null}),TypeError);
+  assert.throws(()=>createCastProvider(null,f.api),TypeError);
+  assert.throws(()=>createCastProvider(f.session,{}),TypeError);
+  const player=createVideoPlayer(createCastProvider(f.session,f.api));
+  f.session.state='SESSION_RESUMED';
+  f.media.media.streamType='LIVE';
+  assert.equal((await player.getState()).live,true);
+  assert.equal((await player.getState()).duration,Infinity);
+  f.media.media={streamType:'UNKNOWN',duration:-1};
+  f.media.getEstimatedTime=()=>Infinity;
+  f.media.playbackRate=0;
+  f.session.getVolume=()=>2;
+  f.session.isMute=()=>null;
+  const state=await player.getState();
+  assert.equal(state.live,null);assert.equal(state.duration,null);
+  assert.equal(state.currentTime,null);assert.equal(state.playbackRate,null);
+  assert.equal(state.volume,null);assert.equal(state.muted,null);
+  f.session.state='SESSION_ENDED';
+  await assert.rejects(player.setVolume(.5),/No active Cast session/);
+  player.destroy();
+});
