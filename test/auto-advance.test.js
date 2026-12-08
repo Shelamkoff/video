@@ -163,3 +163,55 @@ test('stale end notification during a managed load cannot trigger another transi
   assert.deepEqual(f.calls,['b','c']);
   f.playlist.destroy();f.player.destroy();
 });
+
+
+test('auto-advance validates options before subscribing',()=>{
+  const f=fixture();
+  assert.throws(()=>createAutoAdvancePlugin(f.playlist,{play:1}),TypeError);
+  assert.throws(()=>createAutoAdvancePlugin(f.playlist,{onError:null}),TypeError);
+  f.playlist.destroy();f.player.destroy();
+});
+
+test('auto-advance reports read and navigation failure without automatically retrying an ended item',async()=>{
+  let state={ended:false,paused:false},emit,readsFail=false,loads=0,plays=0;
+  const readFailure=new Error('read failed'),playFailure=new Error('autoplay blocked'),errors=[];
+  const player=createVideoPlayer({
+    getState(){if(readsFail)throw readFailure;return state},
+    subscribe(fn){emit=fn;return()=>{}},
+    loadSource(){loads++;state={ended:false,paused:true}},
+    play(){plays++;throw playFailure},pause(){}
+  });
+  const list=createVideoPlaylist(player,['a','b','c'].map(id=>({id,source:{kind:'custom',src:id}})),{initialIndex:0});
+  player.use(createAutoAdvancePlugin(list,{onError(error){errors.push(error);throw Error('observer failed')}}));
+  await flush();
+  readsFail=true;emit();await flush();
+  assert.deepEqual(errors,[readFailure]);
+  readsFail=false;emit();await flush();
+  state={ended:true,paused:true};emit();await flush();
+  assert.equal(loads,1);assert.equal(plays,1);
+  assert.equal(list.getState().currentIndex,1);
+  assert.deepEqual(errors,[readFailure,playFailure]);
+  state={ended:true,paused:true};emit();emit();await flush();
+  assert.equal(loads,1);assert.equal(plays,1);
+  state={ended:false,paused:false};emit();await flush();
+  state={ended:true,paused:true};emit();await flush();
+  assert.equal(loads,2);assert.equal(plays,2);
+  assert.equal(list.getState().currentIndex,2);
+  assert.deepEqual(errors,[readFailure,playFailure,playFailure]);
+  player.destroy();list.destroy();
+});
+
+test('auto-advance remains inert without an adopted playlist selection',async()=>{
+  const f=fixture();
+  f.playlist.destroy();
+  const list=createVideoPlaylist(f.player,[{id:'a',source:{kind:'custom',src:'a'}}]);
+  f.player.use(createAutoAdvancePlugin(list));
+  f.setEnded(true);await flush();
+  assert.deepEqual(f.calls,[]);
+  assert.equal(list.getState().currentIndex,null);
+  await list.next();await flush();
+  f.setEnded(true);await flush();
+  assert.deepEqual(f.calls,['a']);
+  assert.equal(f.plays(),0);
+  f.player.destroy();list.destroy();
+});
