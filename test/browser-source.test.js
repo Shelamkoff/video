@@ -226,7 +226,7 @@ test('aborting owned Shaka attachment starts disposal without awaiting a stalled
   controller.abort();
   for(let i=0;i<24&&!calls.includes('destroy');i++)await Promise.resolve();
   assert.deepEqual(calls,['attach','destroy']);
-  await assert.rejects(openVideoSource('/stream.mpd',{...opts,signal:undefined}),VideoSourceInUseError);
+  await assert.rejects(openVideoSource({kind:'custom',src:'competing'},{video,factories:{custom:()=>fixture(()=>{})}}),VideoSourceInUseError);
   settleDispose();await rejected;
   settleAttach();await Promise.resolve();
   assert.deepEqual(calls,['attach','destroy']);
@@ -253,7 +253,7 @@ test('aborting owned Shaka initial load disposes before releasing reservation an
   controller.abort(reason);
   for(let i=0;i<32&&!calls.includes('destroy');i++)await Promise.resolve();
   assert.deepEqual(calls,['attach','load','destroy']);
-  await assert.rejects(openVideoSource('/stream.mpd',{...opts,signal:undefined}),VideoSourceInUseError);
+  await assert.rejects(openVideoSource({kind:'custom',src:'competing'},{video,factories:{custom:()=>fixture(()=>{})}}),VideoSourceInUseError);
   settleDispose();await rejected;
   rejectLoad(Error('late SDK failure'));await Promise.resolve();
   const next=await openVideoSource({kind:'custom',src:'next'},{video,factories:{custom:()=>fixture(()=>{})}});
@@ -284,7 +284,7 @@ test('custom factory cancellation remains cooperative until the factory settles 
   const opening=openVideoSource({kind:'custom',src:'a'},opts);
   const rejected=assert.rejects(opening,{name:'AbortError'});
   controller.abort();
-  await assert.rejects(openVideoSource({kind:'custom',src:'b'},{...opts,signal:undefined}),VideoSourceInUseError);
+  await assert.rejects(openVideoSource({kind:'custom',src:'b'},{video,factories:{custom:()=>fixture(()=>{})}}),VideoSourceInUseError);
   assert.deepEqual(log,[]);
   complete();await rejected;
   assert.deepEqual(log,['player','engine']);
