@@ -212,3 +212,53 @@ test('native next-item preload adopts the actual prepared media element without 
   await page.evaluate(()=>window.preloadTest.manager.destroy());
   await expect(page.locator('#preload-test video')).toHaveCount(0);
 });
+
+
+test('real native failure falls back to authorized local media and recovery restores the same content position',async({page})=>{
+  test.setTimeout(60000);
+  await page.evaluate(async()=>{
+    const {createVideoSessionManager,createBrowserSessionOpener}=await import('/src/session.js');
+    const {createRecoveringSessionOpener,waitForVideoReady,capturePlaybackCheckpoint,recoverVideoPlayback}=await import('/src/recovery.js');
+    const {createVideoPlaylist}=await import('/src/playlist.js');
+    const {createAdController}=await import('/src/ads.js');
+    const container=document.createElement('div');container.id='recovery-test';document.body.append(container);
+    const opener=createBrowserSessionOpener(container,{configureVideo(video){video.muted=true}});
+    const attempts=[],shown=[];
+    const manager=createVideoSessionManager({openSource:createRecoveringSessionOpener(opener,{
+      plan:source=>[{source:{kind:'native',src:'/test-media/missing-recovery.mp4'}},{source:{kind:'native',src:'/test-media/sintel/trailer.mp4'}}],
+      shouldRetry(error,ctx){attempts.push(ctx.attempt.source.src);return true},
+      async verify(session,signal){await waitForVideoReady(session.player,{timeoutMs:10000,signal})}
+    })});
+    const player=manager.player;
+    const playlist=createVideoPlaylist(player,[{id:'movie',source:{kind:'native',src:'/logical-film.mp4'}}]);
+    const ads=createAdController(player,{schedule:[{id:'pre',position:'pre'}],providers:[{id:'sample',playBreak(ctx){shown.push(ctx.break.id);ctx.markStarted();return 'completed'}}]});
+    player.use(ads.plugin);
+    await playlist.next();
+    window.recoveryTest={container,manager,player,playlist,ads,attempts,shown,capturePlaybackCheckpoint,recoverVideoPlayback};
+  });
+  const video=page.locator('#recovery-test video');
+  await expect(video).toHaveCount(1);
+  expect(await page.evaluate(()=>window.recoveryTest.manager.resolvedSource.src)).toBe('/test-media/sintel/trailer.mp4');
+  await page.evaluate(async()=>{
+    const t=window.recoveryTest;await t.ads.play();await t.player.seek(4);
+  });
+  await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeGreaterThanOrEqual(3.9);
+  await expect.poll(()=>video.evaluate(el=>el.seeking)).toBe(false);
+  const result=await page.evaluate(async()=>{
+    const t=window.recoveryTest;
+    const old=t.container.querySelector('video');
+    const checkpoint=await t.capturePlaybackCheckpoint(t.player);
+    const contentRevision=t.player.contentRevision;
+    const result=await t.recoverVideoPlayback(t.player,{checkpoint,playlist:t.playlist,timeoutMs:10000,blocked:()=>t.ads.getState().busy,resume:()=>t.ads.play()});
+    return {result,contentPreserved:t.player.contentRevision===contentRevision,sourceRevision:t.player.sourceRevision,
+      selected:t.playlist.getState().current.id,shown:t.shown,attempts:t.attempts,oldReleased:!old.isConnected&&old.paused};
+  });
+  expect(result.result.status).toBe('recovered');expect(result.result.restoredPosition).toBeGreaterThanOrEqual(3.9);
+  expect(result.result.resumed).toBe(true);expect(result.contentPreserved).toBe(true);expect(result.sourceRevision).toBe(2);
+  expect(result.selected).toBe('movie');expect(result.shown).toEqual(['pre']);expect(result.attempts).toHaveLength(2);expect(result.oldReleased).toBe(true);
+  await expect(video).toHaveCount(1);
+  await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeGreaterThanOrEqual(3.9);
+  expect(await video.evaluate(el=>el.paused)).toBe(false);
+  await page.evaluate(async()=>{const t=window.recoveryTest; t.playlist.destroy();await t.manager.destroy()});
+  await expect(video).toHaveCount(0);
+});

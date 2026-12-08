@@ -41,4 +41,5 @@ export interface VideoPlaylist {
   destroy(): void;
 }
 export class PlaylistDestroyedError extends Error { constructor(); }
+export class PlaylistReloadConflictError extends Error { constructor(); }
 export function createVideoPlaylist(player: VideoPlayer, items: readonly VideoPlaylistItem[], options?: VideoPlaylistOptions): VideoPlaylist;

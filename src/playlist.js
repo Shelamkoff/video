@@ -7,6 +7,10 @@ export class PlaylistDestroyedError extends Error {
   }
 }
 
+export class PlaylistReloadConflictError extends Error {
+  constructor(){super('Playlist source changed before reload');this.name='PlaylistReloadConflictError'}
+}
+
 function normalizeItems(items) {
   if (!Array.isArray(items)) throw new TypeError('Playlist items must be an array');
   const ids = new Set();
@@ -76,8 +80,11 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
 
   async function process(job) {
     try {
-      if (job.expectedRevision !== undefined && job.expectedRevision !== revision) return snapshot();
-      if(job.reload && (player.sourceRevision!==job.expectedSourceRevision || currentSourceRevision!==job.expectedSourceRevision))return snapshot();
+      if (job.expectedRevision !== undefined && job.expectedRevision !== revision) {
+        if(job.reload)throw new PlaylistReloadConflictError();
+        return snapshot();
+      }
+      if(job.reload && (player.sourceRevision!==job.expectedSourceRevision || currentSourceRevision!==job.expectedSourceRevision))throw new PlaylistReloadConflictError();
       const index = job.reload ? currentIndex : job.index ?? target(job.direction);
       if (index === null) return snapshot();
       if (index !== currentIndex || job.reload) {
@@ -85,6 +92,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
         pendingIndex = index;
         notify();
         if (destroyed) throw new PlaylistDestroyedError();
+        if(job.reload&&player.sourceRevision!==job.expectedSourceRevision)throw new PlaylistReloadConflictError();
         const previousSourceRevision = player.sourceRevision;
         try { if(job.reload)await player.reloadSource();else await player.loadSource(items[index].source); }
         catch (error) {

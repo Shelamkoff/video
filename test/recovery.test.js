@@ -227,3 +227,24 @@ test('blocked recovery and invalid checkpoints cannot issue a reload',async()=>{
   assert.deepEqual(f.calls,['load:a']);
   f.player.destroy();f.series.destroy();
 });
+
+
+test('a queued stale reload cannot be confused with a successful same-item replacement',async()=>{
+  const hold=deferred(),calls=[];
+  let state={duration:100,currentTime:20,paused:true,ended:false};
+  const player=createVideoPlayer({
+    getState:()=>state,subscribe:()=>()=>{},play:()=>hold.promise,pause(){},
+    loadSource(request){calls.push('load:'+request.src)},seek(value){calls.push('seek:'+value)},
+    getTimeline:()=>({buffered:[],seekable:[[0,100]]})
+  });
+  const series=createVideoSeries(player,{id:'show',seasons:[{id:'one',number:1,episodes:[{id:'a',number:1,source:source('a')}]}]});
+  await series.selectEpisode('a');
+  const checkpoint=await capturePlaybackCheckpoint(player);
+  const playing=series.selectEpisode('a',{play:true});
+  const other=series.reload();
+  const recovering=recoverVideoPlayback(player,{checkpoint,playlist:series,timeoutMs:1000});
+  hold.resolve();await playing;await other;
+  assert.equal((await recovering).status,'cancelled');
+  assert.deepEqual(calls,['load:a','load:a']);
+  series.destroy();player.destroy();
+});

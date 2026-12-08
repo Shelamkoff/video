@@ -1,5 +1,6 @@
 import {normalizeVideoSource} from './source.js';
 import {VideoSessionCleanupError} from './session.js';
+import {PlaylistReloadConflictError} from './playlist.js';
 
 function abortError(signal){
   return signal?.reason??Object.assign(new Error('Source recovery cancelled'),{name:'AbortError'});
@@ -190,7 +191,9 @@ export async function recoverVideoPlayback(player,{
     if(playlist){
       const selection=playlist.getState();
       if(!selection.current||selection.pendingIndex!==null||selection.currentSourceRevision!==sourceRevision)return result('cancelled');
-      const accepted=await playlist.reload({expectedRevision:selection.revision,play:false});
+      let accepted;
+      try{accepted=await playlist.reload({expectedRevision:selection.revision,play:false})}
+      catch(error){if(error instanceof PlaylistReloadConflictError)return result('cancelled');throw error}
       expected=sourceRevision+1;
       const fresh=playlist.getState();
       if(accepted.current?.id!==selection.current.id||accepted.revision!==selection.revision+1||
@@ -210,6 +213,9 @@ export async function recoverVideoPlayback(player,{
       const timeline=await player.getTimeline();
       if(!current(expected))return result('cancelled');
       if(!timeline.seekable.some(([start,end])=>position>=start&&position<end))throw new RangeError('Recovered position is no longer seekable');
+      const fresh=await player.getState();
+      if(!current(expected))return result('cancelled');
+      if(fresh.live===true||fresh.loading===true||fresh.seeking===true||fresh.ended===true||!Number.isFinite(fresh.duration)||position>=fresh.duration)throw new RangeError('Recovered VOD is no longer ready for seeking');
       await player.seek(position);
       restored=position;
     }

@@ -200,7 +200,9 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     return unsubscribe;
   };
   // A transport reload invalidates media observations but not logical content.
-  async function loadAcceptedSource(request,reload){
+  async function loadAcceptedSource(source,reload){
+      assertActive();
+      const request=normalizeVideoSource(source);
       if(loadingSource)throw new SourceLoadInProgressError();
       if(!getCapabilities().source)throw new UnsupportedOperationError("loadSource");
       if(sourceCommands.size)throw new SourceCommandInProgressError([...sourceCommands.keys()]);
@@ -341,7 +343,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
         installingPlugin=false;
       }
     },
-    async loadSource(source){assertActive();return loadAcceptedSource(normalizeVideoSource(source),false)},
+    loadSource:source=>loadAcceptedSource(source,false),
     async reloadSource(){
       assertActive();
       if(loadingSource)throw new SourceLoadInProgressError();

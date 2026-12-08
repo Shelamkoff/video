@@ -38,8 +38,8 @@ const mutants=[
   [
     "playlist conditional navigation",
     "src/playlist.js",
-    "if (job.expectedRevision !== undefined && job.expectedRevision !== revision) return snapshot();",
-    "if (false && job.expectedRevision !== undefined && job.expectedRevision !== revision) return snapshot();",
+    "if (job.expectedRevision !== undefined && job.expectedRevision !== revision) {",
+    "if (false && job.expectedRevision !== undefined && job.expectedRevision !== revision) {",
     "test/playlist.test.js"
   ],
   [

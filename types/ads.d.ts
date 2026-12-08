@@ -39,6 +39,7 @@ export interface AdState {
   readonly providerId: string | null;
   /** A skip operation is exposed, not proof of eligibility at this instant. */
   readonly skipAvailable: boolean;
+  /** Consumed breaks for the logical content revision, including transport reloads. */
   readonly attemptedBreakIds: readonly string[];
 }
 export interface AdContentEndedContext {
