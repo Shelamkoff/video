@@ -90,7 +90,8 @@
   "scripts": {
     "test": "node --test",
     "typecheck": "tsc -p tsconfig.json",
-    "test:browser": "node scripts/browser-fixture.mjs && playwright test"
+    "test:browser": "node scripts/browser-fixture.mjs && playwright test",
+    "test:mutation": "node scripts/mutation-check.mjs"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
