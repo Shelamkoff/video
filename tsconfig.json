@@ -16,5 +16,8 @@
   "include": [
     "types/**/*.d.ts",
     "checks/**/*.ts"
+  ],
+  "exclude": [
+    "checks/sdk-compatibility.ts"
   ]
 }
