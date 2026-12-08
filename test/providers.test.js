@@ -187,3 +187,62 @@ test("YouTube without identity API retains compatibility and a rejected cue leav
   equal(rejected,true);equal(provider.getState().loading,null);
   provider.destroy();
 });
+
+
+test("vimeo: missing optional observations and duplicate audio choices remain explicit",async()=>{
+  const sdk=vimeoFixture();
+  sdk.getPictureInPicture=async()=>true;
+  sdk.getAudioTracks=async()=>[
+    {language:"en",kind:"main",label:"",enabled:false},
+    {language:"en",kind:"main",label:"English",enabled:true},
+    {language:"fr",kind:"main",label:"",enabled:false}
+  ];
+  const p=createVimeoProvider(sdk);
+  const display=await p.getDisplayState();
+  equal(display.fullscreen,null);equal(display.pictureInPicture,true);
+  const audio=await p.getAudioTracks();
+  equal(audio.length,2);equal(audio[0].active,true);equal(audio[0].label,"English");
+  equal(audio[1].label,"fr");equal(audio[1].active,false);
+  equal(typeof p.setAudioTrack,"undefined");
+  equal(typeof p.getTimeline,"undefined");
+});
+
+test("vimeo: a rejected load clears loading and propagates the original SDK error",async()=>{
+  const sdk=vimeoFixture();
+  const failure=Object.assign(new Error("Cannot play source"),{name:"PlaybackError"});
+  sdk.loadVideo=async()=>{throw failure};
+  const p=createVimeoProvider(sdk);
+  let reason;
+  try{await p.loadSource({kind:"vimeo",src:"123"})}catch(error){reason=error}
+  equal(reason,failure);
+  equal((await p.getState()).loading,null);
+  for(const src of ["0","9007199254740992","https://vimeo.com:444/123","http://vimeo.com/123","https://user:pass@vimeo.com/123","https://example.com/123"]){
+    reason=undefined;
+    try{await p.loadSource({kind:"vimeo",src})}catch(error){reason=error}
+    equal(reason instanceof TypeError||reason instanceof RangeError,true);
+  }
+  equal((await p.getState()).loading,null);
+});
+
+test("vimeo: failed state subscription rolls back listeners and does not retain buffering observation",async()=>{
+  const sdk=vimeoFixture(),on=sdk.on,off=sdk.off;
+  const failure=new Error("registration failed");
+  const installed=[],removed=[];
+  sdk.on=(event,listener)=>{on(event,listener);installed.push(event);if(event==="bufferstart")throw failure};
+  sdk.off=(event,listener)=>{off(event,listener);removed.push(event)};
+  const p=createVimeoProvider(sdk);
+  let reason,count=0;
+  try{p.subscribe(()=>count++)}catch(error){reason=error}
+  equal(reason,failure);
+  equal(JSON.stringify(removed),JSON.stringify(installed));
+  sdk.emit("play");sdk.emit("bufferstart");
+  equal(count,0);
+  equal((await p.getState()).buffering,null);
+  sdk.on=on;
+  const unsubscribe=p.subscribe(()=>count++);
+  sdk.emit("bufferstart");
+  equal(count,1);
+  equal((await p.getState()).buffering,true);
+  unsubscribe();
+  equal((await p.getState()).buffering,null);
+});
