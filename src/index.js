@@ -13,6 +13,14 @@ function observedNumber(value,min,max=Infinity,allowInfinity=false){
 }
 function observedBoolean(value){return typeof value==="boolean"?value:null}
 
+function ensureSyncCleanup(result, name){
+  if(result&&typeof result.then==="function"){
+    // Consume a foreign rejection before reporting the unsupported contract.
+    Promise.resolve(result).catch(()=>{});
+    throw new TypeError(name+" must be synchronous");
+  }
+}
+
 export function createVideoPlayer(provider) {
   let destroyed=false;
   let loadingSource=false;
@@ -59,7 +67,10 @@ export function createVideoPlayer(provider) {
     let remove;
     try{
       remove=register((...args)=>{if(active&&!destroyed)listener(...args)});
-      if(typeof remove!=="function")throw new TypeError("Provider subscription must return an unsubscribe function");
+      if(typeof remove!=="function"){
+        if(remove&&typeof remove.then==="function")Promise.resolve(remove).catch(()=>{});
+        throw new TypeError("Provider subscription must return an unsubscribe function");
+      }
     }catch(error){
       // A broken provider may retain the callback even if registration fails.
       active=false;
@@ -67,7 +78,7 @@ export function createVideoPlayer(provider) {
     }
     const unsubscribe=()=>{
       if(!active)return;
-      active=false;subscriptions.delete(unsubscribe);remove();
+      active=false;subscriptions.delete(unsubscribe);ensureSyncCleanup(remove(),"Provider unsubscribe");
     };
     if(destroyed){unsubscribe();return unsubscribe}
     subscriptions.add(unsubscribe);
@@ -149,9 +160,15 @@ export function createVideoPlayer(provider) {
     use(plugin){
       assertActive();
       if(installingPlugin)throw new Error("Cannot install another plugin during plugin setup");
-      const {id,setup}=plugin??{};
-      if(typeof id!=="string"||!id.trim()||typeof setup!=="function")throw new TypeError("Plugin requires a nonempty id and setup()");
-      if(plugins.has(id))throw new Error(`Plugin "${id}" is already installed`);
+      // Property getters are application code too. Acquire the installation
+      // guard before reading the descriptor, not just before calling setup.
+      installingPlugin=true;
+      let id,setup;
+      try{
+        ({id,setup}=plugin??{});
+        if(typeof id!=="string"||!id.trim()||typeof setup!=="function")throw new TypeError("Plugin requires a nonempty id and setup()");
+        if(plugins.has(id))throw new Error(`Plugin "${id}" is already installed`);
+      }catch(error){installingPlugin=false;throw error}
       const cleanups=[];
       let active=true;
       let accepting=true;
@@ -161,11 +178,10 @@ export function createVideoPlayer(provider) {
         plugins.delete(id);
         const failures=[];
         for(const cleanup of cleanups.splice(0).reverse()){
-          try{cleanup()}catch(error){failures.push(error)}
+          try{ensureSyncCleanup(cleanup(),"Plugin cleanup")}catch(error){failures.push(error)}
         }
         if(failures.length)throw new AggregateError(failures,`Plugin "${id}" cleanup failed`);
       };
-      installingPlugin=true;
       try{
         const result=setup.call(plugin,Object.freeze({
           player,
@@ -214,7 +230,7 @@ export function createVideoPlayer(provider) {
       const failures=[];
       for(const remove of [...plugins.values()].reverse()){try{remove()}catch(error){failures.push(error)}}
       for(const remove of subscriptions){try{remove()}catch(error){failures.push(error)}}
-      try{provider.destroy?.()}catch(error){failures.push(error)}
+      try{ensureSyncCleanup(provider.destroy?.(),"Provider destroy")}catch(error){failures.push(error)}
       if(failures.length)throw new AggregateError(failures,"Video player cleanup failed");
     }
   };

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createVideoPlayer } from '../src/index.js';
 
@@ -54,5 +55,58 @@ test('plugin setup preserves the receiver for method implementations',()=>{
   const plugin={id:'method-plugin',initialize(){initialized=true},setup(){this.initialize()}};
   p.use(plugin);
   equal(initialized,true);
+  p.destroy();
+});
+
+test("plugin descriptor getters cannot destroy or recursively install during installation",()=>{
+  const provider={getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){}};
+  const p=createVideoPlayer(provider);
+  let installed=0,blocked=0;
+  p.use({
+    get id(){
+      try{p.destroy()}catch(error){if(!/during plugin setup/.test(error.message))throw error;blocked++}
+      return "outer";
+    },
+    get setup(){
+      try{p.use({id:"nested",setup(){installed++}})}catch(error){if(!/during plugin setup/.test(error.message))throw error;blocked++}
+      return ()=>{installed++};
+    }
+  });
+  assert.equal(blocked,2);
+  assert.equal(installed,1);
+  p.use({id:"nested",setup(){installed++}});
+  assert.equal(installed,2);
+  p.destroy();
+});
+
+test("rejected async cleanup is observed and remaining synchronous cleanup still runs",async()=>{
+  const order=[];
+  const p=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},destroy(){order.push("provider")}});
+  p.use({id:"cleanup",setup({onCleanup}){
+    onCleanup(()=>{order.push("first")});
+    onCleanup(async()=>{order.push("async");throw Error("foreign rejection")});
+    onCleanup(()=>{order.push("last")});
+  }});
+  assert.throws(()=>p.destroy(),error=>error instanceof AggregateError&&/cleanup must be synchronous/.test(String(error.errors[0]?.errors[0])));
+  await Promise.resolve();
+  assert.deepEqual(order,["last","async","first","provider"]);
+  p.destroy();
+});
+
+test("asynchronous provider teardown and unsubscription reject without leaking foreign rejection",async()=>{
+  const order=[];
+  const p=createVideoPlayer({getState:()=>({}),subscribe:()=>async()=>{order.push("unsubscribe");throw Error("foreign unsubscribe")},play(){},pause(){},async destroy(){order.push("destroy");throw Error("foreign destroy")}});
+  const off=p.subscribe(()=>{});
+  assert.throws(off,/Provider unsubscribe must be synchronous/);
+  off();
+  assert.throws(()=>p.destroy(),error=>error instanceof AggregateError&&/Provider destroy must be synchronous/.test(String(error.errors[0])));
+  await Promise.resolve();
+  assert.deepEqual(order,["unsubscribe","destroy"]);
+});
+
+test("rejected promise returned by subscription registration is observed before contract error",async()=>{
+  const p=createVideoPlayer({getState:()=>({}),subscribe:async()=>{throw Error("foreign registration")},play(){},pause(){}});
+  assert.throws(()=>p.subscribe(()=>{}),/unsubscribe function/);
+  await Promise.resolve();
   p.destroy();
 });

@@ -136,8 +136,8 @@ const mutants=[
   [
     "provider subscription contract",
     "src/index.js",
-    "if(typeof remove!==\"function\")throw new TypeError(\"Provider subscription must return an unsubscribe function\");",
-    "if(false)throw new TypeError(\"Provider subscription must return an unsubscribe function\");",
+    "if(typeof remove!==\"function\"){",
+    "if(false){",
     "test/plugins.test.js"
   ],
   [
@@ -258,6 +258,20 @@ const mutants=[
     "        video.src=src;",
     "        video.src=src;\n        video.load();",
     "test/source.test.js"
+  ],
+  [
+    "plugin descriptor reentrancy guard",
+    "src/index.js",
+    "      installingPlugin=true;\n      let id,setup;",
+    "      let id,setup;",
+    "test/plugins.test.js"
+  ],
+  [
+    "synchronous plugin cleanup contract",
+    "src/index.js",
+    "ensureSyncCleanup(cleanup(),\"Plugin cleanup\")",
+    "cleanup()",
+    "test/plugins.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
