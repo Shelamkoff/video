@@ -1,3 +1,4 @@
+import { requireSourceKind, requireMediaUrl } from './source.js';
 import { createNativeProvider } from './native.js';
 import { subscribeEvents } from './media-events.js';
 
@@ -5,14 +6,23 @@ const hlsEvents = ["hlsManifestParsed","hlsLevelsUpdated","hlsLevelSwitching","h
 
 export function createHlsProvider(video,hls,options){
   const native=createNativeProvider(video,options);
-  const ids=new WeakMap();
+  let ids=new WeakMap();
   let nextId=0;
   const getId=level=>{
     if(!ids.has(level))ids.set(level,`level-${++nextId}`);
     return ids.get(level);
   };
+  // Do not inherit native source switching: it would detach the MSE stream.
+  const {loadSource: _nativeLoad, ...nativeControls}=native;
   return {
-    ...native,
+    ...nativeControls,
+    ...(typeof hls.loadSource==="function"?{
+      loadSource(source){
+        const src=requireMediaUrl(requireSourceKind(source,"hls"),false);
+        hls.loadSource(src);
+        ids=new WeakMap();
+      }
+    }:{}),
     getQualities(){
       const levels=hls.levels;
       return [

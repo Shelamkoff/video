@@ -31,10 +31,18 @@ export interface VideoDisplayState {
   readonly fullscreen: boolean | null;
   readonly pictureInPicture: boolean | null;
 }
+/** Built-in kinds: native/hls URL, youtube video id, vimeo id or HTTPS URL.
+ * Custom providers may define their own kind and src semantics.
+ */
+export interface VideoSource {
+  readonly kind: string;
+  readonly src: string;
+}
 type Awaitable<T> = T | Promise<T>;
 export interface VideoProvider {
   getState(): Awaitable<VideoState>;
   subscribe(listener: () => void): () => void;
+  loadSource?(source: VideoSource): Awaitable<void>;
   play(): Awaitable<void>;
   pause(): Awaitable<void>;
   seek?(seconds: number): Awaitable<void>;
@@ -66,9 +74,10 @@ export interface VideoPluginContext {
 export interface VideoPlayer {
   /** Install a unique plugin; returns its idempotent uninstaller. */
   use(plugin: VideoPlugin): () => void;
-  readonly capabilities: Readonly<{seek: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
+  readonly capabilities: Readonly<{source: boolean; seek: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
   getState(): Promise<VideoState>;
   subscribe(listener: () => void): () => void;
+  loadSource(source: VideoSource): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
   seek(seconds: number): Promise<void>;
@@ -91,5 +100,8 @@ export interface VideoPlayer {
 export class UnsupportedOperationError extends Error {
   readonly operation: string;
   constructor(operation: string);
+}
+export class SourceLoadInProgressError extends Error {
+  constructor();
 }
 export function createVideoPlayer(provider: VideoProvider): VideoPlayer;

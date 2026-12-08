@@ -1,9 +1,16 @@
+import { normalizeVideoSource } from './source.js';
+
 export class UnsupportedOperationError extends Error {
   constructor(operation){super(`Provider does not support ${operation}()`);this.name="UnsupportedOperationError";this.operation=operation;}
 }
 
+export class SourceLoadInProgressError extends Error {
+  constructor(){super("A source load is already in progress");this.name="SourceLoadInProgressError";}
+}
+
 export function createVideoPlayer(provider) {
   let destroyed=false;
+  let loadingSource=false;
   const subscriptions=new Set();
   const plugins=new Map();
   let installingPlugin=false;
@@ -11,6 +18,7 @@ export function createVideoPlayer(provider) {
     if(typeof provider?.[name]!=="function")throw new TypeError(`Provider must implement ${name}()`);
   }
   const capabilities=Object.freeze({
+    source:typeof provider.loadSource==="function",
     seek:typeof provider.seek==="function",
     volume:typeof provider.setVolume==="function",
     mute:typeof provider.setMuted==="function",
@@ -133,6 +141,14 @@ export function createVideoPlayer(provider) {
         accepting=false;
         installingPlugin=false;
       }
+    },
+    async loadSource(source){
+      assertActive();
+      const request=normalizeVideoSource(source);
+      if(loadingSource)throw new SourceLoadInProgressError();
+      loadingSource=true;
+      try{await invoke("loadSource",request)}
+      finally{loadingSource=false}
     },
     play:()=>invoke("play"),
     pause:()=>invoke("pause"),

@@ -1,3 +1,5 @@
+import { requireSourceKind } from './source.js';
+
 export function createYouTubeProvider(player,{pollInterval=250}={}){
   if(!Number.isFinite(pollInterval)||pollInterval<100||pollInterval>60000)throw new RangeError("pollInterval must be between 100 and 60000 ms");
   const listeners=new Set();
@@ -25,6 +27,14 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
   };
   const stop=()=>{if(timer!==undefined){clearInterval(timer);timer=undefined}previous=undefined};
   return {
+    ...(typeof player.cueVideoById==="function"?{
+      loadSource(source){
+        const id=requireSourceKind(source,"youtube");
+        if(!/^[A-Za-z0-9_-]{11}$/.test(id))throw new TypeError("Expected an 11-character YouTube video id");
+        player.cueVideoById(id);
+        previous=undefined;
+      }
+    }:{}),
     ...(typeof player.getAvailablePlaybackRates==="function"?{getPlaybackRates:()=>player.getAvailablePlaybackRates()}:{}),
     getState,
     subscribe(listener){

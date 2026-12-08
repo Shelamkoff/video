@@ -1,3 +1,4 @@
+import { requireSourceKind, requireMediaUrl } from './source.js';
 import { subscribeEvents } from './media-events.js';
 
 const nativeEvents = ["loadedmetadata","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","ratechange","emptied","waiting","error","progress"];
@@ -74,6 +75,14 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
       const target=event=>event==="fullscreenchange"?document:trackEvents.includes(event)?video.textTracks:video;
       return subscribeEvents(events,(event,fn)=>target(event).addEventListener(event,fn),(event,fn)=>target(event).removeEventListener(event,fn),listener);
     },
+    ...(typeof video.load==="function"?{
+      loadSource(source){
+        const src=requireMediaUrl(requireSourceKind(source,"native"),true);
+        if("srcObject" in video&&video.srcObject!==null)video.srcObject=null;
+        video.src=src;
+        video.load();
+      }
+    }:{}),
     play:()=>video.play(),
     pause:()=>video.pause(),
     seek(seconds){video.currentTime=seconds},

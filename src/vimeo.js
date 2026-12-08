@@ -1,3 +1,4 @@
+import { requireSourceKind } from './source.js';
 import { subscribeEvents } from './media-events.js';
 
 const vimeoEvents = ["loaded","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","ratechange","bufferstart","bufferend","error","progress","fullscreenchange","enterpictureinpicture","leavepictureinpicture","qualitychange","texttrackchange"];
@@ -48,6 +49,20 @@ function createVimeoFeatures(player){
 export function createVimeoProvider(player){
   return {
     ...createVimeoFeatures(player),
+    ...(typeof player.loadVideo==="function"?{
+      async loadSource(source){
+        const src=requireSourceKind(source,"vimeo");
+        if(/^\d+$/.test(src)){
+          const id=Number(src);
+          if(!Number.isSafeInteger(id)||id<=0)throw new RangeError("Invalid Vimeo video id");
+          await player.loadVideo(id);
+          return;
+        }
+        const url=new URL(src);
+        if(url.protocol!=="https:"||!["vimeo.com","www.vimeo.com","player.vimeo.com"].includes(url.hostname)||url.port||url.username||url.password)throw new TypeError("Expected a Vimeo HTTPS URL or numeric video id");
+        await player.loadVideo(url.href);
+      }
+    }:{}),
     async getState(){
       const [currentTime,duration,paused,ended,seeking,volume,muted,playbackRate]=await Promise.all([
         player.getCurrentTime(),player.getDuration(),player.getPaused(),player.getEnded(),

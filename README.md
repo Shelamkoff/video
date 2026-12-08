@@ -72,6 +72,19 @@ if (Hls.isSupported()) {
 
 HLS quality selection supports `auto` and ids returned by `getQualities()`. Changes request the next level rather than forcing an immediate buffer flush. The active flag represents the selected mode or level, not proof that the corresponding frames are already rendering. The adapter borrows the HLS engine; initialize, recover and destroy it yourself.
 
+## Change the source
+
+Use `player.loadSource({kind, src})` with the adapter already attached to the player:
+
+| Adapter | `kind` | `src` |
+| --- | --- | --- |
+| HTML video | `native` | Relative or HTTP(S)/blob URL |
+| HLS.js | `hls` | Relative or HTTP(S) manifest URL |
+| YouTube | `youtube` | Video id |
+| Vimeo | `vimeo` | Numeric id as a string, or full Vimeo HTTPS URL including the unlisted hash if required |
+
+The promise confirms the provider's source request; native/HLS/YouTube may still be loading or cueing. Vimeo waits for the SDK's load promise. Loading does not request playback, but underlying autoplay configuration may apply. Check `capabilities.source`; older/custom SDKs without source loading reject as unsupported. A second load while the first is pending rejects with `SourceLoadInProgressError`. A rejection may leave the provider partially changed. Switch within the existing adapter; switching between different provider kinds requires a different adapter. Source ownership and network readiness remain with the provider.
+
 ## Styled controls
 
 ```html

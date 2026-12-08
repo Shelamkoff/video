@@ -10,6 +10,7 @@ export interface HlsEngine<Event extends string = string> {
   readonly levels: readonly HlsLevel[];
   readonly manualLevel: number;
   nextLevel: number;
+  loadSource?(url: string): void;
   on(event: Event, listener: () => void): unknown;
   off(event: Event, listener: () => void): unknown;
 }
