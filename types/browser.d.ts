@@ -1,6 +1,6 @@
 import type {VideoSource,VideoProvider,VideoPlayer} from './index.js';
 import type {HlsEngine} from './hls.js';
-import type {ShakaEngine} from './shaka.js';
+import type {ShakaEngine,ShakaVariant,ShakaTextTrack,ShakaAudioTrack} from './shaka.js';
 
 export function resolveVideoSource(input: string | VideoSource, options?: {readonly baseURL?: string | undefined}): VideoSource;
 export interface VideoSourceContext {
@@ -35,10 +35,24 @@ export function createHlsSourceFactory<Config, Event extends string>(Hls: {
   new(config?: Config): HlsSourceEngine<Event>;
   isSupported(): boolean;
 }, config?: Config): VideoSourceFactory;
-export function createShakaSourceFactory<E extends ShakaEngine & {
+type ShakaTrackReader = {
+  getVariantTracks(): readonly ShakaVariant[];
+  getTextTracks(): readonly ShakaTextTrack[];
+  getAudioTracks?(): readonly ShakaAudioTrack[];
   attach(video: HTMLVideoElement): Promise<unknown>;
   destroy(): Promise<unknown>;
-}>(Player: new() => E, configure?: (engine:E) => void | Promise<void>): VideoSourceFactory;
+};
+type AudioOf<E> = E extends {getAudioTracks(): readonly (infer A extends ShakaAudioTrack)[]} ? A : ShakaAudioTrack;
+type CompatibleShaka<E extends ShakaTrackReader> = ShakaEngine<
+  ReturnType<E['getVariantTracks']>[number],
+  ReturnType<E['getTextTracks']>[number],
+  AudioOf<E>
+>;
+/** Preserve the concrete SDK instance type in the configuration callback. */
+export function createShakaSourceFactory<E extends ShakaTrackReader>(
+  Player: new() => E & CompatibleShaka<NoInfer<E>>,
+  configure?: (engine:E) => void | Promise<void>
+): VideoSourceFactory;
 
 /** The provided media element is reserved by an opening or live session. */
 export class VideoSourceInUseError extends Error { constructor(); }

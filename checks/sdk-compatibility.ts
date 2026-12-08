@@ -14,6 +14,7 @@ const providers: VideoProvider[] = [
 ];
 const hlsFactory = createHlsSourceFactory(Hls, { enableWorker: false });
 const shakaFactory = createShakaSourceFactory(shaka.Player, engine => {
-  engine.configure({ streaming: { bufferingGoal: 6 } });
+  engine.configure('streaming.bufferingGoal', 6);
+  engine.getStats();
 });
 for (const provider of providers) createVideoPlayer(provider).destroy();
