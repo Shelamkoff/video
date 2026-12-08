@@ -2,6 +2,7 @@ import {defineConfig} from '@playwright/test';
 
 export default defineConfig({
   testDir:'./browser/external',
+  testMatch:'**/iframe.spec.mjs',
   workers:1,
   timeout:90000,
   use:{
