@@ -99,6 +99,7 @@ export function mountVideoView(root, player, options) {
           <div class="vp-menu" data-vp="menu" hidden>
             <label data-vp="rate-row">Speed <select aria-label="Playback speed" data-vp="rate"></select></label>
             <label data-vp="quality-row">Quality <select aria-label="Quality" data-vp="quality"></select></label>
+            <label data-vp="audio-row">Audio <select aria-label="Audio track" data-vp="audio"></select></label>
             <label data-vp="captions-row">Subtitles <select aria-label="Subtitles" data-vp="captions"></select></label>
             <button type="button" data-vp="pip">Picture in picture</button>
           </div>
@@ -111,7 +112,7 @@ export function mountVideoView(root, player, options) {
   const seek = find('seek'), played = find('played'), buffered = find('buffered');
   const current = find('current'), duration = find('duration'), status = find('status');
   const menu = find('menu'), settings = find('settings'), pip = find('pip');
-  const rate = find('rate'), quality = find('quality'), captions = find('captions');
+  const rate = find('rate'), quality = find('quality'), captions = find('captions'), audio = find('audio');
   const preview = find('preview'), previewVideo = find('preview-video'), previewTime = find('preview-time');
   const timeline = find('timeline');
   const listen = (target, type, listener) => target.addEventListener(type, listener, { signal: events.signal });
@@ -196,6 +197,12 @@ export function mountVideoView(root, player, options) {
     if (c.qualities && c.qualitySelection) tasks.push((async () => {
       const values = await player.getQualities();
       if (valid()) setSelect(quality, values.map(item => [item.id, item.label]), values.find(item => item.active)?.id);
+    })());
+    if (c.audioTracks && c.audioTrackSelection) tasks.push((async () => {
+      const values = await player.getAudioTracks();
+      if (!valid()) return;
+      find('audio-row').hidden = values.length < 2;
+      setSelect(audio, values.map(item => [item.id, item.label || item.language]), values.find(item => item.active)?.id);
     })());
     if (c.textTracks && c.textTrackSelection) tasks.push((async () => {
       const values = await player.getTextTracks();
@@ -396,9 +403,10 @@ export function mountVideoView(root, player, options) {
   fullscreen.hidden = !c.fullscreen;
   find('rate-row').hidden = !c.playbackRate;
   find('quality-row').hidden = !(c.qualities && c.qualitySelection);
+  find('audio-row').hidden = !(c.audioTracks && c.audioTrackSelection);
   find('captions-row').hidden = !(c.textTracks && c.textTrackSelection);
   pip.hidden = !c.pictureInPicture;
-  settings.hidden = !(c.playbackRate || (c.qualities && c.qualitySelection) || (c.textTracks && c.textTrackSelection) || c.pictureInPicture);
+  settings.hidden = !(c.playbackRate || (c.audioTracks && c.audioTrackSelection) || (c.qualities && c.qualitySelection) || (c.textTracks && c.textTrackSelection) || c.pictureInPicture);
 
   listen(back, 'click', () => run(onBack));
   listen(previous, 'click', () => run(onPrevious));
@@ -423,6 +431,7 @@ export function mountVideoView(root, player, options) {
   });
   listen(rate, 'change', () => run(() => player.setPlaybackRate(Number(rate.value))));
   listen(quality, 'change', () => run(() => player.setQuality(quality.value)));
+  listen(audio, 'change', () => run(() => player.setAudioTrack(audio.value)));
   listen(captions, 'change', () => run(() => player.setTextTrack(captions.value || null)));
   listen(pip, 'click', () => run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture()));
   listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });

@@ -53,11 +53,38 @@ function createNativeTextTrackFeatures(video){
   };
 }
 
+function createNativeAudioTrackFeatures(video) {
+  if (!video.audioTracks) return {};
+  const ids = new WeakMap();
+  let nextId = 0;
+  const getId = track => {
+    if (!ids.has(track)) ids.set(track, 'audio-' + (++nextId));
+    return ids.get(track);
+  };
+  return {
+    getAudioTracks() {
+      return Array.from(video.audioTracks).map(track => ({
+        id: getId(track),
+        label: track.label || track.language || 'Audio',
+        language: track.language || '',
+        active: track.enabled === true
+      }));
+    },
+    setAudioTrack(id) {
+      const tracks = Array.from(video.audioTracks);
+      const selected = tracks.find(track => getId(track) === id);
+      if (!selected) throw new RangeError('Unknown native audio track');
+      for (const track of tracks) track.enabled = track === selected;
+    }
+  };
+}
+
 export function createNativeProvider(video,{fullscreenTarget=video}={}){
   const document=video.ownerDocument;
   return {
     ...createNativeDisplayFeatures(video,fullscreenTarget),
     ...createNativeTextTrackFeatures(video),
+    ...createNativeAudioTrackFeatures(video),
     getTimeline(){return {buffered:timeRanges(video.buffered),seekable:timeRanges(video.seekable)}},
     getState(){
       return {
@@ -72,8 +99,10 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
       if(document)events.push("fullscreenchange");
       const trackEvents=["change","addtrack","removetrack"];
       if(video.textTracks)events.push(...trackEvents);
-      const target=event=>event==="fullscreenchange"?document:trackEvents.includes(event)?video.textTracks:video;
-      return subscribeEvents(events,(event,fn)=>target(event).addEventListener(event,fn),(event,fn)=>target(event).removeEventListener(event,fn),listener);
+      if(video.audioTracks)events.push(...trackEvents.map(event=>"audio:"+event));
+      const target=event=>event==="fullscreenchange"?document:event.startsWith("audio:")?video.audioTracks:trackEvents.includes(event)?video.textTracks:video;
+      const eventName=event=>event.startsWith("audio:")?event.slice(6):event;
+      return subscribeEvents(events,(event,fn)=>target(event).addEventListener(eventName(event),fn),(event,fn)=>target(event).removeEventListener(eventName(event),fn),listener);
     },
     ...(typeof video.load==="function"?{
       loadSource(source){

@@ -166,6 +166,7 @@ Setup must return undefined. Duplicate ids reject; failed setup rolls back regis
 | `setPlaybackRate(rate)` | Request a positive finite playback rate; the provider decides supported rates. |
 | `capabilities` | Immutable flags indicating optional operations exposed by this adapter, not per-media or browser guarantees. |
 | `getPlaybackRates()` | Frozen list of provider-advertised rates; YouTube. |
+| `getAudioTracks()`, `setAudioTrack(id)` | Enumerate and select an audio track by id; native when exposed, HLS.js, recent Shaka SDKs. |
 | `getTextTracks()`, `setTextTrack(id)` | Enumerate captions/subtitles and select an id from the current list, or pass null to disable them; native and Vimeo. |
 | `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo (subject to availability) and HLS.js. |
 | `getTimeline()` | Frozen buffered and seekable time ranges in seconds; native and Vimeo. |

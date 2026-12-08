@@ -10,6 +10,12 @@ export interface VideoState {
   readonly muted: boolean | null;
   readonly playbackRate: number | null;
 }
+export interface VideoAudioTrack {
+  readonly id: string;
+  readonly label: string;
+  readonly language: string;
+  readonly active: boolean;
+}
 export interface VideoTextTrack {
   readonly id: string;
   readonly label: string;
@@ -50,6 +56,8 @@ export interface VideoProvider {
   setMuted?(muted: boolean): Awaitable<void>;
   setPlaybackRate?(rate: number): Awaitable<void>;
   getPlaybackRates?(): Awaitable<readonly number[]>;
+  getAudioTracks?(): Awaitable<readonly VideoAudioTrack[]>;
+  setAudioTrack?(id: string): Awaitable<void>;
   getTextTracks?(): Awaitable<readonly VideoTextTrack[]>;
   setTextTrack?(id: string | null): Awaitable<void>;
   getQualities?(): Awaitable<readonly VideoQuality[]>;
@@ -74,7 +82,7 @@ export interface VideoPluginContext {
 export interface VideoPlayer {
   /** Install a unique plugin; returns its idempotent uninstaller. */
   use(plugin: VideoPlugin): () => void;
-  readonly capabilities: Readonly<{source: boolean; seek: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
+  readonly capabilities: Readonly<{source: boolean; seek: boolean; volume: boolean; mute: boolean; playbackRate: boolean; playbackRates: boolean; audioTracks: boolean; audioTrackSelection: boolean; textTracks: boolean; textTrackSelection: boolean; qualities: boolean; qualitySelection: boolean; timeline: boolean; displayState: boolean; fullscreen: boolean; pictureInPicture: boolean}>;
   getState(): Promise<VideoState>;
   subscribe(listener: () => void): () => void;
   loadSource(source: VideoSource): Promise<void>;
@@ -85,6 +93,8 @@ export interface VideoPlayer {
   setMuted(muted: boolean): Promise<void>;
   setPlaybackRate(rate: number): Promise<void>;
   getPlaybackRates(): Promise<readonly number[]>;
+  getAudioTracks(): Promise<readonly VideoAudioTrack[]>;
+  setAudioTrack(id: string): Promise<void>;
   getTextTracks(): Promise<readonly VideoTextTrack[]>;
   setTextTrack(id: string | null): Promise<void>;
   getQualities(): Promise<readonly VideoQuality[]>;

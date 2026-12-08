@@ -16,13 +16,27 @@ export interface ShakaTextTrack {
   readonly label: string | null;
   readonly kind: string | null;
 }
+export interface ShakaAudioTrack {
+  readonly id?: number | undefined;
+  readonly active: boolean;
+  readonly language: string;
+  readonly label: string | null;
+  readonly roles?: readonly string[];
+  readonly codecs?: string | null;
+  readonly channelsCount?: number | null;
+  readonly audioSamplingRate?: number | null;
+  readonly spatialAudio?: boolean;
+  readonly accessibilityPurpose?: string | null;
+}
 /** Borrowed initialized Shaka player; attach it to the same video first. */
-export interface ShakaEngine<Variant extends ShakaVariant = ShakaVariant, Text extends ShakaTextTrack = ShakaTextTrack> {
+export interface ShakaEngine<Variant extends ShakaVariant = ShakaVariant, Text extends ShakaTextTrack = ShakaTextTrack, Audio extends ShakaAudioTrack = ShakaAudioTrack> {
   load(url: string): Promise<unknown>;
   getVariantTracks(): readonly Variant[];
   selectVariantTrack(track: Variant): void;
   getConfiguration(): { abr: { enabled: boolean } };
   configure(path: 'abr.enabled', enabled: boolean): boolean;
+  getAudioTracks?(): readonly Audio[];
+  selectAudioTrack?(track: Audio): void;
   getTextTracks(): readonly Text[];
   selectTextTrack(track: Text | null): void;
   isTextTrackVisible?(): boolean;
@@ -30,4 +44,4 @@ export interface ShakaEngine<Variant extends ShakaVariant = ShakaVariant, Text e
   addEventListener(event: string, listener: () => void): void;
   removeEventListener(event: string, listener: () => void): void;
 }
-export function createShakaProvider<Variant extends ShakaVariant, Text extends ShakaTextTrack>(video: HTMLVideoElement, engine: ShakaEngine<Variant, Text>, options?: NativeProviderOptions): VideoProvider;
+export function createShakaProvider<Variant extends ShakaVariant, Text extends ShakaTextTrack, Audio extends ShakaAudioTrack>(video: HTMLVideoElement, engine: ShakaEngine<Variant, Text, Audio>, options?: NativeProviderOptions): VideoProvider;

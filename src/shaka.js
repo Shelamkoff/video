@@ -2,7 +2,7 @@ import { createNativeProvider } from './native.js';
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { subscribeEvents } from './media-events.js';
 
-const engineEvents = ['loaded','unloading','trackschanged','adaptation','variantchanged','abrstatuschanged','textchanged','texttrackvisibility','buffering','manifestupdated','error'];
+const engineEvents = ['loaded','unloading','trackschanged','adaptation','variantchanged','abrstatuschanged','textchanged','texttrackvisibility','audiotrackschanged','audiotrackchanged','buffering','manifestupdated','error'];
 
 export function createShakaProvider(video, engine, options) {
   const { loadSource: _nativeLoad, ...native } = createNativeProvider(video, options);
@@ -30,6 +30,19 @@ export function createShakaProvider(video, engine, options) {
   function textTracks() {
     return engine.getTextTracks();
   }
+  // Shaka returns fresh descriptors; audio IDs are not necessarily populated
+  // for MSE. Identify a choice by its documented distinguishing attributes.
+  function audioChoices() {
+    const groups = new Map();
+    for (const track of engine.getAudioTracks()) {
+      const key = JSON.stringify([track.id ?? null, track.language, track.label,
+        [...(track.roles ?? [])].sort(), track.codecs, track.channelsCount,
+        track.audioSamplingRate, track.spatialAudio, track.accessibilityPurpose]);
+      const old = groups.get(key);
+      if (!old || track.active) groups.set(key, track);
+    }
+    return [...groups].map(([key, track]) => ({ id: idFor('audio', key), track }));
+  }
   const controls = {
     ...native,
     async loadSource(source) {
@@ -38,6 +51,16 @@ export function createShakaProvider(video, engine, options) {
       ids.clear();
       await engine.load(url);
     },
+    ...(typeof engine.getAudioTracks === 'function' && typeof engine.selectAudioTrack === 'function' ? {
+      getAudioTracks() {
+        return audioChoices().map(({ id, track }) => ({ id, label: track.label || track.language || 'Audio', language: track.language || '', active: track.active }));
+      },
+      setAudioTrack(id) {
+        const selected = audioChoices().find(choice => choice.id === id);
+        if (!selected) throw new RangeError('Unknown Shaka audio track');
+        engine.selectAudioTrack(selected.track);
+      }
+    } : {}),
     getQualities() {
       const automatic = engine.getConfiguration().abr.enabled;
       return [

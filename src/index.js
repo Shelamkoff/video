@@ -24,6 +24,8 @@ export function createVideoPlayer(provider) {
     mute:typeof provider.setMuted==="function",
     playbackRate:typeof provider.setPlaybackRate==="function",
     playbackRates:typeof provider.getPlaybackRates==="function",
+    audioTracks:typeof provider.getAudioTracks==="function",
+    audioTrackSelection:typeof provider.setAudioTrack==="function",
     textTracks:typeof provider.getTextTracks==="function",
     textTrackSelection:typeof provider.setTextTrack==="function",
     qualities:typeof provider.getQualities==="function",
@@ -55,6 +57,14 @@ export function createVideoPlayer(provider) {
     },
     async getPlaybackRates(){
       return Object.freeze([...(await invoke("getPlaybackRates"))]);
+    },
+    async getAudioTracks(){
+      return Object.freeze((await invoke("getAudioTracks")).map(({id,label,language,active})=>Object.freeze({id,label,language,active})));
+    },
+    async setAudioTrack(id){
+      assertActive();
+      if(typeof id!=="string"||!id.length)throw new TypeError("Audio track id must be a nonempty string");
+      await invoke("setAudioTrack",id);
     },
     async getTextTracks(){
       return Object.freeze((await invoke("getTextTracks")).map(({id,label,language,kind,active})=>Object.freeze({id,label,language,kind,active})));

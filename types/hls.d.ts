@@ -10,6 +10,8 @@ export interface HlsEngine<Event extends string = string> {
   readonly levels: readonly HlsLevel[];
   readonly manualLevel: number;
   nextLevel: number;
+  readonly audioTracks?: readonly { readonly name?: string | undefined; readonly lang?: string | undefined }[];
+  audioTrack?: number;
   loadSource?(url: string): void;
   on(event: Event, listener: () => void): unknown;
   off(event: Event, listener: () => void): unknown;

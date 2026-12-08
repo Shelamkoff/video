@@ -2,12 +2,18 @@ import { requireSourceKind, requireMediaUrl } from './source.js';
 import { createNativeProvider } from './native.js';
 import { subscribeEvents } from './media-events.js';
 
-const hlsEvents = ["hlsManifestParsed","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsError"];
+const hlsEvents = ["hlsManifestParsed","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsAudioTracksUpdated","hlsAudioTrackSwitching","hlsAudioTrackSwitched","hlsError"];
 
 export function createHlsProvider(video,hls,options){
   const native=createNativeProvider(video,options);
   let ids=new WeakMap();
   let nextId=0;
+  let audioIds=new WeakMap();
+  let nextAudioId=0;
+  const audioId=track=>{
+    if(!audioIds.has(track))audioIds.set(track,'hls-audio-'+(++nextAudioId));
+    return audioIds.get(track);
+  };
   const getId=level=>{
     if(!ids.has(level))ids.set(level,`level-${++nextId}`);
     return ids.get(level);
@@ -21,6 +27,17 @@ export function createHlsProvider(video,hls,options){
         const src=requireMediaUrl(requireSourceKind(source,"hls"),false);
         hls.loadSource(src);
         ids=new WeakMap();
+        audioIds=new WeakMap();
+      }
+    }:{}),
+    ...(Array.isArray(hls.audioTracks)&&typeof hls.audioTrack==="number"?{
+      getAudioTracks(){
+        return hls.audioTracks.map((track,index)=>({id:audioId(track),label:track.name||track.lang||"Audio",language:track.lang||"",active:hls.audioTrack===index}));
+      },
+      setAudioTrack(id){
+        const index=hls.audioTracks.findIndex(track=>audioId(track)===id);
+        if(index<0)throw new RangeError("Unknown HLS audio track");
+        hls.audioTrack=index;
       }
     }:{}),
     getQualities(){
