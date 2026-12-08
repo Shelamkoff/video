@@ -63,3 +63,23 @@ test('YouTube reports buffering without inferring paused, unknown custom states 
   assert.equal((await player.getState()).buffering,null);
   player.destroy();
 });
+
+test('provider error snapshots normalize missing fields and unknown severity without throwing from event delivery',()=>{
+  let notify;
+  const p=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},subscribeErrors(fn){notify=fn;return()=>{}}});
+  const errors=[];
+  p.subscribeErrors(error=>errors.push(error));
+  notify(null);notify('Connection lost');
+  const raw={provider:'custom',code:19,message:'Decoder error',fatal:'false'};
+  notify(raw);raw.message='changed';
+  notify({provider:'',code:'',message:' ',fatal:false});
+  assert.deepEqual(errors,[
+    {provider:'unknown',code:'error',message:'Video playback error',fatal:null},
+    {provider:'unknown',code:'error',message:'Connection lost',fatal:null},
+    {provider:'custom',code:'19',message:'Decoder error',fatal:null},
+    {provider:'unknown',code:'error',message:'Video playback error',fatal:false}
+  ]);
+  assert.equal(errors.every(Object.isFrozen),true);
+  p.destroy();
+  notify(null);assert.equal(errors.length,4);
+});

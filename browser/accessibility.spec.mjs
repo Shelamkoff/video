@@ -161,3 +161,35 @@ test('stalled settings read does not block independent audio updates and late re
   expect((await page.evaluate(()=>window.independentSettings.counts()))[0]).toBeGreaterThan(before[0]);
   await page.evaluate(()=>{window.independentSettings.view.destroy();window.independentSettings.p.destroy()});
 });
+
+test('fatal playback error remains visible through unrelated commands and clears on confirmed recovery',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.style.width='640px';root.append(video);document.body.append(root);
+    const listeners=new Set(),errors=new Set();
+    let muted=false,failMute=false;
+    const emit=()=>{for(const listener of listeners)listener()};
+    const p=createVideoPlayer({getState:()=>({paused:true,ended:false,currentTime:0,duration:100,playbackRate:1,volume:1,muted}),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)},play(){},pause(){},loadSource(){emit()},setMuted(value){if(failMute)throw Error('Mute failed');muted=value;emit()}});
+    const view=mountVideoView(root,p,{video,autoChapters:false});
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame();await frame()};
+    await settle();
+    const status=root.querySelector('[data-vp=status]'),mute=root.querySelector('[data-vp=mute]');
+    const error=(message,fatal)=>{for(const listener of errors)listener({provider:'test',code:'x',message,fatal})};
+    error('Fatal decode failure',true);mute.click();await settle();
+    const afterMute={message:status.textContent,visible:!status.hidden};
+    failMute=true;mute.click();await settle();
+    const afterRejectedCommand={message:status.textContent,visible:!status.hidden};
+    error('Temporary problem',false);
+    const afterRecoverable=status.textContent;
+    video.dispatchEvent(new Event('playing'));await settle();
+    const recovered=status.hidden;
+    error('New fatal failure',true);
+    await p.loadSource({kind:'custom',src:'next'});await settle();
+    const sourceCleared=status.hidden;
+    view.destroy();p.destroy();root.remove();
+    return {afterMute,afterRejectedCommand,afterRecoverable,recovered,sourceCleared,subscriptions:listeners.size+errors.size};
+  });
+  expect(result).toEqual({afterMute:{message:'Fatal decode failure',visible:true},afterRejectedCommand:{message:'Fatal decode failure',visible:true},afterRecoverable:'Fatal decode failure',recovered:true,sourceCleared:true,subscriptions:0});
+});

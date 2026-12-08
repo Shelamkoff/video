@@ -190,8 +190,15 @@ export function mountVideoView(root, player, options) {
   let gestureTimer;
   const gesture = find('gesture');
 
-  function report(error) {
-    if (!active) return;
+  let fatalPlaybackError=false;
+  function clearStatus(force=false) {
+    if(fatalPlaybackError&&!force)return;
+    fatalPlaybackError=false;status.hidden=true;
+  }
+
+  function report(error, fatal=false) {
+    if (!active || fatalPlaybackError&&!fatal) return;
+    if(fatal)fatalPlaybackError=true;
     status.textContent = error instanceof Error ? error.message : String(error);
     status.hidden = false;
     loading.hidden = true;
@@ -200,7 +207,7 @@ export function mountVideoView(root, player, options) {
 
   function run(action, {navigation=false} = {}) {
     if (!active) return;
-    status.hidden = true;
+    clearStatus();
     const revision = player.sourceRevision, epoch = mediaEpoch;
     const currentSource=()=>active&&revision===player.sourceRevision&&epoch===mediaEpoch;
     const finished=()=>{
@@ -291,7 +298,7 @@ export function mountVideoView(root, player, options) {
     select.setAttribute('aria-disabled','true');
     select.setAttribute('aria-busy','true');
     const chosen=select.value;
-    status.hidden=true;
+    clearStatus();
     const current=()=>active&&epoch===mediaEpoch&&revision===player.sourceRevision&&pendingSettings.get(select)===token;
     const done=error=>{
       if(!current())return;
@@ -550,7 +557,7 @@ export function mountVideoView(root, player, options) {
     for(const select of [rate,quality,audio,captions]){
       select.replaceChildren();select.disabled=true;select.removeAttribute('aria-busy');select.removeAttribute('aria-disabled');
     }
-    status.hidden=true;
+    clearStatus(true);
     seek.disabled=true;
     play.disabled=true;
     renderTime(NaN);
@@ -812,7 +819,8 @@ export function mountVideoView(root, player, options) {
   listen(previewVideo, 'loadeddata', updatePreviewFrame);
   listen(previewVideo, 'seeked', updatePreviewFrame);
   listen(previewVideo, 'error', () => { previewVideo.hidden = true; });
-  if (!player.capabilities.errors) listen(video, 'error', () => report(new Error(video.error?.message || 'Video could not be loaded')));
+  if (!player.capabilities.errors) listen(video, 'error', () => report(new Error(video.error?.message || 'Video could not be loaded'),true));
+  listen(video,'playing',()=>{if(fatalPlaybackError)clearStatus(true);requestRefresh()});
   listen(video,'loadstart',()=>{invalidateMedia();requestRefresh()});
   listen(video,'emptied',()=>{invalidateMedia();requestRefresh()});
   listen(root, 'pointermove', showControls);
@@ -852,8 +860,8 @@ export function mountVideoView(root, player, options) {
     mounted.add(root);
     setMetadata(options);
     unsubscribe = player.subscribe(requestRefresh);
-    if (player.capabilities.errors) unsubscribeErrors = player.subscribeErrors(error => { if (error.fatal !== false) report(error.message); });
-    if (video.error) report(video.error.message || 'Video could not be loaded');
+    if (player.capabilities.errors) unsubscribeErrors = player.subscribeErrors(error => { if (error.fatal !== false) report(error.message,error.fatal===true); });
+    if (video.error) report(video.error.message || 'Video could not be loaded',true);
     void refresh();
   } catch (error) {
     try { destroy(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Video view initialization failed'); }

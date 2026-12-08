@@ -321,6 +321,13 @@ const mutants=[
     "fullscreen:observedBoolean(state.fullscreen),pictureInPicture:observedBoolean(state.pictureInPicture)",
     "fullscreen:state.fullscreen,pictureInPicture:state.pictureInPicture",
     "test/media-features.test.js"
+  ],
+  [
+    "provider error severity normalization",
+    "src/index.js",
+    "fatal:observedBoolean(error?.fatal)",
+    "fatal:error?.fatal??null",
+    "test/playback-status.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

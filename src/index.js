@@ -13,6 +13,16 @@ function observedNumber(value,min,max=Infinity,allowInfinity=false){
 }
 function observedBoolean(value){return typeof value==="boolean"?value:null}
 
+function normalizePlaybackError(error){
+  const nonempty=(value,fallback)=>typeof value==="string"&&value.trim()?value:fallback;
+  return Object.freeze({
+    provider:nonempty(error?.provider,"unknown"),
+    code:nonempty(error?.code,Number.isFinite(error?.code)?String(error.code):"error"),
+    message:nonempty(typeof error==="string"?error:error?.message,"Video playback error"),
+    fatal:observedBoolean(error?.fatal)
+  });
+}
+
 function normalizeRanges(ranges){
   if(!Array.isArray(ranges))throw new TypeError("Timeline ranges must be arrays");
   const ordered=[];
@@ -173,9 +183,7 @@ export function createVideoPlayer(provider) {
       assertActive();
       if(typeof provider.subscribeErrors!=="function")throw new UnsupportedOperationError("subscribeErrors");
       if(typeof listener!=="function")throw new TypeError("Listener must be a function");
-      return subscribeOwned(notify=>provider.subscribeErrors(notify),error=>listener(Object.freeze({
-        provider:error.provider,code:error.code,message:error.message,fatal:error.fatal??null
-      })));
+      return subscribeOwned(notify=>provider.subscribeErrors(notify),error=>listener(normalizePlaybackError(error)));
     },
     use(plugin){
       assertActive();
