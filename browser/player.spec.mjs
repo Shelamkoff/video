@@ -1,30 +1,8 @@
 import { test, expect } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
-
-let fixture, fixtureType;
-test.beforeAll(async ({browserName}) => {
-  const extension=browserName==='webkit'?'mp4':'webm';
-  fixtureType='video/'+extension;
-  fixture = await readFile(new URL('../.test-media/fixture.'+extension, import.meta.url));
-});
-
 test.beforeEach(async ({ page }) => {
-  await page.route('https://media.w3.org/**/poster.png', route => route.fulfill({
-    contentType: 'image/svg+xml',
-    body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#242536"/></svg>'
-  }));
-  await page.route('https://media.w3.org/**/trailer.mp4', async route => {
-    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
-    const headers = { 'accept-ranges': 'bytes', 'content-type': fixtureType, 'cache-control': 'no-store' };
-    if (!range) return route.fulfill({ status: 200, headers, body: fixture });
-    const start = Number(range[1]);
-    const end = Math.min(range[2] ? Number(range[2]) : fixture.length - 1, fixture.length - 1);
-    if (start > end) return route.fulfill({ status: 416, headers: { ...headers, 'content-range': 'bytes */' + fixture.length } });
-    return route.fulfill({ status: 206, headers: { ...headers, 'content-range': 'bytes ' + start + '-' + end + '/' + fixture.length }, body: fixture.subarray(start, end + 1) });
-  });
   await page.goto('/');
   await expect(page.locator('.vp-title')).toHaveText('Sintel');
-  await expect(page.getByRole('slider', { name: 'Seek' })).toBeEnabled();
+  await expect(page.getByRole('slider', { name: 'Seek' })).toBeEnabled({timeout:15000});
 });
 
 test('native playback, seek, volume, mute and speed', async ({ page }) => {
@@ -156,6 +134,7 @@ test('playlist selects real media and advances on native ended without rebuildin
   await expect.poll(() => video.evaluate(el => el.currentTime)).toBeGreaterThan(0);
   await expect(page.locator('#player')).toHaveAttribute('aria-busy', 'false');
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect.poll(() => video.evaluate(el => el.paused)).toBe(true);
   await page.getByRole('button', { name: 'Previous video' }).click();
   await expect(page.locator('.vp-title')).toHaveText('Sintel');
   await expect.poll(() => video.evaluate(el => el.currentSrc)).toContain('/sintel/trailer.mp4');
@@ -340,4 +319,14 @@ test('burst events coalesce into one read per animation frame and stable time te
     return {burstReads,mutations,subscriptions:listeners.size};
   });
   expect(result).toEqual({burstReads:1,mutations:0,subscriptions:0});
+});
+
+test.afterEach(async({page},testInfo)=>{
+  if(testInfo.status===testInfo.expectedStatus)return;
+  const evidence=await page.locator('video').evaluateAll(elements=>elements.map(video=>({
+    src:video.currentSrc,readyState:video.readyState,networkState:video.networkState,
+    paused:video.paused,ended:video.ended,duration:String(video.duration),currentTime:video.currentTime,
+    error:video.error?{code:video.error.code,message:video.error.message}:null
+  }))).catch(()=>[]);
+  console.log('media failure evidence',JSON.stringify(evidence));
 });
