@@ -21,9 +21,12 @@ jobs:
       - run: npm install --ignore-scripts --no-package-lock
       - run: npx playwright install --with-deps chromium
       - run: npm run test:external
+        env:
+          VIDEO_TEST_YOUTUBE_ID: ${{ vars.VIDEO_TEST_YOUTUBE_ID }}
+          VIDEO_TEST_VIMEO_URL: ${{ vars.VIDEO_TEST_VIMEO_URL }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: external-iframe-evidence
+          name: external-iframe-evidence-${{ github.run_attempt }}
           path: test-results/
           if-no-files-found: ignore
