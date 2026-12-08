@@ -1,0 +1,83 @@
+
+import {test,expect} from '@playwright/test';
+
+test.beforeEach(async({page})=>{
+  await page.goto('/browser/streaming.html');
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    document.body.replaceChildren();
+    const outside=document.createElement('button');outside.id='outside';outside.textContent='Outside';document.body.append(outside);
+    const instances=[];
+    for(let i=0;i<2;i++){
+      const root=document.createElement('div'),video=document.createElement('video');root.id='accessible-'+i;root.style.width='640px';
+      video.controls=true;root.append(video);document.body.append(root);
+      let state={currentTime:20,duration:120,paused:true,ended:false,volume:.7,muted:false,playbackRate:1};
+      const listeners=new Set();
+      let resolveQualities,qualityPending=false,selected='auto',plays=0;
+      const emit=()=>{for(const listener of listeners)listener()};
+      const values=()=>[{id:'auto',label:'Auto',active:selected==='auto'},{id:'high',label:'High',active:selected==='high'}];
+      const provider={getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},play(){plays++;state={...state,paused:false};emit()},pause(){state={...state,paused:true};emit()},seek(t){state={...state,currentTime:t};emit()},setVolume(v){state={...state,volume:v};emit()},setMuted(v){state={...state,muted:v};emit()},setPlaybackRate(v){state={...state,playbackRate:v};emit()},getQualities(){return qualityPending?new Promise(r=>{resolveQualities=r}):values()},setQuality(id){if(id==='high')throw Error('Quality unavailable');selected=id}};
+      const player=createVideoPlayer(provider);
+      const view=mountVideoView(root,player,{video,title:'Movie '+i,accessibleLabel:'Player '+i,hideDelay:0});
+      const custom=document.createElement('div');custom.tabIndex=0;custom.textContent='Custom control';view.slots.trailing.append(custom);
+      instances.push({root,video,player,view,custom,plays:()=>plays,hold(){qualityPending=true},release(){qualityPending=false;resolveQualities?.(values())}});
+    }
+    window.accessibilityTest=instances;
+  });
+});
+
+test('named groups, unique disclosure relationships, keyboard scope and focus restoration',async({page})=>{
+  const first=page.getByRole('group',{name:'Player 0',exact:true});
+  const second=page.getByRole('group',{name:'Player 1',exact:true});
+  const a=first.getByRole('button',{name:'Settings'}),b=second.getByRole('button',{name:'Settings'});
+  expect(await a.getAttribute('aria-controls')).not.toBe(await b.getAttribute('aria-controls'));
+  await first.locator('.vp-slot').getByText('Custom control').focus();
+  await page.keyboard.press('k');
+  expect(await page.evaluate(()=>window.accessibilityTest[0].plays())).toBe(0);
+  await first.focus();await page.keyboard.press('k');
+  await expect(first.getByRole('button',{name:'Pause',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>window.accessibilityTest[1].plays())).toBe(0);
+  await a.click();
+  const group=first.getByRole('group',{name:'Playback settings'});
+  await expect(group).toBeVisible();
+  const select=group.getByRole('combobox',{name:'Playback speed'});
+  await select.focus();await page.keyboard.press('Escape');
+  await expect(a).toBeFocused();await expect(a).toHaveAttribute('aria-expanded','false');
+  await a.click();await select.focus();await page.locator('#outside').focus();
+  await expect(a).toHaveAttribute('aria-expanded','false');
+  await page.evaluate(()=>{const f=window.accessibilityTest[0];f.view.destroy();f.player.destroy()});
+  await expect(page.locator('#accessible-0')).not.toHaveAttribute('role');
+  await expect(page.locator('#accessible-0')).not.toHaveAttribute('aria-keyshortcuts');
+  await expect(second).toBeVisible();
+});
+
+test('settings never expose stale choices while loading and recover confirmed selection after a rejected command',async({page})=>{
+  const root=page.locator('#accessible-0'),settings=root.getByRole('button',{name:'Settings'});
+  await settings.click();
+  const quality=root.getByRole('combobox',{name:'Quality'});
+  await expect(quality).toHaveValue('auto');
+  await settings.click();
+  await page.evaluate(()=>window.accessibilityTest[0].hold());
+  await settings.click();
+  await expect(quality).toBeDisabled();
+  await expect(quality.locator('option')).toHaveCount(0);
+  await page.evaluate(()=>window.accessibilityTest[0].release());
+  await expect(quality).toBeEnabled();
+  await quality.selectOption('high');
+  await expect(root.locator('.vp-status')).toHaveText('Quality unavailable');
+  await expect(quality).toHaveValue('auto');
+});
+
+test('automated WCAG checks of the mounted control surface',async({page})=>{
+  const root=page.locator('#accessible-0');
+  await root.getByRole('button',{name:'Settings'}).click();
+  await expect(root.getByRole('combobox',{name:'Quality'})).toHaveValue('auto');
+  await page.addScriptTag({url:'/node_modules/axe-core/axe.min.js'});
+  const violations=await page.evaluate(async()=>{
+    const result=await window.axe.run(document.querySelector('#accessible-0 .vp-layer'),{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});
+    return result.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>n.target)}));
+  });
+  expect(violations).toEqual([]);
+});

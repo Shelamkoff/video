@@ -1,6 +1,12 @@
 import { createVideoChapters, observeNativeChapters } from './chapters.js';
 
 const mounted = new WeakSet();
+let nextMenuId = 0;
+function menuId(document) {
+  let id;
+  do { id = 'video-settings-' + (++nextMenuId); } while (document.getElementById(id));
+  return id;
+}
 
 const icons = {
   back: '<path d="m15 4-8 8 8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -57,7 +63,7 @@ function createOption(document, value, label) {
  * Do not mount over third-party embeds that prohibit overlays.
  */
 export function mountVideoView(root, player, options) {
-  const { video, onBack, onPrevious, onNext, hideDelay = 3000, doubleTapSeek = 10, autoChapters = true, chapterLanguage } = options;
+  const { video, onBack, onPrevious, onNext, hideDelay = 3000, doubleTapSeek = 10, autoChapters = true, chapterLanguage, accessibleLabel = 'Video player' } = options;
   if (!root || !video || video.parentElement !== root || video.localName !== 'video') {
     throw new TypeError('The root must contain the supplied video element');
   }
@@ -66,12 +72,17 @@ export function mountVideoView(root, player, options) {
   if (!Number.isFinite(doubleTapSeek) || doubleTapSeek < 0) throw new RangeError('doubleTapSeek must be finite and nonnegative');
   if (typeof autoChapters !== 'boolean') throw new TypeError('autoChapters must be boolean');
   if (chapterLanguage !== undefined && typeof chapterLanguage !== 'string') throw new TypeError('chapterLanguage must be a string');
+  if (typeof accessibleLabel !== 'string' || !accessibleLabel.trim()) throw new TypeError('accessibleLabel must be nonempty');
   const document = root.ownerDocument;
   const window = document.defaultView;
   const events = new window.AbortController();
   const originalControls = video.controls;
   const originalClass = root.classList.contains('vp-player');
   const originalTabindex = root.getAttribute('tabindex');
+  const addedAttributes = new Map();
+  function defaultAttribute(name,value) {
+    if (!root.hasAttribute(name)) { root.setAttribute(name,value); addedAttributes.set(name,value); }
+  }
   const layer = document.createElement('div');
   layer.className = 'vp-layer';
   layer.innerHTML = `
@@ -113,7 +124,7 @@ export function mountVideoView(root, player, options) {
           <div class="vp-slot" data-vp="trailing"></div>
           <button type="button" class="vp-button" data-vp="fullscreen"></button>
           <button type="button" class="vp-button" data-vp="settings" aria-expanded="false"></button>
-          <div class="vp-menu" data-vp="menu" hidden>
+          <div class="vp-menu" data-vp="menu" role="group" aria-label="Playback settings" hidden>
             <label data-vp="chapters-row" hidden>Chapter <select aria-label="Chapter" data-vp="chapter"></select></label>
             <label data-vp="rate-row">Speed <select aria-label="Playback speed" data-vp="rate"></select></label>
             <label data-vp="quality-row">Quality <select aria-label="Quality" data-vp="quality"></select></label>
@@ -156,6 +167,7 @@ export function mountVideoView(root, player, options) {
   let thumbnails = null;
   let activeThumbnail = null;
   let menuRevision = 0;
+  let menuEvents = null;
   let bufferSignature = '';
   let indexedChapters = null;
   let indexedStart;
@@ -180,16 +192,21 @@ export function mountVideoView(root, player, options) {
     showControls();
   }
 
-  function run(action, {navigation=false} = {}) {
+  function run(action, {navigation=false, refreshSettings=false} = {}) {
     if (!active) return;
     status.hidden = true;
     const revision = player.sourceRevision, epoch = mediaEpoch;
-    const failed = error => {
-      if(active && (navigation || (revision===player.sourceRevision && epoch===mediaEpoch))) report(error);
+    const currentSource=()=>active&&revision===player.sourceRevision&&epoch===mediaEpoch;
+    const finished=()=>{
       requestRefresh();
+      if(refreshSettings&&currentSource()&&!menu.hidden)void populateMenu();
+    };
+    const failed = error => {
+      if(active && (navigation || currentSource())) report(error);
+      finished();
     };
     try {
-      Promise.resolve(action()).then(requestRefresh, failed);
+      Promise.resolve(action()).then(finished, failed);
     } catch (error) {
       failed(error);
     }
@@ -213,10 +230,24 @@ export function mountVideoView(root, player, options) {
   function closeMenu(returnFocus = false) {
     menuRevision++;
     lastMenuChapter = null;
+    const focused=menu.contains(document.activeElement);
+    menuEvents?.abort();
+    menuEvents=null;
     menu.hidden = true;
     settings.setAttribute('aria-expanded', 'false');
-    if (returnFocus) settings.focus();
+    if ((returnFocus||focused)&&!settings.hidden) settings.focus({preventScroll:true});
     showControls();
+  }
+
+  function openMenu() {
+    menu.hidden=false;
+    settings.setAttribute('aria-expanded','true');
+    menuEvents=new window.AbortController();
+    document.addEventListener('pointerdown',event=>{
+      if(!menu.contains(event.target)&&!settings.contains(event.target))closeMenu();
+    },{signal:menuEvents.signal});
+    showControls();
+    void populateMenu(true);
   }
 
   function setSelect(select, options, selected) {
@@ -226,15 +257,23 @@ export function mountVideoView(root, player, options) {
       select.replaceChildren(...options.map(([value, label]) => createOption(document, value, label)));
     }
     select.value = String(selected ?? '');
+    select.disabled=options.length===0;
+    select.removeAttribute('aria-busy');
     if (focused && document.activeElement !== select) select.focus();
   }
 
-  async function populateMenu() {
+  async function populateMenu(initial = false) {
     const revision = ++menuRevision;
     const sourceRevision=player.sourceRevision, epoch=mediaEpoch;
     const valid = () => active && !menu.hidden && revision === menuRevision && sourceRevision===player.sourceRevision && epoch===mediaEpoch;
     const c = player.capabilities;
     updateChapters();
+    if(initial){
+      for(const select of [rate,quality,audio,captions]){
+        if(select.parentElement.hidden)continue;
+        select.replaceChildren();select.disabled=true;select.setAttribute('aria-busy','true');
+      }
+    }
     const tasks = [];
     if (c.playbackRate) tasks.push((async () => {
       const rates = c.playbackRates ? await player.getPlaybackRates() : [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2];
@@ -244,7 +283,10 @@ export function mountVideoView(root, player, options) {
     })());
     if (c.qualities && c.qualitySelection) tasks.push((async () => {
       const values = await player.getQualities();
-      if (valid()) setSelect(quality, values.map(item => [item.id, item.label]), values.find(item => item.active)?.id);
+      if (valid()) {
+        find('quality-row').hidden=values.length===0;
+        setSelect(quality, values.map(item => [item.id, item.label]), values.find(item => item.active)?.id);
+      }
     })());
     if (c.audioTracks && c.audioTrackSelection) tasks.push((async () => {
       const values = await player.getAudioTracks();
@@ -254,10 +296,14 @@ export function mountVideoView(root, player, options) {
     })());
     if (c.textTracks && c.textTrackSelection) tasks.push((async () => {
       const values = await player.getTextTracks();
-      if (valid()) setSelect(captions, [['', 'Off'], ...values.map(item => [item.id, item.label || item.language])], values.find(item => item.active)?.id ?? '');
+      if (valid()) {
+        find('captions-row').hidden=values.length===0;
+        setSelect(captions, [['', 'Off'], ...values.map(item => [item.id, item.label || item.language])], values.find(item => item.active)?.id ?? '');
+      }
     })());
     const results = await Promise.allSettled(tasks);
     if (valid()) {
+      for(const select of [rate,quality,audio,captions])select.removeAttribute('aria-busy');
       const failure = results.find(result => result.status === 'rejected');
       if (failure) report(failure.reason);
     }
@@ -428,9 +474,11 @@ export function mountVideoView(root, player, options) {
     play.disabled = state.paused === null;
     setLabel(play, playing ? 'pause' : 'play', playing ? 'Pause' : 'Play');
     setLabel(mute, state.muted || state.volume === 0 ? 'mute' : 'volume', state.muted ? 'Unmute' : 'Mute');
-    setAttribute(mute,'aria-pressed',String(state.muted===true));
+    mute.disabled=state.muted===null;
+    volume.disabled=state.volume===null;
     if (!volume.matches(':active')) volume.value = String(state.volume ?? 1);
     volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
+    setAttribute(volume,'aria-valuetext',state.volume===null?'Unknown':Math.round(Number(volume.value)*100)+'%');
     setLabel(fullscreen, display?.fullscreen ? 'minimize' : 'fullscreen', display?.fullscreen ? 'Exit fullscreen' : 'Fullscreen');
     setText(pip,display?.pictureInPicture?'Exit picture in picture':'Picture in picture');
     if (!menu.hidden && state.playbackRate !== null && document.activeElement !== rate) rate.value = String(state.playbackRate);
@@ -446,6 +494,9 @@ export function mountVideoView(root, player, options) {
     state=null;display=null;bounds=null;scrubbing=false;
     resetGesture();hidePreview();
     if(!menu.hidden)closeMenu();
+    for(const select of [rate,quality,audio,captions]){
+      select.replaceChildren();select.disabled=true;select.removeAttribute('aria-busy');
+    }
     status.hidden=true;
     seek.disabled=true;
     play.disabled=true;
@@ -613,6 +664,7 @@ export function mountVideoView(root, player, options) {
     try { stopChapters?.(); } catch (error) { failures.push(error); }
     stopChapters = null;
     events.abort();
+    menuEvents?.abort();menuEvents=null;
     clearHide();
     if(refreshFrame!==null)window.cancelAnimationFrame(refreshFrame);
     refreshFrame=null;readToken=null;dirty=false;
@@ -626,6 +678,7 @@ export function mountVideoView(root, player, options) {
     if (!originalClass) root.classList.remove('vp-player');
     if (originalTabindex === null) root.removeAttribute('tabindex');
     else root.setAttribute('tabindex', originalTabindex);
+    for(const [name,value] of addedAttributes)if(root.getAttribute(name)===value)root.removeAttribute(name);
     if (failures.length) throw new AggregateError(failures, 'Video view cleanup failed');
   }
 
@@ -637,6 +690,8 @@ export function mountVideoView(root, player, options) {
   setIcon(mute, 'volume', 'Mute');
   setIcon(fullscreen, 'fullscreen', 'Fullscreen');
   setIcon(settings, 'more', 'Settings');
+  menu.id=menuId(document);
+  settings.setAttribute('aria-controls',menu.id);
   back.hidden = typeof onBack !== 'function';
   previous.hidden = typeof onPrevious !== 'function';
   next.hidden = typeof onNext !== 'function';
@@ -663,21 +718,16 @@ export function mountVideoView(root, player, options) {
     if(event.pointerType==='touch'||(!event.pointerType&&window.performance.now()-lastTouchEnd<650))return;
     run(togglePlayback);
   });
-  listen(mute, 'click', () => run(() => player.setMuted(!(state?.muted ?? false))));
+  listen(mute, 'click', () => {if(state?.muted!=null)run(() => player.setMuted(!state.muted));});
   listen(volume, 'input', () => {
     volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
-    run(() => player.setVolume(Number(volume.value)));
+    setAttribute(volume,'aria-valuetext',Math.round(Number(volume.value)*100)+'%');
+    if(state?.volume!=null)run(() => player.setVolume(Number(volume.value)));
   });
   listen(fullscreen, 'click', () => run(toggleFullscreen));
   listen(settings, 'click', () => {
-    if (!menu.hidden) { closeMenu(); return; }
-    menu.hidden = false;
-    settings.setAttribute('aria-expanded', 'true');
-    showControls();
-    void populateMenu();
-  });
-  listen(document, 'pointerdown', event => {
-    if (!menu.hidden && !menu.contains(event.target) && !settings.contains(event.target)) closeMenu();
+    if (!menu.hidden) closeMenu();
+    else openMenu();
   });
   listen(chapterSelect, 'change', () => {
     if (chapterSelect.value !== '' && bounds) {
@@ -685,10 +735,10 @@ export function mountVideoView(root, player, options) {
       if (target >= bounds.start && target < bounds.end) run(() => player.seek(target));
     }
   });
-  listen(rate, 'change', () => run(() => player.setPlaybackRate(Number(rate.value))));
-  listen(quality, 'change', () => run(() => player.setQuality(quality.value)));
-  listen(audio, 'change', () => run(() => player.setAudioTrack(audio.value)));
-  listen(captions, 'change', () => run(() => player.setTextTrack(captions.value || null)));
+  listen(rate, 'change', () => {if(!rate.disabled)run(() => player.setPlaybackRate(Number(rate.value)),{refreshSettings:true});});
+  listen(quality, 'change', () => {if(!quality.disabled)run(() => player.setQuality(quality.value),{refreshSettings:true});});
+  listen(audio, 'change', () => {if(!audio.disabled)run(() => player.setAudioTrack(audio.value),{refreshSettings:true});});
+  listen(captions, 'change', () => {if(!captions.disabled)run(() => player.setTextTrack(captions.value || null),{refreshSettings:true});});
   listen(pip, 'click', () => run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture()));
   listen(goLive,'click',()=>{if(state?.live===true&&bounds)run(()=>player.goLive())});
   listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });
@@ -713,17 +763,22 @@ export function mountVideoView(root, player, options) {
   listen(video,'emptied',()=>{invalidateMedia();requestRefresh()});
   listen(root, 'pointermove', showControls);
   listen(root, 'focusin', showControls);
-  listen(root, 'focusout', () => { window.queueMicrotask(showControls); });
+  listen(root,'focusout',()=>{window.queueMicrotask(()=>{
+    if(!active)return;
+    const focused=document.activeElement;
+    if(!menu.hidden&&!menu.contains(focused)&&focused!==settings)closeMenu();
+    showControls();
+  })});
   const bottom = layer.querySelector('.vp-bottom');
   listen(bottom, 'pointerenter', () => { hovering = true; showControls(); });
   listen(bottom, 'pointerleave', () => { hovering = false; showControls(); });
   listen(root, 'keydown', event => {
     if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); closeMenu(true); return; }
-    if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest?.('button,input,select,textarea,a,[contenteditable="true"]')) return;
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target!==root) return;
     let action;
     switch (event.key.toLowerCase()) {
       case ' ': case 'k': action = togglePlayback; break;
-      case 'm': if (c.mute) action = () => player.setMuted(!(state?.muted ?? false)); break;
+      case 'm': if (c.mute&&state?.muted!=null) action = () => player.setMuted(!state.muted); break;
       case 'f': if (c.fullscreen) action = toggleFullscreen; break;
       case 'arrowleft': case 'arrowright':
         if (bounds && c.seek) action = () => player.seek(clamp((state?.currentTime ?? bounds.start) + (event.key === 'ArrowLeft' ? -5 : 5), bounds.start, bounds.end));
@@ -735,6 +790,9 @@ export function mountVideoView(root, player, options) {
   try {
     root.classList.add('vp-player');
     if (originalTabindex === null) root.tabIndex = 0;
+    defaultAttribute('role','group');
+    if(!root.hasAttribute('aria-labelledby'))defaultAttribute('aria-label',accessibleLabel);
+    defaultAttribute('aria-keyshortcuts',['Space','K',...(c.mute?['M']:[]),...(c.fullscreen?['F']:[]),...(c.seek?['ArrowLeft','ArrowRight']:[])].join(' '));
     root.append(layer);
     video.controls = false;
     mounted.add(root);

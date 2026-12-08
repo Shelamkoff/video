@@ -12,6 +12,8 @@ export interface VideoMetadata {
 }
 export interface VideoViewOptions extends VideoMetadata {
   readonly video: HTMLVideoElement;
+  /** Fallback accessible name when the root has no explicit label. */
+  readonly accessibleLabel?: string;
   readonly onBack?: () => void | Promise<void>;
   readonly onPrevious?: () => void | Promise<void>;
   readonly onNext?: () => void | Promise<void>;
