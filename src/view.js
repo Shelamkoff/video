@@ -143,7 +143,7 @@ export function mountVideoView(root, player, options) {
   let display = null;
   let bounds = null;
   let scrubbing = false;
-  let running = false;
+  let readToken = null;
   let dirty = false;
   let refreshFrame = null;
   let mediaEpoch = 0;
@@ -437,6 +437,8 @@ export function mountVideoView(root, player, options) {
   function invalidateMedia() {
     if(!active)return;
     mediaEpoch++;
+    // Detach the previous read; an SDK promise can remain pending indefinitely.
+    readToken=null;
     observedRevision=player.sourceRevision;
     state=null;display=null;bounds=null;scrubbing=false;
     resetGesture();hidePreview();
@@ -455,7 +457,7 @@ export function mountVideoView(root, player, options) {
     if(!active)return;
     if(observedRevision!==player.sourceRevision)invalidateMedia();
     dirty=true;
-    if(running||refreshFrame!==null)return;
+    if(readToken!==null||refreshFrame!==null)return;
     refreshFrame=window.requestAnimationFrame(()=>{
       refreshFrame=null;
       void refresh();
@@ -463,11 +465,13 @@ export function mountVideoView(root, player, options) {
   }
 
   async function refresh() {
-    if(!active||running)return;
+    if(!active)return;
     if(observedRevision!==player.sourceRevision)invalidateMedia();
-    running=true;dirty=false;
+    if(readToken!==null)return;
+    const token={};
+    readToken=token;dirty=false;
     const revision=player.sourceRevision, epoch=mediaEpoch;
-    const currentSource=()=>active&&revision===player.sourceRevision&&epoch===mediaEpoch;
+    const currentSource=()=>active&&readToken===token&&revision===player.sourceRevision&&epoch===mediaEpoch;
     try {
       const c=player.capabilities;
       const [result,nextTimeline,nextDisplay]=await Promise.allSettled([
@@ -476,15 +480,16 @@ export function mountVideoView(root, player, options) {
         c.displayState?player.getDisplayState():null
       ]);
       if(!active)return;
-      if(!currentSource()){dirty=true;return}
+      if(!currentSource())return;
       if(result.status==='rejected'){report(result.reason);return}
       render(result.value,nextTimeline.status==='fulfilled'?nextTimeline.value:null,nextDisplay.status==='fulfilled'?nextDisplay.value:null);
     }catch(error){
       if(currentSource())report(error);
-      else if(active)dirty=true;
     }finally{
-      running=false;
-      if(dirty)requestRefresh();
+      if(readToken===token){
+        readToken=null;
+        if(dirty||observedRevision!==player.sourceRevision)requestRefresh();
+      }
     }
   }
 
@@ -585,7 +590,8 @@ export function mountVideoView(root, player, options) {
   }
 
   function togglePlayback() {
-    if (state?.paused === false && !state.ended) return player.pause();
+    if (!state || state.paused === null) return;
+    if (state.paused === false && !state.ended) return player.pause();
     return player.play();
   }
 
@@ -605,7 +611,7 @@ export function mountVideoView(root, player, options) {
     events.abort();
     clearHide();
     if(refreshFrame!==null)window.cancelAnimationFrame(refreshFrame);
-    refreshFrame=null;dirty=false;
+    refreshFrame=null;readToken=null;dirty=false;
     resetGesture();
     hidePreview();
     previewImg.removeAttribute('src');

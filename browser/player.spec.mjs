@@ -330,3 +330,32 @@ test.afterEach(async({page},testInfo)=>{
   }))).catch(()=>[]);
   console.log('media failure evidence',JSON.stringify(evidence));
 });
+
+test('a permanently pending old source read cannot block rendering the new source or resurrect it after teardown',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.append(video);document.body.append(root);
+    let resolveOld,revision=0,reads=0,plays=0;
+    const pending=new Promise(resolve=>{resolveOld=resolve});
+    const listeners=new Set();
+    const emit=()=>{for(const listener of listeners)listener()};
+    const sample=time=>({paused:true,ended:false,currentTime:time,duration:120,volume:1,muted:false,playbackRate:1});
+    const provider={getState(){reads++;return revision===0?pending:sample(17)},subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},loadSource(){revision++;emit()},play(){plays++},pause(){},seek(){}};
+    const p=createVideoPlayer(provider),view=mountVideoView(root,p,{video});
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame();await frame()};
+    video.click(); // An unknown initial state must not toggle playback.
+    await p.loadSource({kind:'custom',src:'next'});
+    await settle();
+    const timeBeforeOldResolution=root.querySelector('[data-vp=current]').textContent;
+    const enabled=!root.querySelector('[data-vp=seek]').disabled;
+    const readsBefore=reads;
+    resolveOld(sample(99));await settle();
+    const timeAfterOldResolution=root.querySelector('[data-vp=current]').textContent;
+    const extraReads=reads-readsBefore;
+    view.destroy();p.destroy();root.remove();
+    return {timeBeforeOldResolution,timeAfterOldResolution,enabled,extraReads,plays,subscriptions:listeners.size};
+  });
+  expect(result).toEqual({timeBeforeOldResolution:'0:17',timeAfterOldResolution:'0:17',enabled:true,extraReads:0,plays:0,subscriptions:0});
+});
