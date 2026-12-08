@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createRemotePlayback} from '../src/remote-playback.js';
+import {createVideoPlayer} from '../src/index.js';
+import {createRemotePlayback,createRemotePlaybackPlugin} from '../src/remote-playback.js';
 
 function boundary(){
   const listeners=new Map();
@@ -70,4 +71,26 @@ test('disabled and unavailable playback cannot prompt or install monitoring',asy
   await assert.rejects(controller.prompt(),/unavailable/);controller.destroy();
   const unsupported=createRemotePlayback(boundary());
   assert.equal(unsupported.getState().mode,null);unsupported.destroy();
+});
+
+test('route picker plugin removes its button and ignores late prompt rejection after uninstall',async()=>{
+  const wait=deferred(),errors=[],children=[];
+  let availability;
+  const remote={...boundary(),state:'disconnected',prompt:()=>wait.promise,watchAvailability(fn){availability=fn;return Promise.resolve(7)},cancelWatchAvailability(){}};
+  const media={...boundary(),remote};
+  const document={createElement(){
+    return {...boundary(),setAttribute(){},remove(){const i=children.indexOf(this);if(i>=0)children.splice(i,1)}};
+  }};
+  const slot={ownerDocument:document,append(button){children.push(button)}};
+  const player=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){}});
+  const remove=player.use(createRemotePlaybackPlugin(media,slot,{onError:error=>errors.push(error)}));
+  await flush();
+  assert.equal(children.length,1);
+  availability(false);assert.equal(children[0].hidden,true);
+  availability(true);assert.equal(children[0].hidden,false);
+  children[0].emit('click');
+  remove();assert.equal(children.length,0);
+  wait.reject(Error('late prompt error'));await flush();
+  assert.deepEqual(errors,[]);
+  player.destroy();
 });

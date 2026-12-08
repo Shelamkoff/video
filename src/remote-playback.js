@@ -105,6 +105,7 @@ export function createRemotePlaybackPlugin(video,slot,options) {
   return Object.freeze({
     id:'video.remote-playback',
     setup({onCleanup}){
+      let active=true;
       const remote=createRemotePlayback(video,options);
       onCleanup(()=>remote.destroy());
       if(!remote.getState().supported)return;
@@ -121,9 +122,10 @@ export function createRemotePlaybackPlugin(video,slot,options) {
         button.title=label;
       }
       const click=()=>{
+        if(!active)return;
         // Swallow cancellation; report other failures to the application.
         remote.prompt().catch(error=>{
-          if(error?.name!=='NotAllowedError'&&error?.name!=='AbortError'){
+          if(active&&error?.name!=='NotAllowedError'&&error?.name!=='AbortError'){
             try{(options?.onError??console.error)(error)}catch{/* UI callbacks do not own playback. */}
           }
         });
@@ -133,6 +135,7 @@ export function createRemotePlaybackPlugin(video,slot,options) {
       slot.append(button);
       update(remote.getState());
       onCleanup(remote.subscribe(update));
+      onCleanup(()=>{active=false});
     }
   });
 }
