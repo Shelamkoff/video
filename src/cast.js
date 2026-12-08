@@ -54,18 +54,21 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
     const connected=isConnected();
     const media=connected?session.getMediaSession():null;
     const status=media?.playerState;
-    const ended=status==='IDLE'&&media?.idleReason==='FINISHED';
+    const knownStatus=status==='PLAYING'||status==='BUFFERING'||status==='PAUSED'||status==='IDLE';
+    const idleReason=media?.idleReason;
+    const ended=!knownStatus?null:status!=='IDLE'?false:idleReason==='FINISHED'?true:
+      ['CANCELLED','INTERRUPTED','ERROR'].includes(idleReason)?false:null;
     const duration=media?.media?.streamType==='LIVE'?Infinity:finite(media?.media?.duration);
     const muted=connected?session.isMute():null;
     return {
       currentTime:media?finite(media.getEstimatedTime()):null,duration,
       live:media?.media?.streamType==='LIVE'?true:media?.media?.streamType==='BUFFERED'?false:null,
       paused:status==='PLAYING'||status==='BUFFERING'?false:status==='PAUSED'||status==='IDLE'?true:null,
-      ended:media?ended:null,seeking:null,
+      ended,seeking:null,
       volume:connected?finite(session.getVolume(),0,1):null,
       muted:typeof muted==='boolean'?muted:null,
       playbackRate:finite(media?.playbackRate,Number.MIN_VALUE),
-      buffering:media?status==='BUFFERING':null,loading
+      buffering:knownStatus?status==='BUFFERING':null,loading
     };
   }
   function command(name,request){
