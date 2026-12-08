@@ -146,3 +146,44 @@ test("native: external replacement and terminal load failure do not leave a mana
   sdk.networkState=3;sdk.error={code:4};sdk.readyState=0;sdk.duration=NaN;
   equal(provider.getState().loading,false);
 });
+
+test("YouTube suppresses old-source state and rates until the requested identity is observed",()=>{
+  const sdk=youtubeFixture();
+  let current='oldVideo123',requested,reads=0;
+  sdk.getVideoUrl=()=> 'https://www.youtube.com/watch?v='+current;
+  sdk.cueVideoById=id=>{requested=id};
+  sdk.getPlayerState=()=>{reads++;return 0};
+  sdk.getDuration=()=>90;sdk.getCurrentTime=()=>90;
+  sdk.getAvailablePlaybackRates=()=>[.5,1,2];
+  const provider=createYouTubeProvider(sdk);
+  equal(provider.getState().ended,true);equal(reads,1);
+  provider.loadSource({kind:"youtube",src:"newVideo123"});
+  equal(requested,"newVideo123");
+  const pending=provider.getState();
+  equal(pending.loading,true);equal(pending.ended,null);equal(pending.currentTime,null);equal(pending.duration,null);
+  equal(provider.getPlaybackRates().length,0);equal(reads,1);
+  sdk.getVideoUrl=()=>"";equal(provider.getState().loading,true);
+  sdk.getVideoUrl=()=>{throw Error("SDK not ready")};equal(provider.getState().loading,true);
+  sdk.getVideoUrl=()=> "https://www.youtube.com.evil.example/watch?v=newVideo123";
+  equal(provider.getState().loading,true);
+  sdk.getVideoUrl=()=> "https://youtu.be/newVideo123";
+  sdk.getPlayerState=()=>5;sdk.getCurrentTime=()=>0;sdk.getDuration=()=>0;
+  equal(provider.getState().loading,null);equal(provider.getState().ended,false);
+  equal(provider.getPlaybackRates().length,3);
+  // External SDK changes after confirmation are borrowed state, not managed loads.
+  sdk.getVideoUrl=()=> "https://www.youtube.com/watch?v=another1234";
+  equal(provider.getState().loading,null);
+  provider.destroy();
+});
+test("YouTube without identity API retains compatibility and a rejected cue leaves the prior state readable",()=>{
+  const sdk=youtubeFixture();
+  sdk.cueVideoById=()=>{};
+  const provider=createYouTubeProvider(sdk);
+  provider.loadSource({kind:"youtube",src:"newVideo123"});
+  equal(provider.getState().loading,null);
+  sdk.getVideoUrl=()=> "https://www.youtube.com/watch?v=oldVideo123";
+  sdk.cueVideoById=()=>{throw Error("cue failed")};
+  let rejected=false;try{provider.loadSource({kind:"youtube",src:"newVideo123"})}catch(error){if(error.message!=="cue failed")throw error;rejected=true}
+  equal(rejected,true);equal(provider.getState().loading,null);
+  provider.destroy();
+});

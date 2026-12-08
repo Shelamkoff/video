@@ -5,7 +5,28 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
   const listeners=new Set();
   let timer;
   let previous;
+  let requestedId=null;
+  // getVideoUrl is a documented IFrame API, unlike getVideoData.
+  // Identity confirmation is not a guarantee of decoder readiness.
+  const transitioning=()=>{
+    if(requestedId===null)return false;
+    let id;
+    try{
+      const url=new URL(player.getVideoUrl());
+      if(url.protocol==="https:"||url.protocol==="http:"){
+        if(["youtube.com","www.youtube.com","m.youtube.com","music.youtube.com"].includes(url.hostname)&&url.pathname==="/watch")id=url.searchParams.get("v");
+        else if(url.hostname==="youtu.be")id=url.pathname.slice(1).replace(/\/$/,"");
+        else if(["youtube.com","www.youtube.com","youtube-nocookie.com","www.youtube-nocookie.com"].includes(url.hostname))id=/^\/(?:embed|shorts|live)\/([A-Za-z0-9_-]{11})\/?$/.exec(url.pathname)?.[1];
+      }
+    }catch{/* Unknown identity during asynchronous cueing. */}
+    if(id===requestedId){requestedId=null;return false}
+    return true;
+  };
   const getState=()=>{
+    if(transitioning())return {
+      currentTime:null,duration:null,paused:null,ended:null,seeking:null,
+      volume:null,muted:null,playbackRate:null,buffering:null,loading:true,live:null
+    };
     const state=player.getPlayerState();
     const duration=player.getDuration();
     const currentTime=player.getCurrentTime();
@@ -32,11 +53,13 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
       loadSource(source){
         const id=requireSourceKind(source,"youtube");
         if(!/^[A-Za-z0-9_-]{11}$/.test(id))throw new TypeError("Expected an 11-character YouTube video id");
+        // Do not change the tracked identity if the SDK rejects synchronously.
         player.cueVideoById(id);
+        requestedId=typeof player.getVideoUrl==="function"?id:null;
         previous=undefined;
       }
     }:{}),
-    ...(typeof player.getAvailablePlaybackRates==="function"?{getPlaybackRates:()=>player.getAvailablePlaybackRates()}:{}),
+    ...(typeof player.getAvailablePlaybackRates==="function"?{getPlaybackRates:()=>transitioning()?[]:player.getAvailablePlaybackRates()}:{}),
     getState,
     subscribe(listener){
       const subscription=()=>listener();

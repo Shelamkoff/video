@@ -4,6 +4,8 @@ export interface YouTubePlayer {
   getPlayerState(): number;
   getCurrentTime(): number;
   getDuration(): number;
+  /** Optional documented identity observation for asynchronous cue requests. */
+  getVideoUrl?(): string;
   getVolume(): number;
   isMuted(): boolean;
   getPlaybackRate(): number;

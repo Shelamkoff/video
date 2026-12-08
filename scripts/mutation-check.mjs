@@ -503,6 +503,20 @@ const mutants=[
     "          if(!player.destroyed){",
     "          if(false){",
     "test/browser-source.test.js"
+  ],
+  [
+    "YouTube managed cue identity guard",
+    "src/youtube.js",
+    "requestedId=typeof player.getVideoUrl===\"function\"?id:null;",
+    "requestedId=null;",
+    "test/providers.test.js"
+  ],
+  [
+    "YouTube stale rate observations",
+    "src/youtube.js",
+    "getPlaybackRates:()=>transitioning()?[]:player.getAvailablePlaybackRates()",
+    "getPlaybackRates:()=>player.getAvailablePlaybackRates()",
+    "test/providers.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
