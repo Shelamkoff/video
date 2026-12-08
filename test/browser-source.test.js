@@ -289,3 +289,45 @@ test('custom factory cancellation remains cooperative until the factory settles 
   complete();await rejected;
   assert.deepEqual(log,['player','engine']);
 });
+
+
+test('source opening rejects invalid factories and releases the reservation after combined cleanup failures',async()=>{
+  const video={},source={kind:'custom',src:'movie'};
+  for(const custom of [null,1,()=>null,()=>({provider:{},dispose:1})]){
+    await assert.rejects(openVideoSource(source,{video,factories:{custom}}),TypeError);
+  }
+  for(const candidate of [null,1,'video'])await assert.rejects(openVideoSource(source,{video:candidate,factories:{custom:()=>fixture(()=>{})}}),TypeError);
+  const failure=new Error('load failed'),playerCleanup=new Error('provider cleanup failed'),engineCleanup=new Error('engine cleanup failed');
+  const custom=()=>({
+    provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){throw failure},destroy(){throw playerCleanup}},
+    dispose(){throw engineCleanup}
+  });
+  await assert.rejects(openVideoSource(source,{video,factories:{custom}}),error=>{
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors[0],failure);
+    assert.equal(error.errors.length,3);
+    assert.equal(error.errors[2],engineCleanup);
+    return true;
+  });
+  const session=await openVideoSource(source,{video,factories:{custom:()=>fixture(()=>{})}});
+  await session.destroy();
+});
+
+test('unsupported HLS and failed attachment cleanup do not retain the media reservation',async()=>{
+  class Unsupported{static isSupported(){return false}}
+  const video={load(){},canPlayType:()=>''};
+  await assert.rejects(openVideoSource('/stream.m3u8',{video,factories:{hls:createHlsSourceFactory(Unsupported)}}),/HLS is not supported/);
+  const attachFailure=new Error('attach failed'),cleanupFailure=new Error('cleanup failed');
+  class Broken{
+    static isSupported(){return true}
+    attachMedia(){throw attachFailure}
+    destroy(){throw cleanupFailure}
+  }
+  await assert.rejects(openVideoSource('/stream.m3u8',{video,factories:{hls:createHlsSourceFactory(Broken)}}),error=>{
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors,[attachFailure,cleanupFailure]);
+    return true;
+  });
+  const session=await openVideoSource('/movie.mp4',{video});
+  await session.destroy();
+});
