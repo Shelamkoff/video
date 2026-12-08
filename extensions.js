@@ -86,7 +86,9 @@ async function systemNavigate(direction){
   const before=series.getState();
   if(direction===1?!before.canNext:!before.canPrevious)return;
   countdown.cancel();
-  const accepted=await (direction===1?series.nextEpisode():series.previousEpisode());
+  let accepted;
+  try{accepted=await (direction===1?series.nextEpisode():series.previousEpisode())}
+  catch(error){report(error);return}
   if(events.signal.aborted)return;
   const current=series.getState();
   if(accepted.revision!==before.revision+1||current.revision!==accepted.revision||

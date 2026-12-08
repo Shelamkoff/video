@@ -783,6 +783,62 @@ const mutants=[
     "job.controller.abort();return true;",
     "return true;",
     "test/recovery.test.js"
+  ],
+  [
+    "media session logical metadata identity",
+    "src/media-session.js",
+    "if(contentRevision!==player.contentRevision){",
+    "if(revision===player.sourceRevision){",
+    "test/media-session.test.js"
+  ],
+  [
+    "media session gate-aware ad skip isolation",
+    "src/media-session.js",
+    "(ad||(token.epoch===gateEpoch&&!blocked()))",
+    "(token.epoch===gateEpoch&&!blocked())",
+    "test/media-session.test.js"
+  ],
+  [
+    "media session invalidates reads at gate changes",
+    "src/media-session.js",
+    "token.epoch===gateEpoch&&!blocked()",
+    "!blocked()",
+    "test/media-session.test.js"
+  ],
+  [
+    "media session live position exclusion",
+    "src/media-session.js",
+    "if(state.live===true||state.loading===true||",
+    "if(state.loading===true||",
+    "test/media-session.test.js"
+  ],
+  [
+    "media session seekable gaps are not seekable",
+    "src/media-session.js",
+    "if(!ranges.some(([start,end])=>target>=start&&target<=end))return;",
+    "if(false)return;",
+    "test/media-session.test.js"
+  ],
+  [
+    "media session VOD duration bounds",
+    "src/media-session.js",
+    "Math.min(end,state.duration)",
+    "end",
+    "test/media-session.test.js"
+  ],
+  [
+    "media session single owner",
+    "src/media-session.js",
+    "if(supported&&owners.has(session))",
+    "if(false)",
+    "test/media-session.test.js"
+  ],
+  [
+    "media session stale host action cancellation",
+    "src/media-session.js",
+    "for(const token of previous)token?.controller.abort();\n      clearObservation();",
+    "clearObservation();",
+    "test/media-session.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

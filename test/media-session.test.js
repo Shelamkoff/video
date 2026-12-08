@@ -49,7 +49,8 @@ test('metadata, playback and position are published only for the current observa
   const writes=p.position.length;f.emit();await flush();assert.equal(p.position.length,writes);
   await f.player.play();f.update({currentTime:30,playbackRate:1.5});await flush();
   assert.equal(p.session.playbackState,'playing');assert.deepEqual(p.position.at(-1),{duration:100,position:30,playbackRate:1.5});
-  f.update({live:true,duration:Infinity});await flush();assert.equal(p.position.at(-1),null);
+  f.update({live:true,duration:100});await flush();assert.equal(p.position.at(-1),null);
+  f.update({duration:Infinity});await flush();assert.equal(p.position.at(-1),null);
   f.update({loading:true});await flush();assert.equal(p.session.playbackState,'none');
   off();assert.equal(p.handlers.size,0);assert.equal(p.session.metadata,null);assert.equal(p.session.playbackState,'none');
   assert.equal(f.listeners.size,0);assert.throws(()=>controller.setMetadata(null),/disposed/);
@@ -192,4 +193,70 @@ test('partial platform registration and cleanup failures are isolated; all owned
   assert.throws(off,AggregateError);assert.equal(p.handlers.size,0);
   assert.equal(p.session.metadata,null);assert.equal(f.listeners.size,0);
   f.player.destroy();
+});
+
+
+test('seekable ranges are intersected with the finite VOD duration and live seeks use actual ranges',async()=>{
+  const f=fixture(),p=platform(),controller=bridge(f,p);
+  f.player.use(controller.plugin);await flush();
+  f.ranges([[0,150]]);
+  p.action('seekto',{seekTime:130});await flush();
+  assert.deepEqual(f.calls,[['seek',100]]);
+  f.update({duration:5});f.ranges([[10,30]]);
+  p.action('seekto',{seekTime:20});await flush();
+  assert.equal(f.calls.length,1);
+  f.update({live:true,duration:Infinity,currentTime:60});f.ranges([[50,90]]);
+  p.action('seekforward',{seekOffset:100});await flush();
+  assert.deepEqual(f.calls,[['seek',100],['seek',90]]);
+  assert.equal(p.position.at(-1),null);
+  f.player.destroy();
+});
+
+test('the explicit ad skip command can proceed during a pending host play command',async()=>{
+  const f=fixture(),p=platform(),hold=deferred(),calls=[];
+  let blocked=false;
+  const controller=bridge(f,p,{
+    blocked:()=>blocked,
+    onPlay(){calls.push('host-play');blocked=true;controller.refresh();return hold.promise},
+    onSkipAd(){calls.push('host-skip');blocked=false;controller.refresh();hold.resolve()}
+  });
+  f.player.use(controller.plugin);await flush();
+  p.action('play');await flush();p.action('nexttrack');p.action('seekto',{seekTime:90});
+  p.action('skipad');await flush();
+  assert.deepEqual(calls,['host-play','host-skip']);assert.deepEqual(f.calls,[]);
+  p.action('seekto',{seekTime:50});await flush();assert.deepEqual(f.calls,[['seek',50]]);
+  f.player.destroy();
+});
+
+test('dynamic provider capabilities are checked at each action rather than at installation',async()=>{
+  const calls=[];
+  const provider={getState:()=>({currentTime:3,duration:10,paused:true,ended:false,playbackRate:1}),
+    subscribe:()=>()=>{},play(){},pause(){}};
+  const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+  const p=platform(),controller=createVideoMediaSession(player,{session:p.session,createMetadata:value=>value});
+  player.use(controller.plugin);await flush();
+  p.action('seekto',{seekTime:4});await flush();assert.deepEqual(calls,[]);
+  provider.seek=value=>calls.push(value);
+  p.action('seekto',{seekTime:4});await flush();assert.deepEqual(calls,[4]);
+  delete provider.seek;
+  p.action('seekforward');await flush();assert.deepEqual(calls,[4]);
+  player.destroy();
+});
+
+test('partial API support does not manufacture metadata or repeatedly call unsupported position state',async()=>{
+  const f=fixture(),p=platform();let count=0;
+  p.session.metadata={title:'Old'};
+  p.session.setPositionState=()=>{count++;throw Object.assign(Error('unsupported'),{name:'NotSupportedError'})};
+  const controller=bridge(f,p,{createMetadata:null});
+  controller.setMetadata({title:'Not available'});
+  f.player.use(controller.plugin);await flush();
+  assert.equal(p.session.metadata,null);assert.equal(count,1);
+  f.update({currentTime:22});await flush();assert.equal(count,1);
+  f.player.destroy();assert.equal(p.handlers.size,0);
+  const other=fixture(),handlers=new Map();
+  const minimal={setActionHandler(name,fn){if(fn)handlers.set(name,fn);else handlers.delete(name)}};
+  const simple=createVideoMediaSession(other.player,{session:minimal});
+  other.player.use(simple.plugin);await flush();
+  handlers.get('play')({});await flush();assert.deepEqual(other.calls,['play']);
+  other.player.destroy();assert.equal(handlers.size,0);
 });

@@ -49,8 +49,8 @@ export function createVideoMediaSession(player,{
     const value=metadata;
     lastMetadata=value;
     attempt(()=>{
-      if(value===null)session.metadata=null;
-      else if(createMetadata)session.metadata=createMetadata({...value,artwork:value.artwork.map(image=>({...image}))});
+      if(value===null||!createMetadata)session.metadata=null;
+      else session.metadata=createMetadata({...value,artwork:value.artwork.map(image=>({...image}))});
     });
   }
   function publishPlayback(value){
@@ -147,6 +147,11 @@ export function createVideoMediaSession(player,{
             }
             if(!Number.isFinite(target))return;
             if(ranges){
+              if(state.live!==true&&Number.isFinite(state.duration)){
+                if(state.duration<=0)return;
+                ranges=ranges.map(([start,end])=>[start,Math.min(end,state.duration)]).filter(([start,end])=>end>=start);
+              }
+              if(!ranges.length)return;
               target=Math.max(ranges[0][0],Math.min(ranges.at(-1)[1],target));
               if(!ranges.some(([start,end])=>target>=start&&target<=end))return;
             }else{

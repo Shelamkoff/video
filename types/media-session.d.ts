@@ -16,7 +16,7 @@ export type VideoMediaAction = (context:VideoMediaActionContext)=>void|Promise<v
 export interface VideoMediaSessionOptions {
   /** Defaults to navigator.mediaSession; null explicitly disables integration. */
   readonly session?:MediaSession|null;
-  readonly createMetadata?:(metadata:MediaMetadataInit)=>MediaMetadata;
+  readonly createMetadata?:((metadata:MediaMetadataInit)=>MediaMetadata)|null;
   readonly seekOffset?:number;
   /** Gate content commands during ads or another host-owned operation. */
   readonly blocked?:()=>boolean;
