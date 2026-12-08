@@ -720,6 +720,69 @@ const mutants=[
     "if(c.playbackRates&&!(await player.getPlaybackRates()).includes(preference))value=undefined;",
     "if(false)value=undefined;",
     "test/preferences.test.js"
+  ],
+  [
+    "recovery preserves logical content revision",
+    "src/index.js",
+    "if(!reload)contentRevision++;",
+    "contentRevision++;",
+    "test/recovery.test.js"
+  ],
+  [
+    "recovery retains consumed advertising",
+    "src/ads.js",
+    "if(contentRevision!==player.contentRevision){contentRevision=player.contentRevision;attempted.clear()}",
+    "contentRevision=player.contentRevision;attempted.clear()",
+    "test/recovery.test.js"
+  ],
+  [
+    "recovery blocks stale playlist reload",
+    "src/playlist.js",
+    "if(job.reload)throw new PlaylistReloadConflictError();",
+    "if(false)throw new PlaylistReloadConflictError();",
+    "test/recovery.test.js"
+  ],
+  [
+    "recovery respects classifier refusal",
+    "src/recovery.js",
+    "if(!proceed)throw error;",
+    "if(false)throw error;",
+    "test/recovery.test.js"
+  ],
+  [
+    "recovery does not proceed after owned cleanup failure",
+    "src/recovery.js",
+    "catch(cleanup){throw new VideoSessionCleanupError([error,cleanup],'Recovery attempt cleanup failed')}",
+    "catch(cleanup){}",
+    "test/recovery.test.js"
+  ],
+  [
+    "recovery validates checkpoint seekability",
+    "src/recovery.js",
+    "if(!timeline.seekable.some(([start,end])=>position>=start&&position<end))return;",
+    "if(false)return;",
+    "test/recovery.test.js"
+  ],
+  [
+    "automatic recovery per-content budget",
+    "src/recovery.js",
+    "attempts>=maxRecoveries||",
+    "",
+    "test/recovery.test.js"
+  ],
+  [
+    "automatic recovery classifier reentrance",
+    "src/recovery.js",
+    "if(job||classifying||attempts>=maxRecoveries",
+    "if(job||attempts>=maxRecoveries",
+    "test/recovery.test.js"
+  ],
+  [
+    "automatic recovery cancellation gate",
+    "src/recovery.js",
+    "job.controller.abort();return true;",
+    "return true;",
+    "test/recovery.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

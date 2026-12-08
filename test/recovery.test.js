@@ -325,3 +325,130 @@ test('invalid classifier and disposal are isolated; unavailable error channel is
   assert.throws(()=>createPlaybackRecovery(minimal,{timeoutMs:100,maxRecoveries:1,shouldRecover:()=>true}),TypeError);
   minimal.destroy();
 });
+
+
+test('a successful delayed retry starts only after its configured delay',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const calls=[];
+  const opener=createRecoveringSessionOpener(request=>{
+    calls.push(request.src);if(request.src==='a')throw Error('offline');return fixture(request,[]).session
+  },{plan:()=>[{source:source('a')},{source:source('b'),delayMs:100}],shouldRetry:()=>true});
+  const pending=opener(source('movie'),signal());
+  await flush();t.mock.timers.tick(99);await flush();assert.deepEqual(calls,['a']);
+  t.mock.timers.tick(1);const opened=await pending;
+  assert.deepEqual(calls,['a','b']);assert.equal(opened.resolvedSource.src,'b');await opened.destroy();
+});
+
+test('abort during retry classification or verification never opens a later candidate',async()=>{
+  for(const phase of ['classification','verification']){
+    const controller=new AbortController(),hold=deferred(),calls=[];
+    const opener=createRecoveringSessionOpener(request=>{
+      calls.push(request.src);
+      if(phase==='classification')throw Error('retryable');
+      return fixture(request,calls).session;
+    },{
+      plan:attempts('a','b'),shouldRetry:()=>hold.promise,verify:()=>hold.promise
+    });
+    const pending=opener(source('movie'),controller.signal),failed=assert.rejects(pending,{name:'AbortError'});
+    await flush();controller.abort();hold.resolve(true);await failed;
+    assert.deepEqual(calls,phase==='verification'?['a','close:a']:['a']);
+  }
+});
+
+test('ordinary nested recovery exhaustion can fall back; unknown aggregate failures are terminal',async()=>{
+  const inner=new VideoRecoveryExhaustedError([Error('primary failed')]),calls=[];
+  const opener=createRecoveringSessionOpener(request=>{
+    calls.push(request.src);if(request.src==='a')throw inner;return fixture(request,[]).session;
+  },{plan:attempts('a','b'),shouldRetry:()=>true});
+  const opened=await opener(source('movie'),signal());await opened.destroy();assert.deepEqual(calls,['a','b']);
+  const fatal=createRecoveringSessionOpener(()=>{throw new AggregateError([Error('unknown')])},{
+    plan:attempts('a','b'),shouldRetry:()=>{throw Error('not called')}
+  });
+  await assert.rejects(fatal(source('movie'),signal()),VideoSessionCleanupError);
+});
+
+test('metadata readiness validates input and refuses nonseekable or out-of-range positions',async()=>{
+  const f=fixture(source('a'),[]);
+  await assert.rejects(waitForVideoReady(null,{timeoutMs:100}),TypeError);
+  for(const timeoutMs of [0,Infinity,NaN,2147483648])await assert.rejects(waitForVideoReady(f.session.player,{timeoutMs}),RangeError);
+  await assert.rejects(waitForVideoReady(f.session.player,{timeoutMs:100,position:-1}),RangeError);
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(waitForVideoReady(f.session.player,{timeoutMs:100,signal:controller.signal}),{name:'AbortError'});
+  f.update({duration:12});
+  await assert.rejects(waitForVideoReady(f.session.player,{timeoutMs:100,position:12}),RangeError);
+  await assert.rejects(waitForVideoReady(f.session.player,{timeoutMs:100,position:3}),/seekable timeline/);
+  f.update({duration:Infinity,live:true});
+  await assert.rejects(waitForVideoReady(f.session.player,{timeoutMs:100,position:3}),RangeError);
+  await f.session.destroy();
+  await assert.rejects(waitForVideoReady(f.session.player,{timeoutMs:100}),/destroyed/);
+});
+
+test('readiness handles synchronous registration and observation failures and aggregates cleanup errors',async()=>{
+  const broken=createVideoPlayer({getState:()=>({duration:12}),subscribe(){throw Error('subscribe failed')},play(){},pause(){}});
+  await assert.rejects(waitForVideoReady(broken,{timeoutMs:100}),/subscribe failed/);broken.destroy();
+  const badRead=createVideoPlayer({getState(){throw Error('read failed')},subscribe:()=>()=>{},play(){},pause(){}});
+  await assert.rejects(waitForVideoReady(badRead,{timeoutMs:100}),/read failed/);badRead.destroy();
+  const cleanup=createVideoPlayer({getState:()=>({duration:12}),subscribe:()=>()=>{throw Error('cleanup failed')},play(){},pause(){}});
+  await assert.rejects(waitForVideoReady(cleanup,{timeoutMs:100}),AggregateError);cleanup.destroy();
+  const immediate=createVideoPlayer({
+    getState:()=>({duration:12}),subscribe(fn){fn();return()=>{}},
+    subscribeErrors(fn){fn({provider:'test',code:'x',message:'Immediate fatal',fatal:true});return()=>{}},play(){},pause(){}
+  });
+  await assert.rejects(waitForVideoReady(immediate,{timeoutMs:100}),/Immediate fatal/);immediate.destroy();
+});
+
+test('explicit recovery works without a catalog and does not seek a live timeline',async()=>{
+  const calls=[];
+  const player=createVideoPlayer({
+    getState:()=>({duration:Infinity,live:true,currentTime:100,paused:false,ended:false}),subscribe:()=>()=>{},
+    play(){calls.push('play')},pause(){},loadSource(){calls.push('load')}
+  });
+  await player.loadSource(source('live'));
+  const checkpoint=await capturePlaybackCheckpoint(player);
+  assert.equal(checkpoint.position,null);assert.equal(checkpoint.resume,true);
+  assert.deepEqual(await recoverVideoPlayback(player,{checkpoint,timeoutMs:1000}),{status:'recovered',restoredPosition:null,resumed:true});
+  assert.deepEqual(calls,['load','load','play']);
+  player.destroy();assert.equal(await capturePlaybackCheckpoint(player),null);
+});
+
+test('recovering position that exceeds new duration fails without resuming from zero',async()=>{
+  const f=playbackFixture();
+  await f.series.selectEpisode('a');await f.player.play();f.update({currentTime:80});
+  const checkpoint=await capturePlaybackCheckpoint(f.player);
+  f.ranges([]);
+  const pending=recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,timeoutMs:1000}),failure=assert.rejects(pending,/outside the recovered VOD/);
+  await flush();f.update({duration:50});f.ranges([[0,50]]);
+  await failure;
+  assert.deepEqual(f.calls,['load:a','play','load:a']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('automatic recovery reports failure and consumes its budget without recursive retry',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=playbackFixture(),errors=[],states=[];
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:100,maxRecoveries:1,shouldRecover:()=>true,
+    onError:error=>errors.push(error)});
+  const stop=recovery.subscribe(state=>states.push(state));
+  assert.throws(()=>recovery.subscribe(null),TypeError);
+  f.player.use(recovery.plugin);
+  await f.series.selectEpisode('a');await f.player.play();f.update({currentTime:20});await flush();
+  f.ranges([]);f.fail();await flush();
+  t.mock.timers.tick(100);await flush();
+  assert.equal(recovery.getState().lastOutcome,'failed');assert.equal(recovery.getState().busy,false);
+  assert.match(errors[0].message,/timeout/);assert.ok(states.some(state=>state.busy));
+  f.ranges([[0,100]]);await flush();f.fail();await flush();assert.equal(errors.length,1);
+  stop();f.player.destroy();f.series.destroy();
+});
+
+test('a classifier reentering the playback error channel cannot recursively admit another recovery',async()=>{
+  const f=playbackFixture();let classified=0;
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:2,shouldRecover(){
+    classified++;if(classified===1)f.fail();return true
+  }});
+  f.player.use(recovery.plugin);
+  await f.series.selectEpisode('a');await f.player.play();f.update({currentTime:20});await flush();
+  f.fail();await flush();
+  assert.equal(classified,1);assert.equal(recovery.getState().attempts,1);
+  assert.deepEqual(f.calls,['load:a','play','load:a','seek:20','play']);
+  f.player.destroy();f.series.destroy();
+});

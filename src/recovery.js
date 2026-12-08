@@ -246,15 +246,18 @@ export function createPlaybackRecovery(player,{
   if([shouldRecover,blocked,resume,onError,onResult].some(fn=>typeof fn!=='function'))throw new TypeError('Expected recovery callbacks');
   if(playlist&&(typeof playlist.reload!=='function'||typeof playlist.getState!=='function'))throw new TypeError('Expected a reload-capable playlist');
   let active=false,disposed=false,sourceRevision=player.sourceRevision,contentRevision=player.contentRevision;
-  let attempts=0,job=null,checkpoint=null,readToken=null,dirty=false,lastOutcome=null;
+  let attempts=0,job=null,checkpoint=null,readToken=null,dirty=false,lastOutcome=null,classifying=false,publication=0;
   const listeners=new Set();
   function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Host observers do not own recovery. */}}
   function call(fn,value){try{Promise.resolve(fn(value)).catch(report)}catch(error){report(error)}}
   const snapshot=()=>Object.freeze({sourceRevision,contentRevision,attempts,maxRecoveries,
     busy:!!job,phase:disposed?'disposed':job?'recovering':'idle',lastOutcome});
   function notify(){
-    const value=snapshot();
-    for(const listener of [...listeners])if(listeners.has(listener))call(listener,value);
+    const value=snapshot(),ticket=++publication;
+    for(const listener of [...listeners]){
+      if(ticket!==publication)break;
+      if(listeners.has(listener))call(listener,value);
+    }
   }
   function sync(){
     if(sourceRevision===player.sourceRevision&&contentRevision===player.contentRevision)return;
@@ -290,10 +293,11 @@ export function createPlaybackRecovery(player,{
   function failed(error){
     if(!active)return;
     sync();
-    if(job||attempts>=maxRecoveries||!checkpoint||player.sourceLoading)return;
+    if(job||classifying||attempts>=maxRecoveries||!checkpoint||player.sourceLoading)return;
     const saved=checkpoint;
     if(saved.sourceRevision!==player.sourceRevision||saved.contentRevision!==player.contentRevision)return;
     let permitted;
+    classifying=true;
     try{
       if(blocked())return;
       // The classifier is synchronous and must explicitly authorize the error.
@@ -301,6 +305,7 @@ export function createPlaybackRecovery(player,{
       if(typeof permitted!=='boolean')throw new TypeError('Recovery classifier must return a boolean');
       if(!permitted||!active||player.sourceRevision!==saved.sourceRevision||job||blocked())return;
     }catch(error){report(error);return}
+    finally{classifying=false}
     const controller=new AbortController(),operation={checkpoint:saved,controller};
     job=operation;attempts++;lastOutcome=null;checkpoint=null;readToken=null;dirty=false;
     notify();
