@@ -1,3 +1,5 @@
+import {SourceLoadInProgressError} from './index.js';
+
 export class AdBreakInProgressError extends Error {
   constructor(){super('An advertising operation is already in progress');this.name='AdBreakInProgressError'}
 }
@@ -45,7 +47,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
   let revision=player.sourceRevision,installed=false,disposed=false,operation=null,armed=false,readToken=null,dirty=false;
   function snapshot(){
     const visible=operation?.revision===revision&&!operation.controller.signal.aborted?operation:null;
-    return Object.freeze({sourceRevision:revision,installed,phase:disposed?'disposed':visible?(visible.attempt?.started?'playing':'preparing'):'idle',
+    return Object.freeze({sourceRevision:revision,installed,busy:installed&&operation!==null,phase:disposed?'disposed':visible?(visible.attempt?.started?'playing':'preparing'):operation?'cancelling':'idle',
       break:visible?.break??null,providerId:visible?.attempt?.provider.id??null,
       skipAvailable:!!(visible?.attempt?.started&&visible.attempt.provider.skip),
       attemptedBreakIds:Object.freeze([...attempted])});
@@ -78,6 +80,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
     syncRevision();
     if(!installed||disposed||player.destroyed)throw new Error('Advertising controller is not installed');
     if(operation)throw new AdBreakInProgressError();
+    if(player.sourceLoading)throw new SourceLoadInProgressError();
   }
   function begin(){
     requireIdle();
@@ -143,14 +146,17 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
       if(mode==='play'||resume)await player.play();
       return current(op)?result:'cancelled';
     }finally{
-      if(operation===op){operation=null;if(installed)notify()}
+      if(operation===op){
+        operation=null;
+        if(installed){notify();if(dirty&&!readToken)observe()}
+      }
     }
   }
   function observe(){
     if(!installed||disposed)return;
     syncRevision();
-    if(operation)return;
     dirty=true;
+    if(operation)return;
     if(readToken)return;
     const token={revision};readToken=token;dirty=false;
     const valid=()=>installed&&!disposed&&readToken===token&&token.revision===player.sourceRevision;
@@ -218,7 +224,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
       try{
         const result=await attempt.provider.skip(attempt.context);
         if(typeof result!=='boolean')throw new TypeError('Ad skip must return a boolean');
-        return result;
+        return op.revision===player.sourceRevision&&!op.controller.signal.aborted?result:false;
       }finally{attempt.skipping=false}
     }
   });

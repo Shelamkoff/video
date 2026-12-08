@@ -148,3 +148,46 @@ test('ad schedule and providers validate identities; observers cannot interrupt 
   assert.deepEqual(f.calls,['content-play']);assert.ok(errors.length>0);
   off();f.player.destroy();
 });
+
+
+test('accepted content start is observed after pre-roll; post-roll is not lost without intermediate timeupdates',async()=>{
+  const f=fixture(),played=[];
+  const ads=createAdController(f.player,{schedule,providers:[provider('direct',context=>{played.push(context.break.id);context.markStarted();return 'completed'})]});
+  f.player.use(ads.plugin);
+  await ads.play();await flush();
+  f.update({ended:true,paused:true,currentTime:100});await flush();
+  assert.deepEqual(played,['preroll','postroll']);
+  assert.deepEqual(f.calls,['content-play']);
+  f.player.destroy();
+});
+
+test('advertising cannot start against a pending source command',async()=>{
+  const gate=deferred(),calls=[];
+  const player=createVideoPlayer({getState:()=>({paused:true,ended:false}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){return gate.promise}});
+  const ads=createAdController(player,{schedule,providers:[provider('direct',context=>{calls.push(context.break.id);context.markStarted();return 'completed'})]});
+  player.use(ads.plugin);
+  const load=player.loadSource({kind:'custom',src:'next'});
+  await assert.rejects(ads.play(),{name:'SourceLoadInProgressError'});
+  await assert.rejects(ads.runBreak('preroll'),{name:'SourceLoadInProgressError'});
+  assert.deepEqual(calls,[]);
+  gate.resolve();await load;await ads.play();
+  assert.deepEqual(calls,['preroll']);
+  player.destroy();
+});
+
+test('a cancelled but unsettled provider keeps a visible reservation until cleanup',async()=>{
+  const f=fixture(),wait=deferred();
+  const ads=createAdController(f.player,{schedule,providers:[provider('direct',async context=>{context.markStarted();await wait.promise;return 'completed'})]});
+  f.player.use(ads.plugin);
+  const running=ads.runBreak('preroll');await flush();
+  assert.equal(ads.getState().busy,true);
+  await f.player.loadSource({kind:'custom',src:'next'});
+  assert.equal(ads.getState().phase,'cancelling');
+  assert.equal(ads.getState().busy,true);
+  assert.equal(ads.getState().break,null);
+  await assert.rejects(ads.play(),AdBreakInProgressError);
+  wait.resolve();assert.equal(await running,'cancelled');
+  assert.equal(ads.getState().busy,false);
+  assert.equal(ads.getState().phase,'idle');
+  f.player.destroy();
+});

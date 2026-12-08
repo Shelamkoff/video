@@ -32,7 +32,9 @@ export interface AdEvent {
 export interface AdState {
   readonly sourceRevision: number;
   readonly installed: boolean;
-  readonly phase: 'idle' | 'preparing' | 'playing' | 'disposed';
+  /** True while an ad operation owns the playback reservation, including cancellation. */
+  readonly busy: boolean;
+  readonly phase: 'idle' | 'preparing' | 'playing' | 'cancelling' | 'disposed';
   readonly break: AdBreak | null;
   readonly providerId: string | null;
   /** A skip operation is exposed, not proof of eligibility at this instant. */
