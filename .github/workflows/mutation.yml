@@ -1,0 +1,31 @@
+name: Full mutation audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/mutation.yml'
+      - 'stryker.config.json'
+permissions:
+  contents: read
+concurrency:
+  group: video-mutation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-save --no-package-lock @stryker-mutator/core@10.1.1
+      - name: Run source-wide mutation audit
+        run: npm exec -- stryker run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-report-${{ github.run_attempt }}
+          path: reports/mutation/
+          if-no-files-found: warn
