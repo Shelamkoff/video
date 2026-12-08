@@ -46,6 +46,19 @@
           <button type="button" id="continue-watching" disabled>Continue watching</button>
         </div>
       </div>
+      <details class="extension-diagnostics" id="qoe-details">
+        <summary>Playback diagnostics</summary>
+        <dl>
+          <div><dt>Phase</dt><dd id="qoe-phase">Unknown</dd></div>
+          <div><dt>Resolution</dt><dd id="qoe-resolution">—</dd></div>
+          <div><dt>Observed playing</dt><dd id="qoe-playing">0.0 s</dd></div>
+          <div><dt>Observed rebuffering</dt><dd id="qoe-buffering">0.0 s</dd></div>
+          <div><dt>Rebuffering episodes</dt><dd id="qoe-episodes">0</dd></div>
+          <div><dt>Dropped frames (observed)</dt><dd id="qoe-frames">—</dd></div>
+          <div><dt>Technical reloads</dt><dd id="qoe-reloads">0</dd></div>
+        </dl>
+        <p>Local sampled observations, excluding advertising. Unavailable measurements are shown as —.</p>
+      </details>
       <p class="extension-note">Sample media and marked segments, pre-roll, mid-roll and post-roll. Watch history stays in this browser; no advertising network requests are made.</p>
       <p id="demo-error" role="status" aria-live="polite" hidden></p>
       <footer>

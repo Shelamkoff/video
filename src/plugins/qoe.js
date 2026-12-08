@@ -62,6 +62,7 @@ export function createVideoQoE(player,{
     if(gate!==nextGate){
       gate=nextGate;invalidate();metrics.phase=gate?'blocked':'unknown';changed=true;
     }
+    if(gate)metrics.phase='blocked';
     if(changed)publish();
   }
   const current=token=>active&&!player.destroyed&&token.epoch===epoch&&
@@ -95,7 +96,7 @@ export function createVideoQoE(player,{
         case 'loading':metrics.observedLoadingSeconds+=seconds;break;
       }
     }
-    if(phase==='rebuffering'&&(!continuous||previousPhase!=='rebuffering'))metrics.rebufferingEpisodes++;
+    if(phase==='rebuffering'&&previousPhase!=='rebuffering')metrics.rebufferingEpisodes++;
     metrics.phase=phase;metrics.samples++;metrics.lastPosition=value;
     previous={phase,time,position:value};
     if(phase==='loading'||phase==='seeking'||phase==='unknown'){

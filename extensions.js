@@ -11,6 +11,7 @@ import {createSegmentSkip} from './src/segments.js';
 import {createNextItemCountdown} from './src/countdown.js';
 import {createVideoPreferences} from './src/preferences.js';
 import {createVideoMediaSession} from './src/media-session.js';
+import {createVideoQoE} from './src/plugins/qoe.js';
 
 const stage=document.querySelector('#extension-stage'),root=document.querySelector('#player');
 const video=document.querySelector('#media'),adVideo=document.querySelector('#ad-media');
@@ -64,6 +65,25 @@ const history=createVideoHistory(player,series,{
 });
 const removeHistory=player.use(history.plugin);
 const removeAds=player.use(ads.plugin);
+const diagnosticsDetails=document.querySelector('#qoe-details');
+const diagnosticsFields=Object.fromEntries(['phase','resolution','playing','buffering','episodes','frames','reloads'].map(name=>[name,document.querySelector('#qoe-'+name)]));
+function renderQoE(metrics){
+  if(events.signal.aborted||!diagnosticsDetails.open)return;
+  const diagnostic=metrics.diagnostics;
+  const values={
+    phase:metrics.phase==='blocked'?'Advertising':metrics.phase.replaceAll('-',' '),
+    resolution:diagnostic?.width&&diagnostic?.height?diagnostic.width+' × '+diagnostic.height:'—',
+    playing:metrics.observedPlayingSeconds.toFixed(1)+' s',
+    buffering:metrics.observedRebufferingSeconds.toFixed(1)+' s',
+    episodes:String(metrics.rebufferingEpisodes),
+    frames:metrics.observedTotalFrames===null?'—':metrics.observedDroppedFrames+' / '+metrics.observedTotalFrames,
+    reloads:String(metrics.transportReloads)
+  };
+  for(const [name,value] of Object.entries(values))if(diagnosticsFields[name].textContent!==value)diagnosticsFields[name].textContent=value;
+}
+const qoe=createVideoQoE(player,{blocked:()=>ads.getState().busy,onSnapshot:renderQoE,onError:error=>console.warn('QoE:',error)});
+const removeQoE=player.use(qoe.plugin),stopQoEAds=ads.subscribe(()=>qoe.refresh());
+diagnosticsDetails.addEventListener('toggle',()=>renderQoE(qoe.getMetrics()),{signal:events.signal});
 function metadata(state){
   const item=state.currentEpisode;
   return {title:item?.title??'Choose an episode',subtitle:state.currentSeason&&item?'Season '+state.currentSeason.number+' · Episode '+item.number:'',previewSource:item?.source.src??null};
@@ -289,7 +309,7 @@ window.addEventListener('pagehide',event=>{
   events.abort();
   if(segmentFrame!==null)cancelAnimationFrame(segmentFrame);
   segmentSession?.destroy();
-  for(const destroy of [stopCountdown,countdown.destroy,stopAds,stopSeries,stopContent,removeSystemMedia,selector.destroy,removeAds,removeHistory,view.destroy,series.destroy,player.destroy]){
+  for(const destroy of [stopCountdown,countdown.destroy,stopQoEAds,removeQoE,stopAds,stopSeries,stopContent,removeSystemMedia,selector.destroy,removeAds,removeHistory,view.destroy,series.destroy,player.destroy]){
     try{destroy()}catch(error){console.error(error)}
   }
 });

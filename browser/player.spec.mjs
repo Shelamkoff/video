@@ -741,3 +741,25 @@ test('system media action callbacks in the series demo respect pre-roll and navi
   await expect.poll(()=>content.evaluate(el=>el.paused)).toBe(false);
   await expect(page.locator('#demo-error')).toBeHidden();
 });
+
+
+test('series diagnostics report content observations and exclude advertising',async({page})=>{
+  test.setTimeout(60000);
+  await page.goto('/extensions.html');
+  await page.locator('#qoe-details > summary').click();
+  await expect(page.locator('#qoe-resolution')).toHaveText(/^[1-9]\d* × [1-9]\d*$/,{timeout:15000});
+  const play=page.locator('#player [data-vp=play]'),ad=page.locator('#advertisement');
+  await expect(play).toBeEnabled();await play.click();
+  await expect(ad).toBeVisible({timeout:15000});
+  await expect(page.locator('#qoe-phase')).toHaveText('Advertising');
+  await expect(page.locator('#qoe-resolution')).toHaveText('—');
+  const playing=await page.locator('#qoe-playing').textContent();
+  const skip=page.getByRole('button',{name:'Skip ad',exact:true});
+  await expect(skip).toBeEnabled({timeout:15000});
+  expect(await page.locator('#qoe-playing').textContent()).toBe(playing);
+  await skip.click();
+  await expect(ad).toBeHidden();
+  await expect(page.locator('#qoe-phase')).toHaveText('playing',{timeout:15000});
+  await expect.poll(async()=>parseFloat(await page.locator('#qoe-playing').textContent())).toBeGreaterThan(0);
+  await expect(page.locator('#demo-error')).toBeHidden();
+});

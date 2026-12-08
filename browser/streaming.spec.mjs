@@ -300,3 +300,34 @@ test('real browser MediaSession receives metadata, playback state and cleanup',a
   expect(await page.evaluate(()=>navigator.mediaSession.metadata)).toBeNull();
   expect(await page.evaluate(()=>navigator.mediaSession.playbackState)).toBe('none');
 });
+
+
+test('native QoE measures observed startup progress and actual video diagnostics',async({page})=>{
+  test.setTimeout(60000);
+  await page.goto('/browser/streaming.html');
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {createVideoQoE}=await import('/src/plugins/qoe.js');
+    const video=document.querySelector('video');
+    video.muted=true;
+    const player=createVideoPlayer(createNativeProvider(video));
+    const qoe=createVideoQoE(player,{diagnosticIntervalMs:0});
+    player.use(qoe.plugin);
+    await player.loadSource({kind:'native',src:'/test-media/sintel/trailer.mp4'});
+    window.qoeTest={player,qoe,video};
+  });
+  await expect.poll(()=>page.evaluate(()=>window.qoeTest.qoe.getMetrics().diagnostics?.width??0),{timeout:15000}).toBeGreaterThan(0);
+  await page.evaluate(async()=>{
+    const t=window.qoeTest;
+    if(!t.qoe.markPlayRequested())throw Error('Startup marker rejected');
+    await t.player.play();
+  });
+  await expect.poll(()=>page.evaluate(()=>window.qoeTest.qoe.getMetrics().startupSeconds),{timeout:15000}).not.toBeNull();
+  const metrics=await page.evaluate(()=>window.qoeTest.qoe.getMetrics());
+  expect(metrics.startupSeconds).toBeGreaterThanOrEqual(0);
+  expect(metrics.diagnostics.height).toBeGreaterThan(0);
+  expect(metrics.diagnostics.bitrateBps).toBeNull();
+  await expect.poll(()=>page.evaluate(()=>window.qoeTest.qoe.getMetrics().observedPlayingSeconds)).toBeGreaterThan(0);
+  await page.evaluate(()=>window.qoeTest.player.destroy());
+});

@@ -839,6 +839,90 @@ const mutants=[
     "for(const token of previous)token?.controller.abort();\n      clearObservation();",
     "clearObservation();",
     "test/media-session.test.js"
+  ],
+  [
+    "QoE bounded time gap",
+    "src/plugins/qoe.js",
+    "return end>=start&&end-start<=maxGapMs",
+    "return end>=start",
+    "test/qoe.test.js"
+  ],
+  [
+    "QoE distinguish startup buffering",
+    "src/plugins/qoe.js",
+    "return progressed?'rebuffering':'startup-buffering'",
+    "return 'rebuffering'",
+    "test/qoe.test.js"
+  ],
+  [
+    "QoE actual first forward progress",
+    "src/plugins/qoe.js",
+    "else if(value>startup.position){",
+    "else if(value>=startup.position){",
+    "test/qoe.test.js"
+  ],
+  [
+    "QoE counter delta excludes resets",
+    "src/plugins/qoe.js",
+    "if(frames>=0&&dropped>=0&&dropped<=frames){",
+    "if(dropped<=frames){",
+    "test/qoe.test.js"
+  ],
+  [
+    "QoE impossible dropped delta",
+    "src/plugins/qoe.js",
+    "if(frames>=0&&dropped>=0&&dropped<=frames){",
+    "if(frames>=0&&dropped>=0){",
+    "test/qoe.test.js"
+  ],
+  [
+    "QoE frame totals accumulate deltas",
+    "src/plugins/qoe.js",
+    "(metrics.observedTotalFrames??0)+frames",
+    "(metrics.observedTotalFrames??0)+value.totalVideoFrames",
+    "test/qoe.test.js"
+  ],
+  [
+    "QoE logical content resets",
+    "src/plugins/qoe.js",
+    "metrics=initial(player);progressed=false;invalidate();changed=true;",
+    "metrics.contentRevision=player.contentRevision;progressed=false;invalidate();changed=true;",
+    "test/qoe.test.js"
+  ],
+  [
+    "QoE preserve blocked phase across source",
+    "src/plugins/qoe.js",
+    "if(gate)metrics.phase='blocked';",
+    "",
+    "test/qoe.test.js"
+  ],
+  [
+    "QoE diagnostic sampling throttle",
+    "src/plugins/qoe.js",
+    "time-lastDiagnosticRequest<diagnosticIntervalMs",
+    "false",
+    "test/qoe.test.js"
+  ],
+  [
+    "QoE count observed rendition changes",
+    "src/plugins/qoe.js",
+    "old.renditionId!==value.renditionId)metrics.renditionSwitches++",
+    "old.renditionId===value.renditionId)metrics.renditionSwitches++",
+    "test/qoe.test.js"
+  ],
+  [
+    "diagnostics reject impossible paired frame counts",
+    "src/diagnostics.js",
+    "&&dropped<=total",
+    "",
+    "test/diagnostics.test.js"
+  ],
+  [
+    "HLS diagnostics use playback level",
+    "src/hls.js",
+    "hls.levels?.[hls.currentLevel]",
+    "hls.levels?.[hls.manualLevel]",
+    "test/diagnostics.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

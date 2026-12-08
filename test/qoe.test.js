@@ -161,3 +161,42 @@ test('invalid configuration and observer failures are isolated from playback',as
   const failed=fixture({onSnapshot:()=>Promise.reject(Error('observer failed')),onError:()=>Promise.reject(Error('report failed'))});
   failed.player.use(failed.qoe.plugin);await flush();assert.ok(failed.qoe.getMetrics().samples>0);failed.player.destroy();
 });
+
+
+test('a logical source change during the ad gate retains the blocked phase and resets old content',async()=>{
+  const f=fixture();f.player.use(f.qoe.plugin);await flush();
+  f.update(100,{paused:false,currentTime:1},{totalVideoFrames:50,droppedVideoFrames:2});await flush();
+  f.block(true);await f.player.loadSource(source('b'));await flush();
+  const metrics=f.qoe.getMetrics();
+  assert.equal(metrics.phase,'blocked');assert.equal(metrics.contentRevision,1);
+  assert.equal(metrics.observedTotalFrames,null);assert.equal(metrics.diagnostics,null);
+  assert.equal(f.qoe.markPlayRequested(),false);
+  f.block(false);await flush();assert.equal(f.qoe.getMetrics().phase,'paused');
+  f.player.destroy();
+});
+
+test('a long gap in the same buffering phase is not an observed second episode',async()=>{
+  const f=fixture({maxGapMs:100},false);f.player.use(f.qoe.plugin);await flush();
+  f.update(10,{paused:false,currentTime:1});await flush();
+  f.update(20,{currentTime:2});await flush();
+  f.update(30,{buffering:true});await flush();
+  f.update(1000,{});await flush();
+  f.update(1050,{buffering:false});await flush();
+  assert.equal(f.qoe.getMetrics().rebufferingEpisodes,1);
+  assert.equal(f.qoe.getMetrics().observedRebufferingSeconds,.05);
+  f.player.destroy();
+});
+
+test('a stalled or failed diagnostic read cannot stall phase observation',async()=>{
+  const f=fixture(),hold=deferred();f.player.use(f.qoe.plugin);await flush();
+  f.diagReader(()=>hold.promise);await flush();
+  f.update(100,{paused:false,currentTime:1});await flush();
+  f.update(200,{currentTime:2,buffering:true});await flush();
+  assert.equal(f.qoe.getMetrics().phase,'rebuffering');
+  hold.reject(Error('diagnostic read failed'));await flush();
+  assert.equal(f.qoe.getMetrics().diagnostics,null);
+  assert.equal(f.reports[0].message,'diagnostic read failed');
+  f.diagReader(null);await flush();
+  assert.equal(f.qoe.getMetrics().diagnostics.width,640);
+  f.player.destroy();
+});
