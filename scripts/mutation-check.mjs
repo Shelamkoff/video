@@ -683,8 +683,8 @@ const mutants=[
   [
     "IMA correlation of manager response",
     "src/ads/ima.js",
-    "if(event.getUserRequestContext()!==key||manager)return;",
-    "if(manager)return;",
+    "if(event.getUserRequestContext()!==key||manager||acquiringManager)return;",
+    "if(manager||acquiringManager)return;",
     "test/ima-ads.test.js"
   ],
   ["linear ad end requires current resource identity","src/ads/linear.js","task.requested&&video.currentSrc===video.src&&video.readyState>=1&&video.ended===true","task.requested&&video.readyState>=1&&video.ended===true","test/linear-ads.test.js"],
