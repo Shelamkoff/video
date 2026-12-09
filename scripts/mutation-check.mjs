@@ -121,6 +121,8 @@ const mutants=[
     "if(current.active)current.id=id;",
     "test/remote-playback.test.js"
   ],
+  ["Cast rechecks lifetime after request construction","src/cast.js","      assertActive();\n      if(!isConnected())throw new Error('No active Cast session');\n      loading=true;","      if(!isConnected())throw new Error('No active Cast session');\n      loading=true;","test/cast.test.js"],
+  ["Cast rechecks receiver connection at load admission","src/cast.js","      if(!isConnected())throw new Error('No active Cast session');\n      loading=true;","      loading=true;","test/cast.test.js"],
   [
     "Cast autoplay default",
     "src/cast.js",

@@ -110,6 +110,11 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       if(typeof mime!=='string'||!mime.trim()||/[\r\n]/.test(mime))throw new TypeError('Cast requires a known media content type');
       const request=new mediaApi.LoadRequest(new mediaApi.MediaInfo(url,mime));
       request.autoplay=false;
+      // The application MIME resolver and SDK request constructors run
+      // before admission. Do not send a load if they disposed this provider
+      // or the receiver disconnected in the meantime.
+      assertActive();
+      if(!isConnected())throw new Error('No active Cast session');
       loading=true;
       try{await session.loadMedia(request)}
       finally{loading=false;previous=undefined}

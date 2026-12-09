@@ -134,3 +134,38 @@ test('Cast validates constructor contracts and distinguishes missing and invalid
   await assert.rejects(player.setVolume(.5),/No active Cast session/);
   player.destroy();
 });
+
+test('Cast rechecks its lifetime after resolving content type and constructing a load request',async()=>{
+  for(const phase of ['resolver','request']){
+    const f=fixture();
+    let player;
+    const api=phase==='request'?{...f.api,LoadRequest:class extends f.api.LoadRequest{
+      constructor(info){super(info);player.destroy()}
+    }}:f.api;
+    player=createVideoPlayer(createCastProvider(f.session,api,{contentType(){
+      if(phase==='resolver')player.destroy();
+      return 'video/mp4';
+    }}));
+    await assert.rejects(player.loadSource({kind:'cast',src:'https://cdn.example/movie.mp4'}),/destroyed/);
+    assert.deepEqual(f.calls,[]);
+    assert.equal(player.destroyed,true);
+    assert.equal(f.session.state,'SESSION_STARTED');
+  }
+});
+
+test('Cast rechecks receiver connection after the host content type resolver',async()=>{
+  const f=fixture();
+  let disconnect=true;
+  const player=createVideoPlayer(createCastProvider(f.session,f.api,{contentType(){
+    if(disconnect)f.session.state='SESSION_ENDED';
+    return 'video/mp4';
+  }}));
+  const source={kind:'cast',src:'https://cdn.example/movie.mp4'};
+  await assert.rejects(player.loadSource(source),/No active Cast session/);
+  assert.deepEqual(f.calls,[]);
+  assert.equal((await player.getState()).loading,false);
+  disconnect=false;f.session.state='SESSION_RESUMED';
+  await player.loadSource(source);
+  assert.equal(f.calls.length,1);assert.equal(f.calls[0].media.contentId,source.src);
+  player.destroy();
+});
