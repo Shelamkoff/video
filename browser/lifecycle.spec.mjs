@@ -163,7 +163,9 @@ test('24 complete native sessions adopt prepared media and release views and ins
     }
     function trackView(view,root){
       track('view',view);track('layer',root.querySelector('.vp-layer'));
-      track('preview',root.querySelector('[data-vp=preview-video]'));
+      // This lifecycle never requests a video preview; allocation must be
+      // deferred. Assigned preview cleanup is covered in view-lifetime.
+      require(!root.querySelector('[data-vp=preview-video]'),'Unused preview media was allocated');
     }
     async function cycle(){
       const id=completed,errors=[];

@@ -108,7 +108,6 @@ export function mountVideoView(root, player, options) {
           <input type="range" min="0" max="1" step="any" value="0" class="vp-range vp-seek" data-vp="seek" aria-label="Seek" disabled>
           <div class="vp-preview" data-vp="preview" aria-hidden="true" hidden>
             <div class="vp-preview-image" data-vp="preview-image" hidden><img alt="" decoding="async" data-vp="preview-img"></div>
-            <video muted playsinline preload="none" data-vp="preview-video" hidden></video>
             <span data-vp="preview-time"></span>
             <span class="vp-preview-chapter" data-vp="preview-chapter" hidden></span>
           </div>
@@ -147,7 +146,7 @@ export function mountVideoView(root, player, options) {
   const current = find('current'), duration = find('duration'), status = find('status'), loading = find('loading'), goLive = find('go-live');
   const menu = find('menu'), settings = find('settings'), pip = find('pip');
   const rate = find('rate'), quality = find('quality'), captions = find('captions'), audio = find('audio');
-  const preview = find('preview'), previewVideo = find('preview-video'), previewTime = find('preview-time');
+  const preview = find('preview'), previewTime = find('preview-time');
   const timeline = find('timeline');
   const previewImage = find('preview-image'), previewImg = find('preview-img');
   const markers = find('markers'), chapterSelect = find('chapter'), previewChapter = find('preview-chapter');
@@ -177,6 +176,7 @@ export function mountVideoView(root, player, options) {
   let requestedPreview = null;
   let previewSource = null;
   let loadedPreviewSource = null;
+  let previewVideo = null;
   let thumbnails = null;
   let activeThumbnail = null;
   let menuRevision = 0;
@@ -432,17 +432,37 @@ export function mountVideoView(root, player, options) {
   }
 
 
+  function ensurePreviewVideo() {
+    if (previewVideo) return previewVideo;
+    // Do not allocate an auxiliary native media element for a view that
+    // only shows timestamps, chapters or image thumbnails.
+    const element = document.createElement('video');
+    element.defaultMuted = true;
+    element.muted = true;
+    element.playsInline = true;
+    element.preload = 'none';
+    element.dataset.vp = 'preview-video';
+    element.hidden = true;
+    listen(element, 'loadedmetadata', updatePreviewFrame);
+    listen(element, 'loadeddata', updatePreviewFrame);
+    listen(element, 'seeked', updatePreviewFrame);
+    listen(element, 'error', () => { element.hidden = true; });
+    preview.insertBefore(element, previewTime);
+    previewVideo = element;
+    return element;
+  }
+
   function hidePreview() {
     requestedPreview = null;
     preview.hidden = true;
-    previewVideo.hidden = true;
+    if (previewVideo) previewVideo.hidden = true;
     previewImage.hidden = true;
     activeThumbnail = null;
     window.clearTimeout(previewTimer);
   }
 
   function updatePreviewFrame() {
-    if (!active || requestedPreview === null || !previewSource || previewVideo.readyState < 1) return;
+    if (!active || requestedPreview === null || !previewSource || !previewVideo || previewVideo.readyState < 1) return;
     const end = Number.isFinite(previewVideo.duration) ? Math.max(0, previewVideo.duration - .04) : requestedPreview;
     const time = Math.min(requestedPreview, end);
     if (previewVideo.seeking) return;
@@ -490,7 +510,7 @@ export function mountVideoView(root, player, options) {
     const width = Math.min(preview.offsetWidth, box.width);
     preview.style.left = clamp(fraction * box.width, width / 2, box.width - width / 2) + 'px';
     if (thumbnails) {
-      previewVideo.hidden = true;
+      if (previewVideo) previewVideo.hidden = true;
       const item = thumbnails.at(time);
       if (!item) { activeThumbnail = null; previewImage.hidden = true; return; }
       activeThumbnail = item;
@@ -501,6 +521,7 @@ export function mountVideoView(root, player, options) {
       return;
     }
     if (!previewSource) return;
+    ensurePreviewVideo();
     if (loadedPreviewSource !== previewSource) {
       loadedPreviewSource = previewSource;
       previewVideo.preload = 'auto';
@@ -781,7 +802,7 @@ export function mountVideoView(root, player, options) {
       previewSource = source;
       // Metadata alone must not start a resource-selection cycle for an
       // unused preview. Reset only a video source we actually assigned.
-      if (loadedPreviewSource !== null || previewVideo.hasAttribute('src')) {
+      if (previewVideo && (loadedPreviewSource !== null || previewVideo.hasAttribute('src'))) {
         previewVideo.removeAttribute('src');
         previewVideo.load();
         // Keep ownership if reset throws so destruction can still release it.
@@ -890,7 +911,7 @@ export function mountVideoView(root, player, options) {
       cleanup(resetGesture);
       cleanup(hidePreview);
       cleanup(()=>previewImg.removeAttribute('src'));
-      if (loadedPreviewSource !== null || previewVideo.hasAttribute('src')) {
+      if (previewVideo && (loadedPreviewSource !== null || previewVideo.hasAttribute('src'))) {
         cleanup(()=>previewVideo.removeAttribute('src'));
         cleanup(()=>previewVideo.load());
       }
@@ -980,10 +1001,6 @@ export function mountVideoView(root, player, options) {
     listen(timeline, 'pointerleave', hidePreview);
     listen(previewImg, 'load', renderThumbnail);
     listen(previewImg, 'error', () => { previewImage.hidden = true; });
-    listen(previewVideo, 'loadedmetadata', updatePreviewFrame);
-    listen(previewVideo, 'loadeddata', updatePreviewFrame);
-    listen(previewVideo, 'seeked', updatePreviewFrame);
-    listen(previewVideo, 'error', () => { previewVideo.hidden = true; });
     listen(video, 'error', () => {
       if(!errorSubscription||!player.capabilities.errors)
         report(new Error(video.error?.message || 'Video could not be loaded'),true);

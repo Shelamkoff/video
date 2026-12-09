@@ -373,21 +373,24 @@ test('unused preview metadata changes do not start native media load cycles',asy
     };
     try{
       view=mountVideoView(root,player,{video,autoChapters:false,previewSource:'/test-media/sintel/trailer.mp4'});
-      const preview=root.querySelector('[data-vp=preview-video]');
+      const count=()=>root.querySelectorAll('[data-vp=preview-video]').length;
+      const allocations=[count()];
       view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4'});
+      allocations.push(count());
       view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4',thumbnails:{at:()=>null}});
+      allocations.push(count());
       view.setMetadata({previewSource:'/test-media/sintel/trailer.mp4'});
-      const before={src:preview.getAttribute('src'),preload:preview.preload};
+      allocations.push(count());
       view.destroy();
       view.destroy();
-      return {loads:[...calls],...before,connected:preview.isConnected};
+      return {loads:[...calls],allocations,remaining:root.querySelectorAll('video').length};
     }finally{
       try{view?.destroy()}finally{
         HTMLMediaElement.prototype.load=nativeLoad;player.destroy();root.remove();
       }
     }
   });
-  expect(result).toEqual({loads:[],src:null,preload:'none',connected:false});
+  expect(result).toEqual({loads:[],allocations:[0,0,0,0],remaining:1});
 });
 
 test('changing preview metadata releases assigned media once and preserves lazy replacement',async({page})=>{
@@ -404,18 +407,21 @@ test('changing preview metadata releases assigned media once and preserves lazy 
       subscribe:()=>()=>{},play(){},pause(){},seek(){}
     });
     const view=mountVideoView(root,player,{video,autoChapters:false,previewSource:'/test-media/sintel/trailer.mp4'});
-    const preview=root.querySelector('[data-vp=preview-video]');
-    const nativeLoad=preview.load,calls=[];
-    preview.load=function(){calls.push(this.getAttribute('src'));return nativeLoad.call(this)};
-    window.previewOwnership={view,player,preview,calls,destroy(){try{view.destroy()}finally{player.destroy();root.remove()}}};
+    window.previewOwnership={root,view,player,preview:null,calls:[],destroy(){try{view.destroy()}finally{player.destroy();root.remove()}}};
   });
   const root=page.locator('#preview-ownership'),seek=root.getByRole('slider',{name:'Seek'});
   try{
     await expect(seek).toBeEnabled();
+    await expect(root.locator('[data-vp=preview-video]')).toHaveCount(0);
     await seek.hover();
     await expect(root.locator('[data-vp=preview-video]')).toHaveAttribute('src','/test-media/sintel/trailer.mp4');
     const result=await page.evaluate(()=>{
-      const {view,preview,calls}=window.previewOwnership;
+      const fixture=window.previewOwnership;
+      const {view,calls,root}=fixture;
+      const preview=root.querySelector('[data-vp=preview-video]');
+      fixture.preview=preview;
+      const nativeLoad=preview.load;
+      preview.load=function(){calls.push(this.getAttribute('src'));return nativeLoad.call(this)};
       view.setMetadata({title:'Same source',previewSource:'/test-media/sintel/trailer.mp4'});
       const unchanged={src:preview.getAttribute('src'),loads:calls.length};
       view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4'});
@@ -436,11 +442,12 @@ test('changing preview metadata releases assigned media once and preserves lazy 
     await seek.hover();
     await expect(root.locator('[data-vp=preview-video]')).toHaveAttribute('src','/test-media/bunny/trailer.mp4');
     const destroyed=await page.evaluate(()=>{
-      const {view,preview,calls}=window.previewOwnership;
+      const {root,view,preview,calls}=window.previewOwnership;
+      const reused=root.querySelector('[data-vp=preview-video]')===preview;
       view.destroy();view.destroy();
-      return {src:preview.getAttribute('src'),loads:calls.length,connected:preview.isConnected};
+      return {reused,src:preview.getAttribute('src'),loads:calls.length,connected:preview.isConnected};
     });
-    expect(destroyed).toEqual({src:null,loads:2,connected:false});
+    expect(destroyed).toEqual({reused:true,src:null,loads:2,connected:false});
   }finally{await page.evaluate(()=>window.previewOwnership.destroy())}
 });
 
@@ -458,7 +465,7 @@ for(const action of ['released','failed-reset']){
         subscribe:()=>()=>{},play(){},pause(){},seek(){}
       });
       const view=mountVideoView(root,player,{video,autoChapters:false,previewSource:'/test-media/sintel/trailer.mp4'});
-      window.previewResetOwnership={root,player,view,preview:root.querySelector('[data-vp=preview-video]')};
+      window.previewResetOwnership={root,player,view};
     });
     const root=page.locator('#preview-reset-ownership'),seek=root.getByRole('slider',{name:'Seek'});
     try{
@@ -466,7 +473,8 @@ for(const action of ['released','failed-reset']){
       await seek.hover();
       await expect(root.locator('[data-vp=preview-video]')).toHaveAttribute('src','/test-media/sintel/trailer.mp4');
       const result=await page.evaluate(action=>{
-        const {view,preview}=window.previewResetOwnership;
+        const {root,view}=window.previewResetOwnership;
+        const preview=root.querySelector('[data-vp=preview-video]');
         const nativeLoad=preview.load,failure=Error('preview reset failed'),calls=[];
         preview.load=function(){
           calls.push(this.getAttribute('src'));

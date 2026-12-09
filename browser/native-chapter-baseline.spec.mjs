@@ -223,8 +223,9 @@ for(const mode of ['cloned-layout','view-without-track']){
 
 
 // A controlled two-surface experiment without the demo bootstrap. Native
-// cases use the same media URLs, classes, layout and hidden preview markup,
-// but do not import the player for surfaces marked native.
+// cases use the same media URLs, classes and layout, with the original
+// eager hidden-preview element retained as a native control. Managed
+// surfaces must now allocate preview video only when it is requested.
 for(const [primaryMode,secondaryMode] of [
   ['native','native'],['view','native'],['native','view'],['view','view']
 ]){
@@ -306,9 +307,9 @@ for(const [primaryMode,secondaryMode] of [
       await expect.poll(()=>primary.evaluate(video=>video.duration)).toBeGreaterThan(6);
       for(const [id,mode] of [['platform-primary',primaryMode],['platform-secondary',secondaryMode]]){
         if(mode==='view')await expect(page.locator('#'+id).getByRole('slider',{name:'Seek'})).toBeEnabled();
-        // Neither the native control case nor the managed case requests a
-        // preview video while the pointer remains outside its timeline.
-        expect(await page.locator('#'+id+' .vp-preview video').getAttribute('src')).toBeNull();
+        const preview=page.locator('#'+id+' .vp-preview video');
+        if(mode==='view')await expect(preview).toHaveCount(0);
+        else expect(await preview.getAttribute('src')).toBeNull();
       }
     }catch(error){
       const evidence=await page.evaluate(()=>window.mediaPlatformIsolation.snapshot()).catch(()=>null);

@@ -213,7 +213,7 @@ test('WebVTT sprites crop the correct image region without starting another vide
   await seek.hover({position:{x:box.width*.75,y:box.height/2}});
   await expect(root.locator('.vp-preview-image')).toBeVisible();
   await expect.poll(()=>root.locator('.vp-preview-image img').evaluate(img=>img.style.left)).toBe('-100%');
-  expect(await root.locator('.vp-preview video').getAttribute('src')).toBeNull();
+  await expect(root.locator('.vp-preview video')).toHaveCount(0);
   await seek.hover({position:{x:box.width*.25,y:box.height/2}});
   await expect.poll(()=>root.locator('.vp-preview-image img').evaluate(img=>img.style.left)).toBe('0%');
   await page.evaluate(()=>window.spriteTest.view.setMetadata({title:'No sprites'}));

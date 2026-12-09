@@ -5,6 +5,8 @@ on:
     branches: [master]
     paths:
       - '.github/workflows/webkit-platform.yml'
+      - 'src/view.js'
+      - 'browser/native-chapter-baseline.spec.mjs'
 permissions:
   contents: read
 jobs:
