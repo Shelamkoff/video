@@ -25,12 +25,16 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
     const {context}=session,signal=context.signal;
     return new Promise((resolve,reject)=>{
       const listeners=[];
-      let settled=false,ownsMedia=false;
+      let settled=false,ownsMedia=false,assigningMedia=false,pendingSettlement=null;
       const task={clip,finish:null,requested:false};
       session.task=task;
       const finish=(outcome,error)=>{
         if(settled)return;
         settled=true;session.task=null;
+        if(assigningMedia){pendingSettlement={outcome,error};return}
+        release(outcome,error);
+      };
+      function release(outcome,error){
         const failures=[];
         for(const [target,name,handler] of listeners.splice(0)){
           try{target.removeEventListener(name,handler)}catch(cleanup){failures.push(cleanup)}
@@ -43,7 +47,7 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
         if(failures.length){reject(new AggregateError(outcome==='error'?[error,...failures]:failures,'Linear advertisement cleanup failed'));return}
         if(outcome==='error')reject(error);
         else resolve(outcome);
-      };
+      }
       task.finish=finish;
       const listen=(target,name,handler)=>{
         listeners.push([target,name,handler]);target.addEventListener(name,handler);
@@ -63,7 +67,17 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
         if(settled)return;
         aborted(signal);
         ownsMedia=true;
-        video.src=clip.src;
+        // A terminal callback may run before a borrowed setter has finished
+        // assigning the source. Release only after the assignment returns.
+        assigningMedia=true;
+        try{video.src=clip.src}
+        finally{
+          assigningMedia=false;
+          if(pendingSettlement){
+            const {outcome,error}=pendingSettlement;pendingSettlement=null;
+            release(outcome,error);
+          }
+        }
         if(settled)return;
         task.requested=true;
         Promise.resolve(video.play()).catch(error=>finish('error',error));
