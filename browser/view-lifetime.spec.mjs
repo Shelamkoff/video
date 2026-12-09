@@ -309,9 +309,14 @@ test('a failed dynamic error subscription leaves native fallback and is not retr
     await settle();
     provider.subscribeErrors=fn=>{attempts++;oldError=fn;throw Error('Error channel registration failed')};
     listener();await settle();
-    const failed=status.textContent;
-    clear();oldError({provider:'custom',code:'old',message:'Obsolete error',fatal:true});
-    const inactive=status.hidden;
+    const failed=status.hidden?null:status.textContent;
+    // The registration failure is a nonfatal status, not a fatal media
+    // error. A playing event does not clear it. Assert that the rejected
+    // subscription cannot replace the original diagnostic.
+    clear();
+    const beforeLate={hidden:status.hidden,message:status.textContent};
+    oldError({provider:'custom',code:'old',message:'Obsolete error',fatal:true});
+    const inactive=status.hidden===beforeLate.hidden&&status.textContent===beforeLate.message;
     for(let i=0;i<5;i++){listener();await settle()}
     const failedAttempts=attempts;
     video.dispatchEvent(new Event('error'));
