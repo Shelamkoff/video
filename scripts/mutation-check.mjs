@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["IMA rechecks terminal ownership after SDK context lookup","src/ads/ima.js","event.getUserRequestContext()!==key||settled||manager||acquiringManager","event.getUserRequestContext()!==key||manager||acquiringManager","test/ima-admission-ownership.test.js"],
   ["auto-advance isolates rejected error callbacks","src/plugins/auto-advance.js","            if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});","","test/auto-advance-observer-errors.test.js"],
   ["playlist forwards rejected subscriber promises","src/playlist.js","        if (result && typeof result.then === 'function') Promise.resolve(result).catch(report);","","test/playlist-observer-errors.test.js"],
   ["playlist isolates rejected listener error callbacks","src/playlist.js","      if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});","","test/playlist-observer-errors.test.js"],

@@ -103,7 +103,8 @@ export function createImaAdProvider(ima,loader,{id='ima',createRequest,getSize,r
               else finish('error',error);
             }));
             listen(loader,types.managerLoaded,guarded(event=>{
-              if(event.getUserRequestContext()!==key||manager||acquiringManager)return;
+              // Context lookup may synchronously settle the request.
+              if(event.getUserRequestContext()!==key||settled||manager||acquiringManager)return;
               acquiringManager=true;
               try{manager=event.getAdsManager({currentTime:0},renderingSettings)}
               finally{
