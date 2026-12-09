@@ -13,3 +13,5 @@ References:
 - https://developers.google.com/ad-manager/dynamic-ad-insertion/sdk/html5/reference/namespace/google.ima.dai.api.StreamEvent
 - https://developers.google.com/ad-manager/dynamic-ad-insertion/sdk/html5/snapback
 - https://developers.google.com/ad-manager/dynamic-ad-insertion/streams
+
+Network acceptance: the separate Real DAI SDK smoke workflow uses Google's public test-only Tears of Steel HLS VOD request. It requires actual forward playback, an observed SDK ad period, a valid SDK content-time mapping and terminal disposal. Boundary tests do not substitute for this network evidence.

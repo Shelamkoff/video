@@ -164,3 +164,23 @@ test('configuration and media ownership reject invalid boundaries without starti
   const noHls=fixture({unsupported:true});await assert.rejects(noHls.open(),/HLS.js is required/);
   const invalid=fixture({factory:{createRequest:()=>null}});await assert.rejects(invalid.open(),TypeError);assert.equal(invalid.managers.length,0);
 });
+
+
+test('SDK UI ownership cannot be shared across independent factory instances',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true}),first=await f.open();
+  const another=createImaDaiHlsSourceFactory(f.api,f.Hls,{adUiElement:f.adUiElement,createRequest:()=>f.request});
+  const anotherVideo={...f.video,controls:false};
+  await assert.rejects(another({source:f.source,video:anotherVideo}),/already owns/);
+  await first.destroy();
+  // The shared UI is no longer reserved after terminal cleanup.
+  const second=await f.open();await second.destroy();
+});
+
+test('a stream request aborted during SDK attach is never issued',async()=>{
+  const f=fixture();
+  const attach=f.Hls.prototype.attachMedia;
+  f.Hls.prototype.attachMedia=function(video){attach.call(this,video);f.controller.abort()};
+  await assert.rejects(f.open(),{name:'AbortError'});
+  assert.equal(f.calls.some(x=>Array.isArray(x)&&x[0]==='request'),false);
+  assert.equal(f.manager().boundary.count(),0);assert.ok(f.calls.includes('engine-destroy'));
+});

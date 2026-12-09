@@ -2,6 +2,7 @@ import {createHlsProvider} from '../hls.js';
 import {requireMediaUrl} from '../source.js';
 import {VideoSessionCleanupError} from '../session.js';
 
+const reservedUi=new WeakSet();
 const names=['LOADED','ERROR','AD_BREAK_STARTED','AD_BREAK_ENDED','AD_PERIOD_STARTED','AD_PERIOD_ENDED','AD_PROGRESS','SKIPPABLE_STATE_CHANGED'];
 const finite=value=>Number.isFinite(value)&&value>=0?value:null;
 const aborted=signal=>signal?.reason??Object.assign(new Error('DAI opening cancelled'),{name:'AbortError'});
@@ -30,11 +31,11 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
     const {source,video,fullscreenTarget,signal}=context;
     checkAbort(signal);
     if(source.kind!=='dai'||!video||typeof video.pause!=='function')throw new TypeError('Expected dedicated DAI media');
-    if(occupied)throw new Error('DAI factory already owns a session');
+    if(occupied||reservedUi.has(adUiElement))throw new Error('DAI factory or SDK UI already owns a session');
     if(video.ownerDocument!==adUiElement.ownerDocument)throw new TypeError('DAI video and UI must share a document');
     if(video.paused===false||video.srcObject!=null||video.getAttribute('src')||video.querySelector('source'))throw new TypeError('DAI requires an empty, paused media element');
     if(!Hls.isSupported())throw new Error('HLS.js is required for DAI');
-    occupied=true;
+    occupied=true;reservedUi.add(adUiElement);
     const removers=[],errorListeners=new Set(),stateListeners=new Set();
     let manager,engine,closed=false,settled=false,opened=false,failed=false,issued=false,requested=false;
     let adBreak=false,adPeriod=false,streamId=null,progress=null,skippable=false;
@@ -54,7 +55,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       signal?.removeEventListener('abort',cancelOpening);
       if(error!==undefined)rejectOpening?.(error);else resolveOpening?.();
     }
-    function cancelOpening(){finishOpening(aborted(signal))}
+    function cancelOpening(){failed=true;finishOpening(aborted(signal))}
     function fail(error){
       if(closed||failed)return;
       failed=true;phase='failed';progress=null;skippable=false;
@@ -67,7 +68,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
     }
     function guard(fn){
       return (...args)=>{
-        if(closed||failed||!issued)return;
+        if(closed||failed||!issued||!opened&&signal?.aborted)return;
         try{fn(...args)}catch(error){fail(error instanceof Error?error:new ImaDaiStreamError(String(error)))}
       };
     }
@@ -109,7 +110,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
         cleanup(()=>video.load());
         if(!failures.length)cleanup(()=>Object.assign(video,saved));
       }
-      if(!failures.length)occupied=false;
+      if(!failures.length){occupied=false;reservedUi.delete(adUiElement)}
       publish();
       if(failures.length)throw new VideoSessionCleanupError(failures,'DAI session cleanup failed');
     }
@@ -123,7 +124,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       engine=new Hls(hlsConfig);
       const opening=new Promise((resolve,reject)=>{resolveOpening=resolve;rejectOpening=reject});
       opening.catch(()=>{});
-      timer=setTimeout(()=>finishOpening(new ImaDaiStreamError('DAI opening timed out')),timeoutMs);
+      timer=setTimeout(()=>fail(new ImaDaiStreamError('DAI opening timed out')),timeoutMs);
       signal?.addEventListener('abort',cancelOpening,{once:true});
       if(signal?.aborted)cancelOpening();
       for(const name of names)listen(manager,types[name],guard(event=>{
@@ -147,7 +148,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       listen(engine,'hlsError',guard((_event,data)=>{
         if(data?.fatal===true&&!opened)fail(new ImaDaiStreamError('HLS DAI initialization failed'));
       }),'on','off');
-      if(!settled){engine.attachMedia(video);checkAbort(signal);issued=true;manager.requestStream(request)}
+      if(!settled){issued=true;engine.attachMedia(video);checkAbort(signal);if(!settled)manager.requestStream(request)}
       await opening;checkAbort(signal);
       if(failed)throw new ImaDaiStreamError('DAI stream failed before acceptance');
       opened=true;if(phase==='requesting')phase='stream';
