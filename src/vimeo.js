@@ -111,8 +111,7 @@ export function createVimeoProvider(player){
     subscribe(listener){
       const handlers=new Map();
       let active=true;
-      let remove;
-      try{remove=subscribeEvents(vimeoEvents,(event,notify)=>{
+      const remove=subscribeEvents(vimeoEvents,(event,notify)=>{
         const handler=()=>{
           if(!active)return;
           if(event==="bufferstart")buffering=true;
@@ -126,7 +125,11 @@ export function createVimeoProvider(player){
         const handler=handlers.get(event);
         handlers.delete(event);
         if(handler)player.off(event,handler);
-      },listener)}catch(error){active=false;throw error}
+      },listener,()=>{
+        // Revoke the adapter wrapper before SDK rollback can invoke it.
+        active=false;
+        if(subscriptions===0)buffering=null;
+      });
       subscriptions++;
       return()=>{
         if(!active)return;
