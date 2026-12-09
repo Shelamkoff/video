@@ -184,10 +184,16 @@ export function mountVideoView(root, player, options) {
   let menuTimer;
   const pendingSettings = new Map();
   const settingReads = new Map();
+  const settingModes = new Map();
+  const settingControls = [rate,quality,audio,captions];
+  let controlCapabilities = null;
+  const controlKeys = ['seek','mute','volume','fullscreen','pictureInPicture','playbackRate',
+    'playbackRates','qualities','qualitySelection','audioTracks','audioTrackSelection','textTracks','textTrackSelection'];
   let bufferSignature = '';
   let indexedChapters = null;
   let indexedStart;
   let indexedEnd;
+  let indexedSeek;
   let availableChapters = [];
   let chapterOptions = [];
   let lastMenuChapter = null;
@@ -302,8 +308,47 @@ export function mountVideoView(root, player, options) {
     if(active&&!menu.hidden)menuTimer=window.setTimeout(()=>{menuTimer=undefined;void populateMenu()},settingsRefreshInterval);
   }
 
+  function settingMode(select,c) {
+    if(select===rate)return c.playbackRate?(c.playbackRates?'rates':'default'):null;
+    if(select===quality)return c.qualities&&c.qualitySelection?'available':null;
+    if(select===audio)return c.audioTracks&&c.audioTrackSelection?'available':null;
+    if(select===captions)return c.textTracks&&c.textTrackSelection?'available':null;
+    return null;
+  }
+
+  function syncControls(c) {
+    if(controlCapabilities&&controlKeys.every(key=>controlCapabilities[key]===c[key]))return;
+    controlCapabilities=c;
+    mute.hidden=!c.mute;volume.hidden=!c.volume;fullscreen.hidden=!c.fullscreen;pip.hidden=!c.pictureInPicture;
+    mute.disabled=!c.mute||state?.muted==null;
+    volume.disabled=!c.volume||state?.volume==null;
+    seek.disabled=!c.seek||!bounds;
+    if(!c.seek)scrubbing=false;
+    let settingsChanged=false;
+    for(const select of settingControls){
+      const mode=settingMode(select,c);
+      if(settingModes.get(select)===mode)continue;
+      settingModes.set(select,mode);settingsChanged=true;
+      settingReads.delete(select);
+      select.parentElement.hidden=mode===null;
+      select.replaceChildren();select.disabled=true;
+      select.removeAttribute('aria-busy');
+      // Keep admitted commands reserved until their acknowledgement, even
+      // if their capability temporarily disappears.
+      if(!pendingSettings.has(select))select.removeAttribute('aria-disabled');
+    }
+    const shortcuts=['Space','K',...(c.mute?['M']:[]),...(c.fullscreen?['F']:[]),...(c.seek?['ArrowLeft','ArrowRight']:[])].join(' ');
+    const owned=addedAttributes.get('aria-keyshortcuts');
+    if(owned!==undefined&&root.getAttribute('aria-keyshortcuts')===owned){
+      setAttribute(root,'aria-keyshortcuts',shortcuts);
+      addedAttributes.set('aria-keyshortcuts',shortcuts);
+    }
+    updateChapters(c);
+    if(settingsChanged&&!menu.hidden)populateMenu();
+  }
+
   function updateSetting(select, action, preference) {
-    if(!active||select.disabled)return;
+    if(!active||select.disabled||settingMode(select,player.capabilities)===null)return;
     if(pendingSettings.has(select)){select.value=pendingSettings.get(select).value;return}
     const token={value:select.value};
     settingReads.delete(select);
@@ -349,9 +394,10 @@ export function mountVideoView(root, player, options) {
     // field has its own single outstanding read within the current menu.
     const add=(select,read,apply)=>{
       if(pendingSettings.has(select)||settingReads.has(select))return;
-      const ticket={};
+      const ticket={},mode=settingMode(select,c);
       settingReads.set(select,ticket);
-      const current=()=>valid()&&settingReads.get(select)===ticket&&!pendingSettings.has(select);
+      const current=()=>valid()&&settingReads.get(select)===ticket&&!pendingSettings.has(select)&&
+        settingMode(select,player.capabilities)===mode;
       void (async()=>{
         try{
           const values=await read();
@@ -465,10 +511,9 @@ export function mountVideoView(root, player, options) {
     previewTimer = window.setTimeout(updatePreviewFrame, 100);
   }
 
-  function updateChapters() {
-    const c = player.capabilities;
-    if(indexedChapters!==chapters || indexedStart!==bounds?.start || indexedEnd!==bounds?.end) {
-      indexedChapters=chapters;indexedStart=bounds?.start;indexedEnd=bounds?.end;
+  function updateChapters(c=player.capabilities) {
+    if(indexedChapters!==chapters || indexedStart!==bounds?.start || indexedEnd!==bounds?.end || indexedSeek!==c.seek) {
+      indexedChapters=chapters;indexedStart=bounds?.start;indexedEnd=bounds?.end;indexedSeek=c.seek;
       availableChapters=bounds&&c.seek?chapters.items.filter(item=>item.start>=bounds.start&&item.start<bounds.end):[];
       chapterOptions=[['','Choose chapter'],...availableChapters.map(item=>[String(item.start),formatTime(item.start)+' · '+item.title])];
       lastMenuChapter=null;
@@ -480,8 +525,10 @@ export function mountVideoView(root, player, options) {
         markers.append(marker);
       }
       find('chapters-row').hidden=!availableChapters.length;
-      settings.hidden=!(availableChapters.length||c.playbackRate||(c.audioTracks&&c.audioTrackSelection)||(c.qualities&&c.qualitySelection)||(c.textTracks&&c.textTrackSelection)||c.pictureInPicture);
     }
+    const hideSettings=!(availableChapters.length||c.playbackRate||(c.audioTracks&&c.audioTrackSelection)||(c.qualities&&c.qualitySelection)||(c.textTracks&&c.textTrackSelection)||c.pictureInPicture);
+    if(settings.hidden!==hideSettings)settings.hidden=hideSettings;
+    if(hideSettings&&!menu.hidden)closeMenu();
     if(!menu.hidden&&availableChapters.length&&document.activeElement!==chapterSelect){
       const activeChapter=chapters.at(state?.currentTime??NaN);
       const selected=availableChapters.includes(activeChapter)?String(activeChapter.start):'';
@@ -547,13 +594,14 @@ export function mountVideoView(root, player, options) {
     goLive.disabled=!bounds;
     duration.hidden=liveAction;
     updateBuffered(nextTimeline?.buffered ?? []);
-    updateChapters();
+    syncControls(c);
+    updateChapters(c);
     const playing = state.paused === false && !state.ended;
     play.disabled = state.paused === null;
     setLabel(play, playing ? 'pause' : 'play', playing ? 'Pause' : 'Play');
     setLabel(mute, state.muted || state.volume === 0 ? 'mute' : 'volume', state.muted ? 'Unmute' : 'Mute');
-    mute.disabled=state.muted===null;
-    volume.disabled=state.volume===null;
+    mute.disabled=!c.mute||state.muted===null;
+    volume.disabled=!c.volume||state.volume===null;
     if (!volume.matches(':active')) volume.value = String(state.volume ?? 1);
     volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
     setAttribute(volume,'aria-valuetext',state.volume===null?'Unknown':Math.round(Number(volume.value)*100)+'%');
@@ -641,7 +689,9 @@ export function mountVideoView(root, player, options) {
       for(const key of readers.keys())dirtyReads.add(key);
     }
     capabilitiesDirty=false;
-    syncOptionalReaders(player.capabilities);
+    const c=player.capabilities;
+    syncOptionalReaders(c);
+    syncControls(c);
     const revision=player.sourceRevision,epoch=mediaEpoch;
     for(const [key,read] of readers){
       if(!dirtyReads.has(key)||pendingReads.has(key))continue;
@@ -840,15 +890,7 @@ export function mountVideoView(root, player, options) {
     back.hidden = typeof onBack !== 'function';
     previous.hidden = typeof onPrevious !== 'function';
     next.hidden = typeof onNext !== 'function';
-    mute.hidden = !c.mute;
-    volume.hidden = !c.volume;
-    fullscreen.hidden = !c.fullscreen;
-    find('rate-row').hidden = !c.playbackRate;
-    find('quality-row').hidden = !(c.qualities && c.qualitySelection);
-    find('audio-row').hidden = !(c.audioTracks && c.audioTrackSelection);
-    find('captions-row').hidden = !(c.textTracks && c.textTrackSelection);
-    pip.hidden = !c.pictureInPicture;
-    settings.hidden = !(c.playbackRate || (c.audioTracks && c.audioTrackSelection) || (c.qualities && c.qualitySelection) || (c.textTracks && c.textTrackSelection) || c.pictureInPicture);
+    syncControls(c);
 
     listen(back, 'click', () => run(onBack,{navigation:true}));
     listen(previous, 'click', () => run(onPrevious,{navigation:true}));
@@ -863,19 +905,19 @@ export function mountVideoView(root, player, options) {
       if(event.pointerType==='touch'||(!event.pointerType&&window.performance.now()-lastTouchEnd<650))return;
       run(togglePlayback);
     });
-    listen(mute, 'click', () => {if(state?.muted!=null)run(() => player.setMuted(!state.muted),{preference:'muted'});});
+    listen(mute, 'click', () => {if(player.capabilities.mute&&state?.muted!=null)run(() => player.setMuted(!state.muted),{preference:'muted'});});
     listen(volume, 'input', () => {
       volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
       setAttribute(volume,'aria-valuetext',Math.round(Number(volume.value)*100)+'%');
-      if(state?.volume!=null)run(() => player.setVolume(Number(volume.value)),{preference:'volume'});
+      if(player.capabilities.volume&&state?.volume!=null)run(() => player.setVolume(Number(volume.value)),{preference:'volume'});
     });
-    listen(fullscreen, 'click', () => run(toggleFullscreen));
+    listen(fullscreen, 'click', () => {if(player.capabilities.fullscreen)run(toggleFullscreen)});
     listen(settings, 'click', () => {
       if (!menu.hidden) closeMenu();
-      else openMenu();
+      else if(!settings.hidden)openMenu();
     });
     listen(chapterSelect, 'change', () => {
-      if (chapterSelect.value !== '' && bounds) {
+      if (chapterSelect.value !== '' && bounds && player.capabilities.seek) {
         const target = Number(chapterSelect.value);
         if (target >= bounds.start && target < bounds.end) run(() => player.seek(target));
       }
@@ -884,12 +926,12 @@ export function mountVideoView(root, player, options) {
     listen(quality,'change',()=>updateSetting(quality,value=>player.setQuality(value),'quality'));
     listen(audio,'change',()=>updateSetting(audio,value=>player.setAudioTrack(value),'audio'));
     listen(captions,'change',()=>updateSetting(captions,value=>player.setTextTrack(value || null),'text'));
-    listen(pip, 'click', () => run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture()));
-    listen(goLive,'click',()=>{if(state?.live===true&&bounds)run(()=>player.goLive())});
+    listen(pip, 'click', () => {if(player.capabilities.pictureInPicture)run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture())});
+    listen(goLive,'click',()=>{if(player.capabilities.goLive&&state?.live===true&&bounds)run(()=>player.goLive())});
     listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });
     listen(seek, 'change', () => {
       scrubbing = false;
-      if (bounds) run(() => player.seek(clamp(Number(seek.value),bounds.start,bounds.end)));
+      if (bounds && player.capabilities.seek) run(() => player.seek(clamp(Number(seek.value),bounds.start,bounds.end)));
       showControls();
     });
     function cancelScrub() { if (scrubbing) { scrubbing = false; requestRefresh(); } }
@@ -921,6 +963,7 @@ export function mountVideoView(root, player, options) {
     listen(root, 'keydown', event => {
       if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); closeMenu(true); return; }
       if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target!==root) return;
+      const c=player.capabilities;
       let action,preference;
       switch (event.key.toLowerCase()) {
         case ' ': case 'k': action = togglePlayback; break;

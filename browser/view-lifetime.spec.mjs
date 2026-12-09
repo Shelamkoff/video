@@ -162,3 +162,79 @@ test('view discovers newly available timeline and display readers and drops stal
     enter:0,exit:1,subscriptions:0
   });
 });
+
+
+test('view updates dynamic controls and shortcuts and isolates obsolete settings choices',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');
+    root.append(video);document.body.append(root);
+    const listeners=new Set(),calls=[];
+    const emit=()=>{for(const listener of [...listeners])listener()};
+    const provider={
+      getState:()=>({paused:true,ended:false,currentTime:8,duration:20,playbackRate:1,muted:false,volume:.7}),
+      subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+      play(){},pause(){}
+    };
+    const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+    const view=mountVideoView(root,player,{video,autoChapters:false,chapters:[{start:0,title:'Start'},{start:10,title:'Next'}]});
+    const el=name=>root.querySelector('[data-vp="'+name+'"]');
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame();await frame()};
+    function keys(){return root.getAttribute('aria-keyshortcuts')}
+    function visibility(){return ['mute','volume','fullscreen','settings','pip'].map(name=>!el(name).hidden)}
+    function command(key){
+      const event=new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true});
+      root.dispatchEvent(event);return event.defaultPrevented;
+    }
+    await settle();
+    const initial={visible:visibility(),seek:!el('seek').disabled,markers:el('markers').children.length,keys:keys()};
+    let resolveOld;
+    const oldChoices=new Promise(resolve=>{resolveOld=resolve});
+    Object.assign(provider,{
+      setMuted:value=>calls.push(['mute',value]),setVolume:value=>calls.push(['volume',value]),
+      seek:value=>calls.push(['seek',value]),requestFullscreen:()=>calls.push(['fullscreen']),
+      exitFullscreen(){},requestPictureInPicture:()=>calls.push(['pip']),exitPictureInPicture(){},
+      setPlaybackRate:value=>calls.push(['rate',value]),
+      getQualities:()=>oldChoices,setQuality:id=>calls.push(['quality',id])
+    });
+    emit();await settle();
+    const gained={visible:visibility(),seek:!el('seek').disabled,markers:el('markers').children.length,keys:keys()};
+    const accepted=['m','f','ArrowRight'].map(command);
+    el('settings').click();await settle();
+    const initiallyPending=el('quality').disabled;
+    delete provider.getQualities;delete provider.setQuality;
+    delete provider.seek;delete provider.setMuted;delete provider.setVolume;
+    delete provider.requestFullscreen;delete provider.exitFullscreen;
+    delete provider.requestPictureInPicture;delete provider.exitPictureInPicture;
+    emit();await settle();
+    const dropped={visible:visibility(),seek:!el('seek').disabled,markers:el('markers').children.length,keys:keys(),
+      qualityHidden:el('quality-row').hidden,menuOpen:!el('menu').hidden};
+    const rejected=['m','f','ArrowRight'].map(command);
+    // Rejected or removed choices must not return after their old promise settles.
+    resolveOld([{id:'obsolete',label:'Obsolete quality',active:true}]);await settle();
+    const oldChoicesCleared=el('quality').options.length===0&&el('quality').disabled;
+    provider.getQualities=()=>[{id:'new',label:'New quality',active:true}];
+    provider.setQuality=id=>calls.push(['quality',id]);
+    emit();await settle();
+    const restored={visible:!el('quality-row').hidden,disabled:el('quality').disabled,options:Array.from(el('quality').options,o=>o.value)};
+    // Host attributes remain host-owned across future capability changes.
+    root.setAttribute('aria-keyshortcuts','X');
+    provider.seek=value=>calls.push(['seek',value]);
+    emit();await settle();
+    const hostKeys=keys();
+    view.destroy();player.destroy();
+    const finalKeys=keys();root.remove();
+    return {initial,gained,accepted,initiallyPending,dropped,rejected,oldChoicesCleared,restored,hostKeys,finalKeys,calls,subscriptions:listeners.size};
+  });
+  expect(result).toEqual({
+    initial:{visible:[false,false,false,false,false],seek:false,markers:0,keys:'Space K'},
+    gained:{visible:[true,true,true,true,true],seek:true,markers:1,keys:'Space K M F ArrowLeft ArrowRight'},
+    accepted:[true,true,true],initiallyPending:true,
+    dropped:{visible:[false,false,false,true,false],seek:false,markers:0,keys:'Space K',qualityHidden:true,menuOpen:true},
+    rejected:[false,false,false],oldChoicesCleared:true,
+    restored:{visible:true,disabled:false,options:['new']},
+    hostKeys:'X',finalKeys:'X',calls:[['mute',true],['fullscreen'],['seek',13]],subscriptions:0
+  });
+});
