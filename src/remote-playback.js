@@ -9,7 +9,12 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
   const mode=typeof remote?.prompt==='function'?'remote':typeof video.webkitShowPlaybackTargetPicker==='function'?'airplay':null;
   const listeners=new Set();
   let destroyed=false, availability=null, monitor=null,publication=0;
-  const report=error=>{try{onError(error)}catch{/* Observers cannot prevent cleanup. */}};
+  const report=error=>{
+    try{
+      const result=onError(error);
+      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});
+    }catch{/* Observers cannot prevent cleanup. */}
+  };
   const assertActive=()=>{if(destroyed)throw new Error('Remote playback has been destroyed')};
   function snapshot(){
     const connected=mode==='airplay'?video.webkitCurrentPlaybackTargetIsWireless===true:false;
@@ -23,7 +28,10 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
     for(const listener of [...listeners]){
       if(destroyed||ticket!==publication)break;
       if(!listeners.has(listener))continue;
-      try{listener(state)}catch(error){report(error)}
+      try{
+        const result=listener(state);
+        if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);
+      }catch(error){report(error)}
     }
   }
   function cancelWatch(id){

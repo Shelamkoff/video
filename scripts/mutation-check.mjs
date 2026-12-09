@@ -7,6 +7,8 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["remote playback forwards rejected async subscriber promises","src/remote-playback.js","        if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);","","test/remote-playback-observer-errors.test.js"],
+  ["remote playback isolates rejected async error callbacks","src/remote-playback.js","      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});","","test/remote-playback-observer-errors.test.js"],
   ["Cast live status uses the sampled stream type","src/cast.js","live:streamType==='LIVE'?true:streamType==='BUFFERED'?false:null,","live:info?.streamType==='LIVE'?true:info?.streamType==='BUFFERED'?false:null,","test/cast-observation-snapshots.test.js"],
   ["Cast duration uses the sampled media descriptor","src/cast.js","finite(info?.duration)","finite(media?.media?.duration)","test/cast-observation-snapshots.test.js"],
   ["Vimeo revokes buffering delivery before failed subscription rollback","src/vimeo.js","        active=false;\n        if(subscriptions===0)buffering=null;","        if(subscriptions===0)buffering=null;","test/vimeo-subscription-ownership.test.js"],
