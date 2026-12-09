@@ -1204,6 +1204,9 @@ const mutants=[
     "test/dai.test.js"
   ],
   ["DAI shares terminal disposal including reentrant callers","src/ads/dai.js","if(disposal)return disposal;","if(disposal)return Promise.resolve();","test/dai.test.js"],
+  ["DAI factory disposes owned transport subscriptions","src/ads/dai.js","        for(const remove of [...stateRemovers])cleanup(remove);\n","","test/dai.test.js"],
+  ["DAI independent direct state subscription identity","src/ads/dai.js","const notify=()=>{if(active&&!closed)listener()};","const notify=listener;","test/dai.test.js"],
+  ["DAI independent direct error subscription identity","src/ads/dai.js","const notify=error=>listener(error);","const notify=listener;","test/dai.test.js"],
   [
     "DAI cleanup resets SDK polling",
     "src/ads/dai.js",

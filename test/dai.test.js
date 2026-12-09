@@ -85,7 +85,7 @@ function fixture(options={}){
   const factory=(options.dash?createImaDaiShakaSourceFactory:createImaDaiHlsSourceFactory)(api,options.dash?Shaka:Hls,{adUiElement,createRequest:()=>request,onState:value=>states.push(value),onSession:value=>handles.push(value),onError:error=>errors.push(error),...options.factory});
   const controller=new AbortController();
   const open=(signal=controller.signal)=>openVideoSource(source,{video,factories:{dai:factory},signal});
-  return {api,Hls,Shaka,video,media,adUiElement,source,request,factory,open,controller,calls,managers,engines,states,errors,handles,
+  return {api,Hls,Shaka,video,media,documentEvents,adUiElement,source,request,factory,open,controller,calls,managers,engines,states,errors,handles,
     manager:()=>managers.at(-1),engine:()=>engines.at(-1)};
 }
 
@@ -731,4 +731,64 @@ test('direct DAI resource disposal shares terminal completion during reentrant a
       const replacement=await f.factory(context);await replacement.dispose();
     }
   }
+});
+
+
+test('direct DAI resources release all transport subscriptions and reject new subscriptions after disposal',async()=>{
+  for(const dash of [false,true]){
+    const f=fixture({dash,syncLoad:true,syncManifest:true});
+    const owned=await f.factory({source:f.source,video:f.video,signal:f.controller.signal});
+    const {provider}=owned;
+    let states=0,errors=0;
+    const stateListener=()=>{states++},errorListener=()=>{errors++};
+    const first=provider.subscribe(stateListener),second=provider.subscribe(stateListener);
+    const firstError=provider.subscribeErrors(errorListener),secondError=provider.subscribeErrors(errorListener);
+    f.manager().emit('AD_PERIOD_STARTED');
+    f.engine().fail(dash?1:false);
+    assert.deepEqual([states,errors],[2,2]);
+    first();firstError();
+    f.manager().emit('AD_PERIOD_ENDED');f.engine().fail(dash?1:false);
+    assert.deepEqual([states,errors],[3,3]);
+    const old=f.media.saved.find(([name])=>name==='timeupdate')?.[1];
+    assert.equal(typeof old,'function');
+    assert.ok(f.media.count()>0&&f.documentEvents.count()>0);
+    const closing=owned.dispose();
+    assert.throws(()=>provider.subscribe(stateListener),ImaDaiStreamError);
+    assert.throws(()=>provider.subscribeErrors(errorListener),ImaDaiStreamError);
+    await closing;
+    assert.equal(f.media.count(),0);assert.equal(f.documentEvents.count(),0);
+    assert.equal(f.manager().boundary.count(),0);assert.equal(f.engine().boundary.count(),0);
+    for(const [name,fn] of f.media.saved)if(name==='timeupdate')fn();
+    f.manager().emit('AD_PERIOD_STARTED');f.engine().fail(dash?1:false);
+    assert.deepEqual([states,errors],[3,3]);
+    second();second();secondError();first();firstError();
+    assert.equal(f.media.count()+f.documentEvents.count(),0);
+    const replacement=await f.factory({source:f.source,video:f.video,signal:f.controller.signal});
+    await replacement.dispose();
+  }
+});
+
+test('direct DAI disposal attempts remaining observer cleanup after a failed transport unsubscribe',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true});
+  const owned=await f.factory({source:f.source,video:f.video,signal:f.controller.signal});
+  let notices=0;
+  owned.provider.subscribe(()=>{notices++});
+  owned.provider.subscribe(()=>{notices++});
+  const remove=f.video.removeEventListener,failure=Error('native observer cleanup failed');
+  let rejected=false;
+  f.video.removeEventListener=(name,fn)=>{
+    if(!rejected&&name==='timeupdate'){rejected=true;throw failure}
+    remove(name,fn);
+  };
+  await assert.rejects(owned.dispose(),error=>error instanceof VideoSessionCleanupError&&
+    error.errors.some(entry=>String(entry).includes('unsubscription failed')));
+  assert.equal(rejected,true);
+  assert.equal(f.documentEvents.count(),0);
+  assert.equal(f.engine().boundary.count(),0);assert.equal(f.manager().boundary.count(),0);
+  assert.equal(f.calls.filter(x=>x==='engine-destroy').length,1);
+  assert.equal(f.calls.filter(x=>x==='reset').length,1);
+  assert.equal(f.media.count(),1);
+  f.media.emit('timeupdate');
+  assert.equal(notices,0);
+  await assert.rejects(f.factory({source:f.source,video:f.video,signal:f.controller.signal}),/already owns/);
 });

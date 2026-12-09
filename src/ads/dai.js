@@ -104,7 +104,7 @@ function createDaiFactory(api,transport,{
     if(video.paused===false||video.srcObject!=null||video.getAttribute('src')||video.querySelector('source'))throw new TypeError('DAI requires an empty, paused media element');
     if(!transport.supported())throw new Error(dash?'Shaka is not supported for DAI':'HLS.js is required for DAI');
     occupied=true;reservedUi.add(adUiElement);
-    const removers=[],errorListeners=new Set(),stateListeners=new Set();
+    const removers=[],errorListeners=new Set(),stateListeners=new Set(),stateRemovers=new Set();
     let manager,engine,closed=false,settled=false,opened=false,failed=false,issued=false,requested=false;
     let adBreak=false,adPeriod=false,streamId=null,progress=null,skippable=false;
     let phase='requesting',timer=null,resolveOpening,rejectOpening,seekPolicy=null,lastSeekReady=null;
@@ -196,6 +196,7 @@ function createDaiFactory(api,transport,{
         const failures=[],cleanup=fn=>{try{fn()}catch(error){failures.push(error)}};
         cleanup(()=>seekPolicy?.dispose());
         cleanup(()=>finishOpening(new ImaDaiStreamError('DAI session disposed')));
+        for(const remove of [...stateRemovers])cleanup(remove);
         for(const remove of removers.splice(0).reverse())cleanup(remove);
         errorListeners.clear();stateListeners.clear();
         if(controlsOwned)cleanup(()=>video.pause());
@@ -350,12 +351,30 @@ function createDaiFactory(api,transport,{
         ...(seekPolicy?{seek:time=>seekPolicy.request(time)}:{}),
         play(){requireUsable();return controls.play()},
         subscribe(listener){
-          const remove=controls.subscribe(listener);stateListeners.add(listener);
-          return()=>{stateListeners.delete(listener);remove()};
+          if(closed)throw new ImaDaiStreamError('DAI stream is not available');
+          if(typeof listener!=='function')throw new TypeError('Expected a state listener');
+          let active=true;
+          // Independent subscription identity, even when the same callback
+          // is registered twice. Direct factory consumers also own no
+          // transport subscriptions beyond the factory's disposal boundary.
+          const notify=()=>{if(active&&!closed)listener()};
+          const remove=controls.subscribe(notify);
+          const unsubscribe=()=>{
+            if(!active)return;
+            active=false;
+            stateListeners.delete(notify);stateRemovers.delete(unsubscribe);
+            remove();
+          };
+          if(closed){unsubscribe();return unsubscribe}
+          stateListeners.add(notify);stateRemovers.add(unsubscribe);
+          return unsubscribe;
         },
         subscribeErrors(listener){
-          errorListeners.add(listener);
-          return()=>{errorListeners.delete(listener)};
+          if(closed)throw new ImaDaiStreamError('DAI stream is not available');
+          if(typeof listener!=='function')throw new TypeError('Expected an error listener');
+          const notify=error=>listener(error);
+          errorListeners.add(notify);
+          return()=>{errorListeners.delete(notify)};
         },
         setQuality(id){requireContent();return controls.setQuality(id)}
       };
