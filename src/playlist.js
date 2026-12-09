@@ -78,6 +78,12 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
     }
   }
 
+  function snapshotAfterPendingCancellation(){
+    pendingIndex=null;
+    notify();
+    return snapshot();
+  }
+
   function conditionalSourceMatches(job) {
     return job.guardSourceRevision === undefined || (!player.destroyed && !player.sourceLoading &&
       currentSourceRevision === job.guardSourceRevision && player.sourceRevision === job.guardSourceRevision);
@@ -85,6 +91,12 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
 
   async function process(job) {
     try {
+      // Cancellation while waiting in the navigation queue is not an
+      // admitted source operation. Do not disturb the current selection.
+      if(job.signal?.aborted){
+        if(job.reload) throw new PlaylistReloadConflictError();
+        return snapshot();
+      }
       if (!conditionalSourceMatches(job)) {
         if (job.reload) throw new PlaylistReloadConflictError();
         return snapshot();
@@ -101,6 +113,10 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
         pendingIndex = index;
         notify();
         if (destroyed) throw new PlaylistDestroyedError();
+        if(job.signal?.aborted){
+          if(job.reload) throw new PlaylistReloadConflictError();
+          return snapshotAfterPendingCancellation();
+        }
         // A pending-selection observer can synchronously initiate an external load.
         if (!conditionalSourceMatches(job)) {
           if (job.reload) throw new PlaylistReloadConflictError();
@@ -128,6 +144,9 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
         notify();
       }
       if (destroyed) throw new PlaylistDestroyedError();
+      // An accepted load cannot be rolled back, but its follow-up play can
+      // still be suppressed by cancellation.
+      if(job.signal?.aborted)return snapshot();
       if (job.play && (job.guardSourceRevision === undefined ||
         (!player.sourceLoading && currentSourceRevision === player.sourceRevision))) await player.play();
       if (destroyed) throw new PlaylistDestroyedError();
@@ -153,14 +172,16 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
 
   function enqueue(index, direction, options = {}, reload = false) {
     if (destroyed) return Promise.reject(new PlaylistDestroyedError());
-    const { play = false, expectedRevision = reload ? revision : undefined, expectedSourceRevision } = options;
+    const { play = false, expectedRevision = reload ? revision : undefined, expectedSourceRevision, signal } = options;
     if(reload&&(currentIndex===null||pendingIndex!==null||currentSourceRevision!==player.sourceRevision))return Promise.reject(new Error('No current committed playlist source to reload'));
     if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) return Promise.reject(new TypeError('Expected revision must be a nonnegative safe integer'));
     if (expectedSourceRevision !== undefined && (!Number.isSafeInteger(expectedSourceRevision) || expectedSourceRevision < 0)) return Promise.reject(new TypeError('Expected source revision must be a nonnegative safe integer'));
     if (typeof play !== 'boolean') return Promise.reject(new TypeError('Play must be boolean'));
+    if(signal!==undefined&&(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function'||typeof signal.removeEventListener!=='function'))return Promise.reject(new TypeError('Expected an AbortSignal'));
+    if(signal?.aborted)return reload?Promise.reject(new PlaylistReloadConflictError()):Promise.resolve(snapshot());
     if (queue.length >= 32) return Promise.reject(new RangeError('Playlist navigation queue is full'));
     return new Promise((resolve, reject) => {
-      queue.push({ index, direction, play, expectedRevision, reload, expectedSourceRevision:reload?currentSourceRevision:undefined, guardSourceRevision:expectedSourceRevision, resolve, reject });
+      queue.push({ index, direction, play, expectedRevision, reload, expectedSourceRevision:reload?currentSourceRevision:undefined, guardSourceRevision:expectedSourceRevision, signal, resolve, reject });
       pump();
     });
   }

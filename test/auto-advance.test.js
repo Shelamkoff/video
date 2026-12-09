@@ -265,3 +265,21 @@ test('external load from an accepted automatic selection observer is not played 
   assert.notEqual(f.playlist.getState().currentSourceRevision,f.player.sourceRevision);
   f.playlist.destroy();f.player.destroy();
 });
+
+test('removing auto-advance in pending navigation prevents source admission',async()=>{
+  const f=fixture(),off=f.player.use(createAutoAdvancePlugin(f.playlist));
+  f.playlist.subscribe(state=>{if(state.pendingIndex===1)off()});
+  await flush();f.setEnded(true);await flush();
+  assert.deepEqual(f.calls,[]);assert.equal(f.plays(),0);
+  assert.equal(f.playlist.getState().currentIndex,0);assert.equal(f.playlist.getState().pendingIndex,null);
+  f.playlist.destroy();f.player.destroy();
+});
+
+test('removing auto-advance from the accepted-selection observer prevents follow-up play',async()=>{
+  const f=fixture(),off=f.player.use(createAutoAdvancePlugin(f.playlist));
+  f.playlist.subscribe(state=>{if(state.currentIndex===1&&state.pendingIndex===null)off()});
+  await flush();f.setEnded(true);await flush();
+  assert.deepEqual(f.calls,['b']);assert.equal(f.plays(),0);
+  assert.equal(f.playlist.getState().currentIndex,1);
+  f.playlist.destroy();f.player.destroy();
+});

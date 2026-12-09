@@ -47,6 +47,12 @@ const mutants=[
   ["playlist reentrant pending source guard","src/playlist.js","        if (!conditionalSourceMatches(job)) {\n          if (job.reload)","        if (false && !conditionalSourceMatches(job)) {\n          if (job.reload)","test/auto-advance.test.js"],
   ["playlist conditional play ownership","src/playlist.js","if (job.play && (job.guardSourceRevision === undefined ||\n        (!player.sourceLoading && currentSourceRevision === player.sourceRevision)))","if (job.play)","test/auto-advance.test.js"],
   ["ad completion conditional source ownership","src/ads/playlist.js","expectedRevision:before.revision,expectedSourceRevision:sourceRevision,play:false","expectedRevision:before.revision,play:false","test/ad-playlist.test.js"],
+  ["playlist checks queued cancellation","src/playlist.js","      if(job.signal?.aborted){\n        if(job.reload) throw new PlaylistReloadConflictError();","      if(false){\n        if(job.reload) throw new PlaylistReloadConflictError();","test/playlist.test.js"],
+  ["playlist checks cancellation after pending publication","src/playlist.js","        if(job.signal?.aborted){\n          if(job.reload) throw new PlaylistReloadConflictError();","        if(false){\n          if(job.reload) throw new PlaylistReloadConflictError();","test/playlist.test.js"],
+  ["playlist suppresses follow-up play after cancellation","src/playlist.js","      if(job.signal?.aborted)return snapshot();","      if(false)return snapshot();","test/playlist.test.js"],
+  ["auto-advance cancels queued navigation on removal","src/plugins/auto-advance.js","dirty = false; lifetime.abort();","dirty = false;","test/auto-advance.test.js"],
+  ["ad completion forwards cancellation to playlist","src/ads/playlist.js","play:false,signal});","play:false});","test/ad-playlist.test.js"],
+  ["recovery forwards cancellation to queued reload","src/recovery.js","expectedSourceRevision:sourceRevision,play:false,signal})","expectedSourceRevision:sourceRevision,play:false})","test/recovery.test.js"],
   [
     "playlist repeat boundary",
     "src/playlist.js",
@@ -92,8 +98,8 @@ const mutants=[
   [
     "automatic navigation revision guards",
     "src/plugins/auto-advance.js",
-    "await playlist.next({ play, expectedRevision: selection.revision, expectedSourceRevision: observedSource });",
-    "await playlist.next({ play });",
+    "await playlist.next({ play, expectedRevision: selection.revision, expectedSourceRevision: observedSource, signal: lifetime.signal });",
+    "await playlist.next({ play, signal: lifetime.signal });",
     "test/auto-advance.test.js"
   ],
   [

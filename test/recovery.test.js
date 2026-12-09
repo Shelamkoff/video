@@ -639,3 +639,21 @@ test('loss of content mapping detaches readiness work and abort releases all sub
   controller.abort();await aborted;assert.equal(f.count(),0);
   f.player.destroy();
 });
+
+test('cancellation while recovery reload is queued prevents source admission',async()=>{
+  const hold=deferred(),calls=[];
+  const player=createVideoPlayer({
+    getState:()=>({duration:100,currentTime:20,paused:true,ended:false}),subscribe:()=>()=>{},
+    play:()=>hold.promise,pause(){},loadSource(request){calls.push('load:'+request.src)},
+    seek(value){calls.push('seek:'+value)},getTimeline:()=>({buffered:[],seekable:[[0,100]]})
+  });
+  const series=createVideoSeries(player,{id:'show',seasons:[{id:'one',number:1,episodes:[{id:'a',number:1,source:source('a')}]}]});
+  await series.selectEpisode('a');
+  const checkpoint=await capturePlaybackCheckpoint(player),controller=new AbortController();
+  const active=series.selectEpisode('a',{play:true});
+  const pending=recoverVideoPlayback(player,{checkpoint,playlist:series,signal:controller.signal,timeoutMs:1000});
+  controller.abort();hold.resolve();await active;
+  assert.deepEqual(await pending,{status:'cancelled',restoredPosition:null,resumed:false});
+  assert.deepEqual(calls,['load:a']);assert.equal(player.sourceRevision,checkpoint.sourceRevision);
+  series.destroy();player.destroy();
+});

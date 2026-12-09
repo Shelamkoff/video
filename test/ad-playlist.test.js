@@ -234,3 +234,25 @@ test('immediate playlist completion also requires a fresh ended observation',asy
   assert.equal(f.series.getCurrentEpisode().id,'b');
   f.player.destroy();f.series.destroy();
 });
+
+test('abort of a completion during pending playlist publication prevents the next source load',async()=>{
+  const f=fixture(),controller=new AbortController();
+  const complete=createAdPlaylistCompletion(f.player,f.series,()=>f.player.play());
+  f.series.subscribe(state=>{if(state.pendingIndex===1)controller.abort()});
+  f.end();
+  await complete({sourceRevision:0,signal:controller.signal});
+  assert.deepEqual(f.calls,[]);
+  assert.equal(f.series.getCurrentEpisode().id,'a');assert.equal(f.series.getState().pendingIndex,null);
+  assert.equal(f.player.sourceRevision,0);
+  f.player.destroy();f.series.destroy();
+});
+
+test('removing advertising while its navigation is pending prevents source admission',async()=>{
+  const f=fixture(),errors=[];
+  const {ads,off}=setup(f,()=> 'no-fill',{schedule:[],onError:error=>errors.push(error)});
+  f.series.subscribe(state=>{if(state.pendingIndex===1)off()});
+  await ads.play();await flush();f.end();await flush();
+  assert.deepEqual(f.calls,['play']);assert.deepEqual(errors,[]);
+  assert.equal(f.series.getCurrentEpisode().id,'a');assert.equal(f.series.getState().pendingIndex,null);
+  f.player.destroy();f.series.destroy();
+});

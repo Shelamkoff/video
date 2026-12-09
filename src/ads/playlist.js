@@ -24,7 +24,7 @@ export function createAdPlaylistCompletion(player,playlist,play,{beforeNext}={})
     // Even the no-countdown path must not navigate after a replay or seek.
     const state=await player.getState();
     if(!valid()||state.ended!==true||state.loading===true||state.live===true||state.seeking===true)return;
-    const accepted=await playlist.next({expectedRevision:before.revision,expectedSourceRevision:sourceRevision,play:false});
+    const accepted=await playlist.next({expectedRevision:before.revision,expectedSourceRevision:sourceRevision,play:false,signal});
     // A source change performed by this command invalidates the old end signal.
     // Revalidate the accepted selection instead of relying on that signal.
     if(player.destroyed||player.sourceLoading||player.sourceRevision!==sourceRevision+1)return;

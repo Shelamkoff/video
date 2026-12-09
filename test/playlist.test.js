@@ -252,3 +252,43 @@ test('conditional source navigation becomes a no-op after an unrelated external 
   assert.equal(list.getState().currentSourceRevision,player.sourceRevision);
   list.destroy();player.destroy();
 });
+
+test('queued navigation cancellation is checked independently of selection and media revisions',async()=>{
+  const hold=deferred(),{player,items,calls}=fixture(undefined,()=>hold.promise);
+  const list=createVideoPlaylist(player,items,{initialIndex:0});
+  const controller=new AbortController(),before=list.getState();
+  const playing=list.select(0,{play:true});
+  const pending=list.next({expectedRevision:before.revision,expectedSourceRevision:before.currentSourceRevision,signal:controller.signal});
+  controller.abort();
+  hold.resolve();await playing;
+  assert.deepEqual(await pending,before);
+  assert.deepEqual(calls,[]);
+  await list.next({signal:controller.signal});assert.deepEqual(calls,[]);
+  await assert.rejects(list.reload({signal:controller.signal}),{name:'PlaylistReloadConflictError'});
+  for(const signal of [null,1,{}, {aborted:false}])await assert.rejects(list.next({signal}),TypeError);
+  await list.next();assert.deepEqual(calls,['b']);
+  list.destroy();player.destroy();
+});
+
+test('abort during pending publication suppresses admission and clears the pending selection',async()=>{
+  const {player,items,calls}=fixture(),list=createVideoPlaylist(player,items,{initialIndex:0}),controller=new AbortController();
+  const seen=[];list.subscribe(state=>{seen.push([state.currentIndex,state.pendingIndex]);if(state.pendingIndex===1)controller.abort()});
+  const result=await list.next({signal:controller.signal});
+  assert.equal(result.currentIndex,0);assert.equal(result.pendingIndex,null);
+  assert.equal(player.sourceRevision,0);assert.deepEqual(calls,[]);
+  assert.deepEqual(seen,[[0,1],[0,null]]);
+  await list.next();assert.deepEqual(calls,['b']);
+  list.destroy();player.destroy();
+});
+
+test('abort after source admission preserves the accepted selection but prevents follow-up play',async()=>{
+  const hold=deferred();let played=0;
+  const {player,items,calls}=fixture(()=>hold.promise,()=>played++);
+  const list=createVideoPlaylist(player,items,{initialIndex:0}),controller=new AbortController();
+  const pending=list.next({play:true,signal:controller.signal});
+  assert.deepEqual(calls,['b']);controller.abort();hold.resolve();
+  const result=await pending;
+  assert.equal(result.currentIndex,1);assert.equal(result.currentSourceRevision,1);assert.equal(result.pendingIndex,null);
+  assert.equal(played,0);assert.equal(list.getState().current.id,'b');
+  list.destroy();player.destroy();
+});

@@ -9,6 +9,7 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
     id: 'video.auto-advance',
     setup({ player, onCleanup }) {
       let active = true;
+      const lifetime = new AbortController();
       let readToken = null;
       let dirty = false;
       let armed = false;
@@ -20,7 +21,7 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
           try { onError(error); } catch { /* Error observers do not own playback. */ }
         }
       };
-      onCleanup(() => { active = false; readToken = null; dirty = false; });
+      onCleanup(() => { active = false; readToken = null; dirty = false; lifetime.abort(); });
 
       function eligible() {
         return active && !player.destroyed && !player.sourceLoading &&
@@ -66,7 +67,7 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
           armed = false;
           if (!selection.canNext) return;
           advancing = true;
-          try { await playlist.next({ play, expectedRevision: selection.revision, expectedSourceRevision: observedSource }); }
+          try { await playlist.next({ play, expectedRevision: selection.revision, expectedSourceRevision: observedSource, signal: lifetime.signal }); }
           catch (error) { report(error); }
           finally {
             advancing = false;

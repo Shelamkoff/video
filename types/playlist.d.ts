@@ -31,6 +31,8 @@ export interface PlaylistNavigationOptions {
   readonly expectedRevision?: number;
   /** No-op if the adopted media revision is no longer current when navigation is admitted. Reload rejects a conflict. */
   readonly expectedSourceRevision?: number;
+  /** Cancel before source admission or suppress follow-up playback after admission. Does not roll back an accepted load. A queued command checks cancellation when processed; an aborted reload rejects a conflict. */
+  readonly signal?: AbortSignal;
 }
 export interface VideoPlaylist {
   getState(): VideoPlaylistState;

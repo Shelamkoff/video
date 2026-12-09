@@ -238,7 +238,7 @@ export async function recoverVideoPlayback(player,{
       const selection=playlist.getState();
       if(!selection.current||selection.pendingIndex!==null||selection.currentSourceRevision!==sourceRevision)return result('cancelled');
       let accepted;
-      try{accepted=await playlist.reload({expectedRevision:selection.revision,expectedSourceRevision:sourceRevision,play:false})}
+      try{accepted=await playlist.reload({expectedRevision:selection.revision,expectedSourceRevision:sourceRevision,play:false,signal})}
       catch(error){if(error instanceof PlaylistReloadConflictError)return result('cancelled');throw error}
       expected=sourceRevision+1;
       const fresh=playlist.getState();
