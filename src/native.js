@@ -116,14 +116,19 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
         currentTime:null,duration:null,live:null,paused:null,ended:null,seeking:null,
         volume:video.volume,muted:video.muted,playbackRate:video.playbackRate,buffering:null,loading:true
       };
+      // Read each native observation once. In particular, do not repeat
+      // media-backend queries to derive live, buffering or loading flags.
+      const currentTime=video.currentTime,duration=video.duration;
+      const paused=video.paused,ended=video.ended,seeking=video.seeking;
+      const readyState=video.readyState,networkState=video.networkState;
       return {
-        currentTime:Number.isFinite(video.currentTime)?video.currentTime:null,
-        duration:Number.isNaN(video.duration)?null:video.duration,
-        live:video.duration===Infinity?true:Number.isFinite(video.duration)&&video.duration>0?false:null,
-        paused:video.paused,ended:video.ended,seeking:video.seeking,
+        currentTime:Number.isFinite(currentTime)?currentTime:null,
+        duration:Number.isNaN(duration)?null:duration,
+        live:duration===Infinity?true:Number.isFinite(duration)&&duration>0?false:null,
+        paused,ended,seeking,
         volume:video.volume,muted:video.muted,playbackRate:video.playbackRate,
-        buffering:typeof video.readyState==="number"?!video.paused&&!video.ended&&video.readyState<3:null,
-        loading:typeof video.networkState==="number"?video.networkState===2&&video.readyState===0:null
+        buffering:typeof readyState==="number"?!paused&&!ended&&readyState<3:null,
+        loading:typeof networkState==="number"?networkState===2&&readyState===0:null
       };
     },
     subscribeErrors(listener){return subscribeNativePlaybackErrors(video,listener)},

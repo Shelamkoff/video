@@ -7,6 +7,12 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["native position preserves its finite sample","src/native.js","currentTime:Number.isFinite(currentTime)?currentTime:null,","currentTime:Number.isFinite(currentTime)?video.currentTime:null,","test/native-state-snapshots.test.js"],
+  ["native duration preserves its validated sample","src/native.js","duration:Number.isNaN(duration)?null:duration,","duration:Number.isNaN(duration)?null:video.duration,","test/native-state-snapshots.test.js"],
+  ["native live classification uses the observed duration","src/native.js","live:duration===Infinity?true:Number.isFinite(duration)&&duration>0?false:null,","live:video.duration===Infinity?true:Number.isFinite(video.duration)&&video.duration>0?false:null,","test/native-state-snapshots.test.js"],
+  ["native buffering uses observed paused and ended flags","src/native.js","buffering:typeof readyState===\"number\"?!paused&&!ended&&readyState<3:null,","buffering:typeof readyState===\"number\"?!video.paused&&!video.ended&&readyState<3:null,","test/native-state-snapshots.test.js"],
+  ["native buffering uses observed readiness","src/native.js","!paused&&!ended&&readyState<3:null,","!paused&&!ended&&video.readyState<3:null,","test/native-state-snapshots.test.js"],
+  ["native loading uses observed network state and readiness","src/native.js","loading:typeof networkState===\"number\"?networkState===2&&readyState===0:null","loading:typeof networkState===\"number\"?video.networkState===2&&video.readyState===0:null","test/native-state-snapshots.test.js"],
   ["session observes fatal prepared errors before activation","src/session.js","          if(!entry.session.player.destroyed)observeCandidateErrors(entry);\n          requireCandidate();","          requireCandidate();","test/prepared-activation-errors.test.js"],
   ["session retains one prepared error observer through adoption","src/session.js","        if(errorOwner===candidate)return;","        if(false)return;","test/prepared-activation-errors.test.js"],
   ["session discards failed speculative error before cold fallback","src/session.js","const failed=entry;entry=null;registrationFailure=null;","const failed=entry;entry=null;","test/prepared-activation-errors.test.js"],
