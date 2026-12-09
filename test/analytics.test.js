@@ -57,15 +57,26 @@ test('long and backward clock gaps do not inflate time, and reinstall excludes t
 test('source switch resets counters and drops an outstanding read from the previous source',async()=>{
   const f=fixture();f.player.use(f.analytics.plugin);await flush();
   f.update(100,{paused:false});await flush();
-  const wait=deferred();f.reader(()=>wait.promise);
+  const wait=deferred();let oldReads=0;
+  f.reader(()=>{oldReads++;return wait.promise});
+  assert.equal(oldReads,1);
   f.error(true);
+  // Hold only the observation of the previous source. Every later provider
+  // read must observe the currently selected source, regardless of microtasks.
+  f.reader(null);
   await f.player.loadSource({kind:'custom',src:'next'});
-  f.reader(null);wait.resolve({paused:false,currentTime:99,buffering:true});
+  await flush();
+  assert.equal(f.analytics.getMetrics().sourceRevision,1);
+  assert.equal(f.analytics.getMetrics().lastPosition,0);
+  const publications=f.snapshots.length;
+  wait.resolve({paused:false,currentTime:99,buffering:true});
   await flush();
   const metrics=f.analytics.getMetrics();
   assert.equal(metrics.sourceRevision,1);assert.equal(metrics.fatalErrors,0);
   assert.equal(metrics.lastPosition,0);assert.equal(metrics.bufferingEpisodes,0);
   assert.equal(metrics.phase,'paused');
+  assert.equal(f.snapshots.length,publications);
+  assert.equal(oldReads,1);
   f.player.destroy();
 });
 test('error severity is counted and pending reads cannot publish after removal',async()=>{
