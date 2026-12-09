@@ -215,6 +215,8 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
   function observe(){
     if(!installed||disposed)return;
     syncRevision();
+    // Revision publication can synchronously remove the plugin or destroy playback.
+    if(!installed||disposed||player.destroyed)return;
     dirty=true;
     if(operation)return;
     if(readToken)return;
