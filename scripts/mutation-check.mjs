@@ -42,6 +42,7 @@ const mutants=[
     "if (false && job.expectedRevision !== undefined && job.expectedRevision !== revision) {",
     "test/playlist.test.js"
   ],
+  ["auto-advance waits for a settled end observation","src/plugins/auto-advance.js","if (state.ended !== true || state.seeking === true || !armed) return;","if (state.ended !== true || !armed) return;","test/auto-advance.test.js"],
   ["auto-advance source ownership","src/plugins/auto-advance.js","selection.currentIndex !== null && selection.pendingIndex === null &&\n          selection.currentSourceRevision === player.sourceRevision","selection.currentIndex !== null && selection.pendingIndex === null","test/auto-advance.test.js"],
   ["playlist conditional media revision","src/playlist.js","      if (!conditionalSourceMatches(job)) {\n        if (job.reload) throw new PlaylistReloadConflictError();","      if (false && !conditionalSourceMatches(job)) {\n        if (job.reload) throw new PlaylistReloadConflictError();","test/playlist.test.js"],
   ["playlist reentrant pending source guard","src/playlist.js","        if (!conditionalSourceMatches(job)) {\n          if (job.reload)","        if (false && !conditionalSourceMatches(job)) {\n          if (job.reload)","test/auto-advance.test.js"],

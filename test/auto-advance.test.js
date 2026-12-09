@@ -283,3 +283,26 @@ test('removing auto-advance from the accepted-selection observer prevents follow
   assert.equal(f.playlist.getState().currentIndex,1);
   f.playlist.destroy();f.player.destroy();
 });
+
+test('an armed episode cannot advance on an ended observation while seeking',async()=>{
+  const f=fixture(),off=f.player.use(createAutoAdvancePlugin(f.playlist));
+  f.reader(()=>({ended:false,paused:false,seeking:false,live:false,loading:false}));
+  await flush();
+  const before=f.playlist.getState();
+  f.reader(()=>({ended:true,paused:true,seeking:true,live:false,loading:false}));
+  f.emit();f.emit();await flush();
+  assert.deepEqual(f.calls,[]);
+  assert.equal(f.plays(),0);
+  assert.equal(f.player.sourceRevision,0);
+  assert.deepEqual(f.playlist.getState(),before);
+  // A transient end during a seek must not consume the armed transition.
+  f.reader(()=>({ended:true,paused:true,seeking:false,live:false,loading:false}));
+  await flush();
+  assert.deepEqual(f.calls,['b']);
+  assert.equal(f.plays(),1);
+  assert.equal(f.playlist.getState().currentIndex,1);
+  assert.equal(f.player.sourceRevision,1);
+  f.emit();await flush();
+  assert.deepEqual(f.calls,['b']);
+  off();f.playlist.destroy();f.player.destroy();
+});

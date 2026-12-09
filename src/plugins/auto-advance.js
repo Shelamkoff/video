@@ -63,7 +63,7 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
             armed = true;
             return;
           }
-          if (state.ended !== true || !armed) return;
+          if (state.ended !== true || state.seeking === true || !armed) return;
           armed = false;
           if (!selection.canNext) return;
           advancing = true;
