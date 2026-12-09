@@ -40,7 +40,7 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
             try{clean()}catch(cleanup){failures.push(cleanup)}
           }
         }
-        if(failures.length){reject(new AggregateError(error===undefined?failures:[error,...failures],'Linear advertisement cleanup failed'));return}
+        if(failures.length){reject(new AggregateError(outcome==='error'?[error,...failures]:failures,'Linear advertisement cleanup failed'));return}
         if(outcome==='error')reject(error);
         else resolve(outcome);
       };
