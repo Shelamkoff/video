@@ -213,7 +213,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
       throw error;
     }
   };
-  const subscribeOwned=(register,listener,localListeners=null)=>{
+  const subscribeOwned=(register,listener,localListeners=null,normalize=null)=>{
     assertActive();
     if(typeof listener!=="function")throw new TypeError("Listener must be a function");
     let active=true;
@@ -221,6 +221,10 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     const notify=(...args)=>{
       if(!active||destroyed)return;
       try{
+        if(normalize){
+          args=[normalize(args[0])];
+          if(!active||destroyed)return;
+        }
         const result=listener(...args);
         if(result&&typeof result.then==="function")Promise.resolve(result).catch(reportListenerError);
       }catch(error){reportListenerError(error)}
@@ -329,7 +333,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
       assertActive();
       if(typeof provider.subscribeErrors!=="function")throw new UnsupportedOperationError("subscribeErrors");
       if(typeof listener!=="function")throw new TypeError("Listener must be a function");
-      return subscribeOwned(notify=>provider.subscribeErrors(notify),error=>listener(normalizePlaybackError(error)));
+      return subscribeOwned(notify=>provider.subscribeErrors(notify),listener,null,normalizePlaybackError);
     },
     use(plugin){
       assertActive();
