@@ -685,6 +685,8 @@ const mutants=[
     "if(manager)return;",
     "test/ima-ads.test.js"
   ],
+  ["linear ad end requires current resource identity","src/ads/linear.js","task.requested&&video.currentSrc===video.src&&video.readyState>=1&&video.ended===true","task.requested&&video.readyState>=1&&video.ended===true","test/linear-ads.test.js"],
+  ["linear ad end requires replacement metadata","src/ads/linear.js","task.requested&&video.currentSrc===video.src&&video.readyState>=1&&video.ended===true","task.requested&&video.currentSrc===video.src&&video.ended===true","test/linear-ads.test.js"],
   [
     "linear ad media ownership",
     "src/ads/linear.js",

@@ -50,7 +50,11 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
       };
       try{
         aborted(signal);
-        listen(video,'ended',()=>{if(task.requested&&video.ended===true)finish('completed')});
+        // A src assignment can precede the native resource transition.
+        // Do not complete this clip from an earlier resource's ended state.
+        listen(video,'ended',()=>{
+          if(task.requested&&video.currentSrc===video.src&&video.readyState>=1&&video.ended===true)finish('completed');
+        });
         listen(video,'error',()=>{if(task.requested&&video.error)finish('error',new Error(video.error.message||'Advertisement playback failed'))});
         listen(signal,'abort',()=>finish('error',signal.reason??new Error('Advertising aborted')));
         aborted(signal);

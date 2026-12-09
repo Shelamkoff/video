@@ -90,3 +90,40 @@ test('media error, autoplay rejection and failed cleanup never leave the ad elem
   const other=createLinearAdProvider(f.video,{resolveAds:()=>[]});
   assert.equal(await other.playBreak(request().context),'no-fill');
 });
+
+
+test('direct ad pod ignores ended observations from an obsolete or not yet ready resource',async()=>{
+  const f=media(),r=request(),p=createLinearAdProvider(f.video,{resolveAds:()=>[{src:'/first.mp4'},{src:'/second.mp4'}]});
+  const running=p.playBreak(r.context);
+  let settled=false;
+  void running.then(()=>{settled=true},()=>{settled=true});
+  await flush();
+  f.video.ended=true;f.video.emit('ended');
+  await flush();
+  assert.equal(f.video.src,'/second.mp4');
+  // Model the media transition boundary: src has changed, but currentSrc
+  // and the observed ended state still belong to the previous resource.
+  f.video.currentSrc='/first.mp4';f.video.readyState=4;f.video.ended=true;
+  f.video.emit('ended');await flush();
+  assert.equal(settled,false);
+  assert.equal(f.video.src,'/second.mp4');
+  // Identity alone does not establish that the replacement has metadata.
+  f.video.currentSrc='/second.mp4';f.video.readyState=0;
+  f.video.emit('ended');await flush();
+  assert.equal(settled,false);
+  assert.equal(f.video.src,'/second.mp4');
+  f.video.readyState=4;f.video.ended=true;f.video.emit('ended');
+  assert.equal(await running,'completed');
+  assert.equal(r.starts(),1);assert.equal(f.listenerCount(),0);
+  assert.deepEqual(f.calls,['src:/first.mp4','play','pause','remove','load','src:/second.mp4','play','pause','remove','load']);
+});
+
+test('direct ad provider still settles a terminal load error before resource metadata',async()=>{
+  const f=media(),r=request(),p=createLinearAdProvider(f.video,{resolveAds:()=>[{src:'/missing.mp4'}]});
+  const running=p.playBreak(r.context),failed=assert.rejects(running,/Source unavailable/);
+  await flush();
+  f.video.currentSrc='';f.video.readyState=0;f.video.error={message:'Source unavailable'};
+  f.video.emit('error');await failed;
+  assert.equal(f.listenerCount(),0);assert.equal(f.video.src,'');
+  assert.deepEqual(f.calls,['src:/missing.mp4','play','pause','remove','load']);
+});
