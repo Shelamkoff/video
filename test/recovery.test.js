@@ -701,3 +701,71 @@ test('an ad admitted by a pending-reload subscriber prevents recovery from takin
     hold.resolve();assert.equal(await manual,'completed');
   }finally{hold.resolve();off();f.player.destroy();f.series.destroy()}
 });
+
+test('explicit recovery reserves before invoking a reentrant host admission policy',async()=>{
+  const f=playbackFixture();
+  await f.series.selectEpisode('a');f.update({currentTime:20});
+  const checkpoint=await capturePlaybackCheckpoint(f.player);
+  let nested;
+  const result=await recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,timeoutMs:1000,blocked(){
+    if(!nested)nested=recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,timeoutMs:1000}).then(
+      value=>({value}),error=>({error}));
+    return true;
+  }});
+  assert.deepEqual(result,{status:'cancelled',restoredPosition:null,resumed:false});
+  assert.match((await nested).error?.message??'',/already in progress/);
+  assert.deepEqual(f.calls,['load:a']);assert.equal(f.player.sourceRevision,checkpoint.sourceRevision);
+  assert.equal((await recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,timeoutMs:1000})).status,'recovered');
+  assert.deepEqual(f.calls,['load:a','load:a','seek:20']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('automatic recovery refuses a checkpoint invalidated by a classifier replacing content metadata',async()=>{
+  const f=mappedFixture(),checkpoints=[],results=[];
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:2,coordinates:f.coordinates,
+    shouldRecover(error,checkpoint){
+      checkpoints.push(checkpoint);
+      if(checkpoints.length===1){f.bind(0,20);f.update({currentTime:40})}
+      return true;
+    },onResult:result=>results.push(result)});
+  f.player.use(recovery.plugin);
+  await f.series.selectEpisode('a');f.bind(0,10);f.update({currentTime:40,live:false});await flush();
+  f.fail();await flush();
+  assert.equal(checkpoints[0].position,30);
+  assert.equal(recovery.getState().attempts,0);assert.equal(recovery.getState().busy,false);
+  assert.deepEqual(f.calls,['load:a']);assert.deepEqual(results,[]);
+  f.fail();await flush();
+  assert.equal(checkpoints[1].position,20);
+  assert.equal(recovery.getState().attempts,1);
+  f.bind(0,20);f.update({currentTime:21,live:false});await flush();
+  assert.deepEqual(results,[{status:'recovered',restoredPosition:20,resumed:false}]);
+  assert.deepEqual(f.calls,['load:a','load:a','seek:40']);
+  f.player.destroy();f.series.destroy();
+});
+
+test('automatic recovery rechecks the admitted mapping after its busy notification',async()=>{
+  const f=mappedFixture(),results=[],checkpoints=[];
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:2,coordinates:f.coordinates,
+    shouldRecover(error,checkpoint){checkpoints.push(checkpoint);return true},onResult:result=>results.push(result)});
+  f.player.use(recovery.plugin);await f.series.selectEpisode('a');f.bind(0,10);f.update({currentTime:40,live:false});await flush();
+  const off=recovery.subscribe(state=>{if(state.busy){off();f.bind(0,20);f.update({currentTime:40})}});
+  f.fail();await flush();
+  assert.equal(checkpoints[0].position,30);
+  assert.equal(recovery.getState().busy,false);
+  assert.deepEqual(results,[{status:'cancelled',restoredPosition:null,resumed:false}]);
+  assert.deepEqual(f.calls,['load:a']);assert.equal(f.player.sourceRevision,1);
+  f.player.destroy();f.series.destroy();
+});
+
+test('automatic recovery refuses replacement coordinates introduced by a pending-reload subscriber',async()=>{
+  const f=mappedFixture(),results=[];
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:1,coordinates:f.coordinates,
+    shouldRecover:()=>true,onResult:result=>results.push(result)});
+  f.player.use(recovery.plugin);await f.series.selectEpisode('a');f.bind(0,10);f.update({currentTime:40,live:false});await flush();
+  const off=f.series.subscribe(state=>{if(state.pendingIndex===0){off();f.bind(0,20);f.update({currentTime:40})}});
+  f.fail();await flush();
+  assert.deepEqual(f.calls,['load:a']);
+  assert.equal(f.player.sourceRevision,1);assert.equal(f.series.getState().pendingIndex,null);
+  assert.deepEqual(results,[{status:'cancelled',restoredPosition:null,resumed:false}]);
+  f.player.destroy();f.series.destroy();
+});

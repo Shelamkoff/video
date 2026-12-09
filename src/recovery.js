@@ -228,12 +228,16 @@ export async function recoverVideoPlayback(player,{
   const {sourceRevision,contentRevision,position,resume:shouldResume}=checkpoint;
   let restored=null,resumed=false;
   const result=status=>Object.freeze({status,restoredPosition:restored,resumed});
-  const current=revision=>!player.destroyed&&!signal?.aborted&&!blocked()&&!player.sourceLoading&&!player.destroyed&&!signal?.aborted&&player.sourceRevision===revision&&player.contentRevision===contentRevision;
-  if(!current(sourceRevision))return result('cancelled');
+  const alive=revision=>!player.destroyed&&!signal?.aborted&&!player.sourceLoading&&player.sourceRevision===revision&&player.contentRevision===contentRevision;
+  const current=revision=>alive(revision)&&!blocked()&&alive(revision);
+  if(!alive(sourceRevision))return result('cancelled');
   if(recoveringPlayers.has(player))throw new Error('Playback recovery is already in progress');
   recoveringPlayers.add(player);
   let expected=sourceRevision;
   try{
+    // Reserve before consulting application code: blocked() may synchronously
+    // invoke another recovery, dispose the player or replace the source.
+    if(!current(sourceRevision))return result('cancelled');
     if(playlist){
       const selection=playlist.getState();
       if(!selection.current||selection.pendingIndex!==null||selection.currentSourceRevision!==sourceRevision)return result('cancelled');
@@ -367,18 +371,20 @@ export function createPlaybackRecovery(player,{
     if(!active)return;
     sync();
     if(job||classifying||attempts>=maxRecoveries||!checkpoint||player.sourceLoading)return;
-    const saved=checkpoint;
-    if(saved.sourceRevision!==player.sourceRevision||saved.contentRevision!==player.contentRevision)return;
-    let permitted;
+    const saved=checkpoint,savedMapping=checkpointMapping;
+    const same=()=>active&&!job&&!player.destroyed&&!player.sourceLoading&&
+      saved.sourceRevision===player.sourceRevision&&saved.contentRevision===player.contentRevision;
+    const sameCheckpoint=()=>same()&&checkpoint===saved&&checkpointMapping===savedMapping;
+    const valid=()=>sameCheckpoint()&&!blocked()&&sameCheckpoint()&&
+      (coordinates===undefined||resolveContentCoordinates(player,coordinates)===savedMapping)&&sameCheckpoint();
     classifying=true;
     try{
-      if(blocked()||coordinates!==undefined&&resolveContentCoordinates(player,coordinates)!==checkpointMapping)return;
-      // The classifier is synchronous and must explicitly authorize the error.
-      permitted=shouldRecover(error,saved);
+      if(!valid())return;
+      // A replacement mapping or invalidated checkpoint cannot authorize
+      // recovery of the earlier observation, even within the same revision.
+      const permitted=shouldRecover(error,saved);
       if(typeof permitted!=='boolean')throw new TypeError('Recovery classifier must return a boolean');
-      if(!permitted||!active||player.sourceRevision!==saved.sourceRevision||job||blocked()||
-        coordinates!==undefined&&resolveContentCoordinates(player,coordinates)!==checkpointMapping||
-        !active||player.sourceRevision!==saved.sourceRevision)return;
+      if(!permitted||!valid())return;
     }catch(error){report(error);return}
     finally{classifying=false}
     const controller=new AbortController(),operation={checkpoint:saved,controller};
@@ -386,8 +392,12 @@ export function createPlaybackRecovery(player,{
     notify();
     void (async()=>{
       try{
+        // Keep the original mapping authoritative until the reload is
+        // admitted. A replacement after admission belongs to the new stream.
+        const admissionBlocked=()=>blocked()||(coordinates!==undefined&&
+          player.sourceRevision===saved.sourceRevision&&resolveContentCoordinates(player,coordinates)!==savedMapping);
         const result=await recoverVideoPlayback(player,{
-          checkpoint:saved,playlist,timeoutMs,signal:controller.signal,blocked,resume,coordinates
+          checkpoint:saved,playlist,timeoutMs,signal:controller.signal,blocked:admissionBlocked,resume,coordinates
         });
         if(active&&job===operation&&player.contentRevision===saved.contentRevision){
           lastOutcome=result.status;call(onResult,result);
