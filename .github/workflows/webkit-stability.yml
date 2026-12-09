@@ -7,6 +7,8 @@ on:
       - '.github/workflows/webkit-stability.yml'
       - 'src/chapters.js'
       - 'browser/player.spec.mjs'
+      - 'browser/native-chapter-baseline.*'
+      - 'playwright.config.mjs'
       - 'scripts/browser-fixture.mjs'
 permissions:
   contents: read
@@ -27,7 +29,7 @@ jobs:
         run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native HTTP clips expose positive metadata duration|native provider changes progressive sources repeatedly'
       - name: Repeat actual HTTP WebVTT chapter loading and rendering
         if: always()
-        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native concurrent HTTP video and WebVTT expose positive duration|native WebVTT chapter track loads automatically'
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native concurrent HTTP video and WebVTT expose positive duration|native WebVTT chapter track loads automatically|native matching layout and hidden preview surfaces preserve HTTP chapter video metadata'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -290,12 +290,17 @@ test('native WebVTT chapter track loads automatically and explicit metadata over
     const {createNativeProvider}=await import('/src/native.js');
     const {mountVideoView}=await import('/src/view.js');
     const root=document.createElement('div'),video=document.createElement('video');root.id='native-chapters-test';
+    const track=document.createElement('track'),observations=[];
+    const record=event=>observations.push({event:event.type,duration:String(video.duration),readyState:video.readyState,
+      networkState:video.networkState,trackReady:track.readyState});
+    for(const name of ['loadstart','emptied','durationchange','loadedmetadata','loadeddata','canplay','error','suspend'])video.addEventListener(name,record);
+    for(const name of ['load','error'])track.addEventListener(name,record);
     video.src=document.querySelector('#media').src;
-    const track=document.createElement('track');track.kind='chapters';track.srclang='en';track.src='/.test-media/native-chapters.vtt';
+    track.kind='chapters';track.srclang='en';track.src='/.test-media/native-chapters.vtt';
     video.append(track);root.append(video);document.querySelector('.demo').append(root);
     const player=createVideoPlayer(createNativeProvider(video));
     const view=mountVideoView(root,player,{video,chapterLanguage:'en'});
-    window.nativeChapterTest={view,player,track,video,root};
+    window.nativeChapterTest={view,player,track,video,root,observations};
   });
   const root=page.locator('#native-chapters-test');
   try{
@@ -314,8 +319,10 @@ test('native WebVTT chapter track loads automatically and explicit metadata over
     expect(await page.evaluate(()=>window.nativeChapterTest.track.track.mode)).toBe('disabled');
   }catch(error){
     const evidence=await page.evaluate(()=>{
-      const {video,track,root}=window.nativeChapterTest;
-      return {duration:String(video.duration),videoReady:video.readyState,networkState:video.networkState,
+      const {video,track,root,observations}=window.nativeChapterTest;
+      return {observations,src:video.currentSrc,
+        seekable:Array.from({length:video.seekable.length},(_,i)=>[video.seekable.start(i),video.seekable.end(i)]),
+        duration:String(video.duration),videoReady:video.readyState,networkState:video.networkState,
         mediaError:video.error?.code??null,trackReady:track.readyState,mode:track.track.mode,
         cues:Array.from(track.track.cues??[],cue=>({start:cue.startTime,end:cue.endTime,text:cue.text})),
         markers:root.querySelectorAll('.vp-markers span').length,seekDisabled:root.querySelector('[data-vp=seek]')?.disabled??null};
