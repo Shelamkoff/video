@@ -1222,7 +1222,7 @@ const mutants=[
     "DAI fatal transport errors terminate sessions",
     "src/ads/dai.js",
     "if(error.fatal===true){",
-    "if(false){",
+    "if(error.fatal===true&&!opened){",
     "test/dai.test.js"
   ],
   [

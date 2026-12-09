@@ -1,6 +1,7 @@
 import type {VideoPlayer,VideoPlugin} from './index.js';
 import type {VideoPlaylist,VideoPlaylistState} from './playlist.js';
 import type {VideoResumeStorage} from './resume.js';
+import type {VideoContentCoordinatesResolver} from './content-time.js';
 
 export interface WatchHistoryRecord {
   readonly itemId:string;
@@ -18,6 +19,8 @@ export interface VideoHistoryOptions {
   readonly now?:()=>number;
   /** A synchronous host gate, e.g. while advertisements own playback. */
   readonly blocked?:()=>boolean;
+  /** Optional source-bound content coordinates; null suppresses observations and restore. */
+  readonly coordinates?:VideoContentCoordinatesResolver;
   readonly onChange?:(record:WatchHistoryRecord|null,itemId:string)=>void|Promise<void>;
   readonly onError?:(error:unknown)=>void|Promise<void>;
 }

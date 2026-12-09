@@ -40,3 +40,17 @@ export function createStitchedAdObserver(player:VideoPlayer,timeline:StitchedTim
   readonly onChange?:(state:StitchedObserverState)=>void|Promise<void>;
   readonly onError?:(error:unknown)=>void|Promise<void>;
 }):StitchedAdObserver;
+
+
+import type {VideoContentCoordinates} from '../content-time.js';
+export interface StitchedSeekContext {
+  readonly sourceRevision:number;
+  readonly from:number;
+  readonly to:number;
+  readonly contentTime:number;
+  readonly crossedBreaks:readonly StitchedAdBreak[];
+}
+/** Default policy denies forward seeks crossing any inserted ad; explicit host policy may delegate to the ad service. */
+export function createStitchedContentCoordinates(player:VideoPlayer,timeline:StitchedTimeline,options?:{
+  readonly authorizeSeek?:(context:StitchedSeekContext)=>boolean;
+}):VideoContentCoordinates;

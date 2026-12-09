@@ -1,3 +1,5 @@
+import {resolveContentCoordinates,projectContentState,planContentSeek} from './content-time.js';
+
 function identifier(value,name){
   if(typeof value!=='string'||!value.trim())throw new TypeError(name+' must be nonempty');
   return value;
@@ -8,12 +10,12 @@ function validRecord(value){
     Number.isSafeInteger(value.updatedAt)&&value.updatedAt>=0;
 }
 function usable(state){
-  return state.live!==true&&state.loading!==true&&state.seeking!==true&&Number.isFinite(state.duration)&&state.duration>0;
+  return !!state&&state.live!==true&&state.loading!==true&&state.seeking!==true&&Number.isFinite(state.duration)&&state.duration>0;
 }
 
 /** Local, explicitly namespaced watch history for an immutable playlist. */
 export function createVideoHistory(player,playlist,{
-  key,storage,intervalSeconds=5,now=()=>Date.now(),blocked=()=>false,
+  key,storage,intervalSeconds=5,now=()=>Date.now(),blocked=()=>false,coordinates,
   onChange=()=>{},onError=error=>console.error(error)
 }={}){
   if(!player?.capabilities?.seek||!playlist||typeof playlist.getState!=='function'||typeof playlist.subscribe!=='function')throw new TypeError('History requires a seek-capable player and playlist');
@@ -21,6 +23,7 @@ export function createVideoHistory(player,playlist,{
   for(const name of ['getItem','setItem','removeItem'])if(typeof storage?.[name]!=='function')throw new TypeError('History storage must implement '+name+'()');
   if(!Number.isFinite(intervalSeconds)||intervalSeconds<=0)throw new RangeError('History interval must be positive and finite');
   if([now,blocked,onChange,onError].some(fn=>typeof fn!=='function'))throw new TypeError('Expected history callbacks');
+  if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   const items=playlist.getState().items,ids=new Set(items.map(item=>item.id));
   const storageKey=itemId=>'video.history.v1:'+JSON.stringify([key,itemId]);
   let active=false,disposed=false,sequence=0,lastWrite=0,restoreSequence=0;
@@ -42,10 +45,12 @@ export function createVideoHistory(player,playlist,{
     if(!active||disposed||player.destroyed||player.sourceLoading||blocked())return null;
     const selection=playlist.getState();
     if(selection.pendingIndex!==null||!selection.current||selection.currentSourceRevision!==player.sourceRevision)return null;
-    return {itemId:selection.current.id,revision:selection.revision,sourceRevision:player.sourceRevision};
+    const mapping=resolveContentCoordinates(player,coordinates);
+    if(mapping===null||player.sourceLoading||player.destroyed||selection.currentSourceRevision!==player.sourceRevision)return null;
+    return {itemId:selection.current.id,revision:selection.revision,sourceRevision:player.sourceRevision,mapping};
   }
   function same(a,b){
-    return !!a&&!!b&&a.itemId===b.itemId&&a.revision===b.revision&&a.sourceRevision===b.sourceRevision;
+    return !!a&&!!b&&a.itemId===b.itemId&&a.revision===b.revision&&a.sourceRevision===b.sourceRevision&&a.mapping===b.mapping;
   }
   function current(binding){return same(binding,capture())}
   function persist(binding,state,ticket){
@@ -60,7 +65,7 @@ export function createVideoHistory(player,playlist,{
     const record=Object.freeze({itemId:binding.itemId,position,duration:state.duration,completed,updatedAt});
     // Storage and clock are synchronous trusted application boundaries.
     if(!current(binding)||ticket<=lastWrite)return null;
-    if(old&&old.position===position&&old.duration===state.duration&&old.completed===completed)return old;
+    if(old&&old.position===position&&old.duration===state.duration&&old.completed===completed){lastWrite=ticket;return old}
     storage.setItem(storageKey(binding.itemId),JSON.stringify({position,duration:state.duration,completed,updatedAt}));
     lastWrite=ticket;
     changed(binding.itemId,record);
@@ -69,7 +74,7 @@ export function createVideoHistory(player,playlist,{
   async function save(){
     const binding=capture();
     if(!binding)return null;
-    const ticket=++sequence,state=await player.getState();
+    const ticket=++sequence,state=projectContentState(await player.getState(),binding.mapping);
     return persist(binding,state,ticket);
   }
   async function restore(){
@@ -79,8 +84,15 @@ export function createVideoHistory(player,playlist,{
     const valid=()=>current(binding)&&ticket===restoreSequence&&write===lastWrite;
     const record=get(binding.itemId);
     if(!record||record.completed)return null;
-    const state=await player.getState();
+    const state=projectContentState(await player.getState(),binding.mapping);
     if(!valid()||!usable(state)||state.paused!==true||state.ended===true||record.position>=state.duration)return null;
+    if(binding.mapping!==undefined){
+      const target=await planContentSeek(player,binding.mapping,record.position,valid,
+        fresh=>usable(fresh)&&fresh.paused===true&&fresh.ended!==true&&record.position<fresh.duration);
+      if(target===null||!valid())return null;
+      await player.seek(target);
+      return valid()?record.position:null;
+    }
     if(player.capabilities.timeline){
       const timeline=await player.getTimeline();
       if(!valid()||!timeline.seekable.some(([start,end])=>record.position>=start&&record.position<end))return null;
@@ -113,7 +125,7 @@ export function createVideoHistory(player,playlist,{
     const valid=()=>active&&token===read&&current(binding);
     void (async()=>{
       try{
-        const state=await player.getState();
+        const state=projectContentState(await player.getState(),binding.mapping);
         if(!valid()||!usable(state))return;
         if(!previous)previous={armed:false,paused:null,position:null};
         if(state.ended===false&&state.paused===false)previous.armed=true;

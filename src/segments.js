@@ -1,3 +1,5 @@
+import {resolveContentCoordinates,projectContentState,planContentSeek} from './content-time.js';
+
 /** Immutable, sorted, half-open finite media intervals. */
 export function createVideoSegments(input=[]){
   if(!Array.isArray(input))throw new TypeError('Expected video segments');
@@ -26,24 +28,32 @@ export function createVideoSegments(input=[]){
 }
 
 /** One source revision; no automatic skipping or source navigation. */
-export function createSegmentSkip(player,index,{blocked=()=>false}={}){
+export function createSegmentSkip(player,index,{blocked=()=>false,coordinates}={}){
   if(!player?.capabilities?.seek)throw new TypeError('Segment skipping requires a seek-capable player');
   if(!index||!Array.isArray(index.items)||typeof blocked!=='function')throw new TypeError('Expected a segment index and synchronous host gate');
+  if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   const segments=createVideoSegments(index.items),revision=player.sourceRevision;
   let disposed=false,busy=false;
   const current=()=>!disposed&&!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision&&!blocked();
   function candidate(state){
-    if(state.live===true||state.loading===true||state.ended===true||state.seeking===true||
+    if(!state||state.live===true||state.loading===true||state.ended===true||state.seeking===true||
       !Number.isFinite(state.currentTime)||!Number.isFinite(state.duration)||state.duration<=0)return null;
     const segment=segments.at(state.currentTime);
     return segment&&segment.end<=state.duration?segment:null;
   }
   async function read(){
     if(!current())return null;
-    const state=await player.getState();
-    if(!current())return null;
+    const mapping=resolveContentCoordinates(player,coordinates);
+    const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping;
+    if(mapping===null)return null;
+    const state=projectContentState(await player.getState(),mapping);
+    if(!valid())return null;
     const segment=candidate(state);
     if(!segment)return null;
+    if(mapping!==undefined){
+      const target=await planContentSeek(player,mapping,segment.end,valid,fresh=>candidate(fresh)?.id===segment.id,true);
+      return target===null||!valid()?null:{segment,target,valid};
+    }
     if(player.capabilities.timeline){
       const timeline=await player.getTimeline();
       if(!current())return null;
@@ -53,19 +63,19 @@ export function createSegmentSkip(player,index,{blocked=()=>false}={}){
       if(!current()||candidate(fresh)?.id!==segment.id)return null;
       if(!timeline.seekable.some(([start,end])=>segment.end>=start&&(segment.end<end||segment.end===end&&segment.end===fresh.duration)))return null;
     }
-    return current()?segment:null;
+    return current()?{segment,target:segment.end,valid}:null;
   }
   return Object.freeze({
-    async getCandidate(){return busy?null:read()},
+    async getCandidate(){return busy?null:(await read())?.segment??null},
     async skip(id){
       if(typeof id!=='string'||!id.trim())throw new TypeError('Expected a segment id');
       if(busy||!current())return false;
       busy=true;
       try{
-        const segment=await read();
-        if(!segment||segment.id!==id||!current())return false;
-        await player.seek(segment.end);
-        return current();
+        const result=await read();
+        if(!result||result.segment.id!==id||!result.valid())return false;
+        await player.seek(result.target);
+        return result.valid();
       }finally{busy=false}
     },
     destroy(){disposed=true}

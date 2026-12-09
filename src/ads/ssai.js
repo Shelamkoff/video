@@ -147,3 +147,40 @@ export function createStitchedAdObserver(player,timeline,{
     isContent(){return current()&&state.phase==='content'}
   });
 }
+
+
+/**
+ * Content coordinates for an authoritative, fixed stitched VOD.
+ * Never implicitly authorize a forward seek across an ad.
+ */
+export function createStitchedContentCoordinates(player,timeline,{authorizeSeek}={}){
+  if(!player||typeof player.getState!=='function'||!Number.isSafeInteger(player.sourceRevision))throw new TypeError('Expected a video player');
+  if(!timeline||typeof timeline.project!=='function'||typeof timeline.toStreamTime!=='function'||
+    !Array.isArray(timeline.breaks)||!Number.isFinite(timeline.streamDuration)||timeline.streamDuration<=0||
+    !Number.isFinite(timeline.contentDuration)||timeline.contentDuration<0)throw new TypeError('Expected a stitched timeline');
+  if(authorizeSeek!==undefined&&typeof authorizeSeek!=='function')throw new TypeError('Expected a synchronous stitched seek policy');
+  const revision=player.sourceRevision;
+  const current=()=>!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision;
+  function project(state){
+    if(!current()||!state||state.live===true||state.loading===true||state.seeking===true||
+      state.duration!==timeline.streamDuration||!Number.isFinite(state.currentTime)||state.currentTime<0||
+      state.currentTime>timeline.streamDuration||timeline.contentDuration<=0)return null;
+    const value=timeline.project(state.currentTime);
+    if(value.phase!=='content')return null;
+    return Object.freeze({...state,currentTime:value.contentTime,duration:timeline.contentDuration,live:false});
+  }
+  function resolveSeek(seconds,state){
+    const value=project(state);
+    if(!value||value.ended===true||!Number.isFinite(seconds)||seconds<0||seconds>value.duration)return null;
+    const target=timeline.toStreamTime(seconds);
+    if(!Number.isFinite(target)||target<0||target>timeline.streamDuration)return null;
+    const crossed=Object.freeze(target>state.currentTime?timeline.breaks.filter(entry=>entry.start<target&&entry.end>state.currentTime):[]);
+    // Without a host policy only seeks that do not skip a forward ad
+    // interval are allowed. A target at an ad's start remains permissible.
+    if(authorizeSeek===undefined)return crossed.length?null:target;
+    const allowed=authorizeSeek(Object.freeze({sourceRevision:revision,from:state.currentTime,to:target,contentTime:seconds,crossedBreaks:crossed}));
+    if(typeof allowed!=='boolean')throw new TypeError('Stitched seek policy must return a boolean');
+    return allowed&&current()?target:null;
+  }
+  return Object.freeze({player,sourceRevision:revision,project,resolveSeek});
+}

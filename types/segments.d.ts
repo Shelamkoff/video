@@ -1,4 +1,5 @@
 import type {VideoPlayer} from './index.js';
+import type {VideoContentCoordinatesResolver} from './content-time.js';
 
 export interface VideoSegmentInput {
   readonly id:string;
@@ -20,4 +21,4 @@ export interface SegmentSkip {
   destroy():void;
 }
 export function createVideoSegments(input?:readonly VideoSegmentInput[]):VideoSegments;
-export function createSegmentSkip(player:VideoPlayer,index:VideoSegments,options?:{readonly blocked?:()=>boolean}):SegmentSkip;
+export function createSegmentSkip(player:VideoPlayer,index:VideoSegments,options?:{readonly blocked?:()=>boolean;readonly coordinates?:VideoContentCoordinatesResolver}):SegmentSkip;

@@ -23,3 +23,17 @@ export interface NativeChapterOptions {
 }
 /** Observes the native chapter track, using hidden mode only while needed. */
 export function observeNativeChapters(video: HTMLMediaElement, listener: (chapters: VideoChapters) => void, options?: NativeChapterOptions): () => void;
+
+
+import type {VideoPlayer} from './index.js';
+import type {VideoContentCoordinatesResolver} from './content-time.js';
+export interface ChapterNavigation {
+  getCurrent():Promise<VideoChapterInterval|null>;
+  /** Request a known chapter start; does not start playback. */
+  seek(start:number):Promise<boolean>;
+  destroy():void;
+}
+export function createChapterNavigation(player:VideoPlayer,index:VideoChapters,options?:{
+  readonly blocked?:()=>boolean;
+  readonly coordinates?:VideoContentCoordinatesResolver;
+}):ChapterNavigation;

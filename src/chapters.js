@@ -1,3 +1,5 @@
+import {resolveContentCoordinates,projectContentState,planContentSeek} from './content-time.js';
+
 /**
  * Chapters cover [start, next start), with an optional earlier exclusive end.
  * The initial gap and gaps between explicit ends and next starts return null.
@@ -137,4 +139,40 @@ export function observeNativeChapters(video, listener, {language, onError = erro
     refresh();
   }catch(error){destroy();throw error}
   return destroy;
+}
+
+
+/** Explicit chapter navigation bound to one source revision. */
+export function createChapterNavigation(player,index,{blocked=()=>false,coordinates}={}){
+  if(!player?.capabilities?.seek||!Array.isArray(index?.items)||typeof blocked!=='function'||
+    coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected a seek-capable player, chapters and coordinate policy');
+  const chapters=createVideoChapters(index.items.map(item=>({start:item.start,title:item.title,...(item.end===Infinity?{}:{end:item.end})})));
+  const revision=player.sourceRevision;
+  let disposed=false,busy=false;
+  const current=()=>!disposed&&!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision&&!blocked();
+  const usable=state=>!!state&&state.live!==true&&state.loading!==true&&state.seeking!==true&&state.ended!==true&&
+    Number.isFinite(state.currentTime)&&Number.isFinite(state.duration)&&state.duration>0;
+  return Object.freeze({
+    async getCurrent(){
+      if(!current())return null;
+      const mapping=resolveContentCoordinates(player,coordinates);
+      if(mapping===null)return null;
+      const state=projectContentState(await player.getState(),mapping);
+      return current()&&resolveContentCoordinates(player,coordinates)===mapping&&usable(state)?chapters.at(state.currentTime):null;
+    },
+    async seek(start){
+      if(!Number.isFinite(start)||start<0)throw new RangeError('Invalid chapter start');
+      if(busy||!current()||!chapters.items.some(item=>item.start===start))return false;
+      busy=true;
+      try{
+        const mapping=resolveContentCoordinates(player,coordinates);
+        if(mapping===null)return false;
+        const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping;
+        const target=await planContentSeek(player,mapping,start,valid,state=>usable(state)&&start<state.duration);
+        if(target===null||!valid())return false;
+        await player.seek(target);return valid();
+      }finally{busy=false}
+    },
+    destroy(){disposed=true}
+  });
 }
