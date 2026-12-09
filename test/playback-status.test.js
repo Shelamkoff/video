@@ -5,6 +5,7 @@ import {createNativeProvider} from '../src/native.js';
 import {createHlsProvider} from '../src/hls.js';
 import {createShakaProvider} from '../src/shaka.js';
 import {createYouTubeProvider} from '../src/youtube.js';
+import {createVimeoProvider} from '../src/vimeo.js';
 
 function boundary(){
   const listeners=new Map();
@@ -166,3 +167,90 @@ for(const [kind,createProvider] of [['HLS',createHlsProvider],['Shaka',createSha
     assert.equal(count,0);
   });
 }
+
+function errorTarget({failAdd=false,failRemove=false}={}){
+  const retained=new Set(),calls=[];
+  const registration=new Error('registration failed'),cleanup=new Error('cleanup failed');
+  const on=(event,handler)=>{
+    calls.push(['add',event]);retained.add(handler);
+    if(failAdd)throw registration;
+  };
+  const off=(event,handler)=>{
+    calls.push(['remove',event]);
+    if(failRemove)throw cleanup;
+    retained.delete(handler);
+  };
+  return {on,off,addEventListener:on,removeEventListener:off,retained,calls,registration,cleanup,
+    emit(...args){for(const handler of [...retained])handler(...args)}};
+}
+function errorFixture(kind,video,engine){
+  if(kind==='Native')return createNativeProvider(video);
+  if(kind==='HLS')return createHlsProvider(video,engine);
+  if(kind==='Shaka')return createShakaProvider(video,engine);
+  return createVimeoProvider(engine);
+}
+const errorArgs={
+  Native:[],HLS:['hlsError',{details:'failed',fatal:true}],
+  Shaka:[{detail:{code:6001,severity:2}}],Vimeo:[{name:'PlaybackError',message:'failed'}]
+};
+
+for(const kind of ['Native','HLS','Shaka','Vimeo']){
+  test(kind+' error registration rolls back the attempted foreign handler and disables late delivery',()=>{
+    for(const failRemove of [false,true]){
+      const native=errorTarget({failAdd:kind==='Native',failRemove:kind==='Native'&&failRemove});
+      const sdk=errorTarget({failAdd:kind!=='Native',failRemove});
+      const video={...media(),...native,error:{code:3,message:'failed'}};
+      const provider=errorFixture(kind,video,sdk),errors=[];
+      const failed=kind==='Native'?native:sdk;
+      assert.throws(()=>provider.subscribeErrors(error=>errors.push(error)),error=>{
+        if(!failRemove)return error===failed.registration;
+        return error instanceof AggregateError&&error.errors.includes(failed.registration)&&error.errors.includes(failed.cleanup);
+      });
+      assert.deepEqual(failed.calls.map(call=>call[0]),['add','remove']);
+      assert.equal(native.retained.size,kind==='Native'&&failRemove?1:0);
+      assert.equal(sdk.retained.size,kind!=='Native'&&failRemove?1:0);
+      native.emit();sdk.emit(...errorArgs[kind]);
+      assert.deepEqual(errors,[]);
+    }
+  });
+
+  test(kind+' error cleanup silences retained callbacks and remains one-shot after failure',()=>{
+    const native=errorTarget({failRemove:true}),sdk=errorTarget({failRemove:true});
+    const video={...media(),...native,error:{code:3,message:'failed'}};
+    const provider=errorFixture(kind,video,sdk),errors=[];
+    const off=provider.subscribeErrors(error=>errors.push(error));
+    if(kind!=='Vimeo')native.emit();
+    if(kind!=='Native')sdk.emit(...errorArgs[kind]);
+    const expected=kind==='Native'||kind==='Vimeo'?1:2;
+    assert.equal(errors.length,expected);
+    assert.throws(off,error=>error instanceof AggregateError&&error.errors.length===expected);
+    off();
+    native.emit();sdk.emit(...errorArgs[kind]);
+    assert.equal(errors.length,expected);
+    assert.equal(native.calls.filter(call=>call[0]==='remove').length,kind==='Vimeo'?0:1);
+    assert.equal(sdk.calls.filter(call=>call[0]==='remove').length,kind==='Native'?0:1);
+  });
+}
+
+test('streaming error rollback attempts the SDK and native boundary even when both retain their handlers',()=>{
+  for(const kind of ['HLS','Shaka']){
+    const native=errorTarget({failRemove:true}),sdk=errorTarget({failAdd:true,failRemove:true});
+    const video={...media(),...native,error:{code:3,message:'failed'}};
+    const errors=[],provider=errorFixture(kind,video,sdk);
+    assert.throws(()=>provider.subscribeErrors(error=>errors.push(error)),error=>
+      error instanceof AggregateError&&error.errors.length===3&&
+      error.errors[0]===sdk.registration&&error.errors.includes(native.cleanup)&&error.errors.includes(sdk.cleanup));
+    native.emit();sdk.emit(...errorArgs[kind]);
+    assert.deepEqual(errors,[]);
+    assert.equal(native.calls.filter(call=>call[0]==='remove').length,1);
+    assert.equal(sdk.calls.filter(call=>call[0]==='remove').length,1);
+  }
+});
+
+test('native error observation checks subscription lifetime after reading the error',()=>{
+  const video=media(),provider=createNativeProvider(video),errors=[];
+  const off=provider.subscribeErrors(error=>errors.push(error));
+  Object.defineProperty(video,'error',{get(){off();return {code:3,message:'late'}}});
+  video.emit('error');
+  assert.deepEqual(errors,[]);
+});

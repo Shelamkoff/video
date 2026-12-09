@@ -1,5 +1,6 @@
 import { requireSourceKind } from './source.js';
 import { subscribeEvents } from './media-events.js';
+import { subscribeVimeoPlaybackErrors } from './media-errors.js';
 
 const vimeoEvents = ["loaded","loadedmetadata","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","playbackratechange","bufferstart","bufferend","error","progress","fullscreenchange","enterpictureinpicture","leavepictureinpicture","qualitychange","texttrackchange","chapterchange"];
 
@@ -106,11 +107,7 @@ export function createVimeoProvider(player){
       ]);
       return {currentTime,duration,paused,ended,seeking,volume,muted,playbackRate,buffering,loading:loading?true:null};
     },
-    subscribeErrors(listener){
-      const onError=error=>listener({provider:"vimeo",code:String(error?.name??"error"),message:String(error?.message??"Vimeo playback error"),fatal:null});
-      player.on("error",onError);
-      return()=>player.off("error",onError);
-    },
+    subscribeErrors(listener){return subscribeVimeoPlaybackErrors(player,listener)},
     subscribe(listener){
       const handlers=new Map();
       let active=true;

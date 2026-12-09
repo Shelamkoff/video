@@ -164,6 +164,9 @@ const mutants=[
     "return subscribeOwned(notify=>provider.subscribe(notify),listener,stateListeners);",
     "test/plugins.test.js"
   ],
+  ["error observation rolls back attempted SDK registration","src/media-errors.js","      removers.push(()=>remove(handler));\n      add(handler);","      add(handler);\n      removers.push(()=>remove(handler));","test/playback-status.test.js"],
+  ["error observation disables retained callbacks on teardown","src/media-errors.js","    active=false;\n    const failures=[];","    const failures=[];","test/playback-status.test.js"],
+  ["error observation suppresses delivery during cleanup","src/media-errors.js","if(error!==null&&active)listener(error);","if(error!==null)listener(error);","test/playback-status.test.js"],
   [
     "partial media listener rollback",
     "src/media-events.js",
