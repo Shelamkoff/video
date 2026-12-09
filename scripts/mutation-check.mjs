@@ -254,6 +254,8 @@ const mutants=[
     "loading:null",
     "test/providers.test.js"
   ],
+  ["HLS stale subtitle commands cannot override newer visibility","src/hls.js","if(command===subtitleCommand&&typeof hls.subtitleDisplay===\"boolean\")","if(typeof hls.subtitleDisplay===\"boolean\")","test/hls.test.js"],
+  ["HLS source changes invalidate pending subtitle visibility","src/hls.js","        subtitleCommand++;\n        hls.loadSource(src);","        hls.loadSource(src);","test/hls.test.js"],
   [
     "HLS live playlist classification",
     "src/hls.js",

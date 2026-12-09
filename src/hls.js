@@ -13,6 +13,7 @@ export function createHlsProvider(video,hls,options){
   let nextAudioId=0;
   let subtitleIds=new WeakMap();
   let nextSubtitleId=0;
+  let subtitleCommand=0;
   const subtitleId=track=>{
     if(!subtitleIds.has(track))subtitleIds.set(track,'hls-text-'+(++nextSubtitleId));
     return subtitleIds.get(track);
@@ -57,6 +58,7 @@ export function createHlsProvider(video,hls,options){
         ids=new WeakMap();
         audioIds=new WeakMap();
         subtitleIds=new WeakMap();
+        subtitleCommand++;
         hls.loadSource(src);
       }
     }:{}),
@@ -85,14 +87,17 @@ export function createHlsProvider(video,hls,options){
       setTextTrack(id){
         const external=hls.subtitleTracks;
         if(!external.length){
-          if(native.setTextTrack)return native.setTextTrack(id);
+          if(native.setTextTrack){subtitleCommand++;return native.setTextTrack(id)}
           if(id===null)return;
           throw new RangeError("Unknown HLS subtitle track");
         }
         const index=id===null?-1:external.findIndex(track=>subtitleId(track)===id);
         if(id!==null&&index<0)throw new RangeError("Unknown HLS subtitle track");
+        const command=++subtitleCommand;
         hls.subtitleTrack=index;
-        if(typeof hls.subtitleDisplay==="boolean")hls.subtitleDisplay=index>=0;
+        // HLS.js can notify subscribers synchronously from the setter.
+        // A newer selection owns visibility, including an explicit disable.
+        if(command===subtitleCommand&&typeof hls.subtitleDisplay==="boolean")hls.subtitleDisplay=index>=0;
       }
     }:{}),
     subscribeErrors(listener){return subscribeHlsPlaybackErrors(video,hls,listener)},

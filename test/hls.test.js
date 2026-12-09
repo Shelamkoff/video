@@ -163,3 +163,54 @@ test("HLS: live fallback is restricted to native unbounded timelines",async()=>{
   equal(video.currentTime,60);
   p.destroy();
 });
+
+
+for(const action of ['enable-disable','disable-enable']){
+  test('HLS preserves the latest subtitle visibility after nested selection: '+action,async()=>{
+    const {hls,video}=fixture();
+    hls.subtitleTracks=[{name:'English',lang:'en'}];
+    let index=action==='disable-enable'?0:-1,display=index>=0;
+    const writes=[];
+    Object.defineProperties(hls,{
+      subtitleTrack:{get:()=>index,set(value){index=value;hls.emit('hlsSubtitleTrackSwitch')}},
+      subtitleDisplay:{get:()=>display,set(value){display=value;writes.push(value)}}
+    });
+    const player=createVideoPlayer(createHlsProvider(video,hls));
+    let nested;
+    try{
+      const id=(await player.getTextTracks())[0].id;
+      let armed=true;
+      player.subscribe(()=>{
+        if(!armed)return;
+        armed=false;
+        nested=player.setTextTrack(action==='enable-disable'?null:id);
+      });
+      await player.setTextTrack(action==='enable-disable'?id:null);
+      await nested;
+      const enabled=action==='disable-enable';
+      equal(hls.subtitleTrack,enabled?0:-1);
+      equal(hls.subtitleDisplay,enabled);
+      equal(JSON.stringify(writes),JSON.stringify([enabled]));
+      equal((await player.getTextTracks())[0].active,enabled);
+    }finally{player.destroy()}
+  });
+}
+
+test('HLS direct provider never changes replacement-source visibility from a stale subtitle command',()=>{
+  const {hls,video}=fixture();
+  hls.subtitleTracks=[{name:'English',lang:'en'}];
+  let index=-1,display=false,provider;
+  const writes=[],loads=[];
+  hls.loadSource=url=>loads.push(url);
+  Object.defineProperties(hls,{
+    subtitleTrack:{get:()=>index,set(value){index=value;provider.loadSource({kind:'hls',src:'/next.m3u8'})}},
+    subtitleDisplay:{get:()=>display,set(value){display=value;writes.push(value)}}
+  });
+  provider=createHlsProvider(video,hls);
+  const old=provider.getTextTracks()[0].id;
+  provider.setTextTrack(old);
+  equal(JSON.stringify(loads),JSON.stringify(['/next.m3u8']));
+  equal(JSON.stringify(writes),'[]');
+  equal(display,false);
+  equal(provider.getTextTracks()[0].id===old,false);
+});
