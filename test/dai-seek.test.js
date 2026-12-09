@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {createDaiSeekPolicy,DaiSeekUnavailableError} from '../src/ads/dai-seek.js';
 
 function fixture(){
-  let duration=100,position=10,vod=true,ad=false,seeking=false,usable=true,ranges=[[0,100]];
+  let duration=100,position=10,vod=true,ad=false,seeking=false,usable=true,ranges=[[0,100]],rangeRead=()=>{};
   let points=[{start:0,end:5,played:true},{start:20,end:25,played:false},{start:50,end:55,played:false}];
   let query=time=>points.filter(point=>point.start<=time).at(-1)??null;
   const calls=[],errors=[],states=[];
   const policy=createDaiSeekPolicy({
     getDuration:()=>duration,getPosition:()=>position,isVod:()=>vod,isAd:()=>ad,isUsable:()=>usable,isSeeking:()=>seeking,
-    isSeekable:time=>ranges.some(([start,end])=>time>=start&&time<=end),
+    isSeekable:time=>{rangeRead();return ranges.some(([start,end])=>time>=start&&time<=end)},
     previousCuePoint:time=>query(time),seek:time=>{calls.push(time);position=time},
     onChange:()=>states.push(policy.getState()),onError:error=>errors.push(error)
   });
@@ -17,7 +17,7 @@ function fixture(){
   return {policy,calls,errors,states,update,points:()=>points,
     position:value=>{position=value},vod:value=>{vod=value},ad:value=>{ad=value},seeking:value=>{seeking=value},
     duration:value=>{duration=value},usable:value=>{usable=value},ranges:value=>{ranges=value},
-    query:fn=>{query=fn},replace:value=>{points=value;update()},
+    query:fn=>{query=fn},rangeRead:fn=>{rangeRead=fn},replace:value=>{points=value;update()},
     begin(index){position=points[index].start+.1;ad=true;policy.breakStarted()},
     end(index,played=true){points[index].played=played;position=points[index].end;ad=false;policy.breakEnded();policy.advance()}
   };
@@ -291,5 +291,62 @@ test('a replacement published by an error observer is notified only once',()=>{
   assert.deepEqual(p.getState().cuePoints,replacement);
   assert.equal(states.length,1);
   assert.deepEqual(states[0],p.getState());
+  p.dispose();
+});
+
+
+for(const kind of ['direct','deferred']){
+  test('DAI refuses '+kind+' seek when SDK cue queries shorten the stream',()=>{
+    const f=fixture(),p=f.policy;
+    const points=[{start:20,end:25,played:kind==='direct'}];
+    f.replace(points);
+    let queried=false;
+    f.query(time=>{
+      if(!queried){queried=true;f.duration(30)}
+      return points.filter(point=>point.start<=time).at(-1)??null;
+    });
+    assert.throws(()=>p.request(40),DaiSeekUnavailableError);
+    assert.deepEqual(f.calls,[]);
+    assert.equal(p.getState().pending,false);
+    // A stable valid request remains admissible without stale reservations.
+    f.duration(100);p.request(40);
+    assert.deepEqual(f.calls,[kind==='direct'?40:20]);
+    p.dispose();
+  });
+}
+
+test('DAI checks duration after the final seekable-range observation',()=>{
+  const f=fixture(),p=f.policy;
+  f.replace([]);
+  f.rangeRead(()=>f.duration(30));
+  assert.throws(()=>p.request(40),DaiSeekUnavailableError);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(p.getState().pending,false);
+  p.dispose();
+});
+
+test('DAI rechecks the deferred destination after continuation cue queries',()=>{
+  const f=fixture(),p=f.policy;
+  f.update();p.request(70);f.begin(1);
+  let queries=0;
+  f.query(time=>{
+    const sampled=f.points().filter(point=>point.start<=time).at(-1)??null;
+    if(++queries===2)f.duration(60);
+    return sampled;
+  });
+  f.end(1);
+  assert.deepEqual(f.calls,[20]);
+  assert.equal(p.getState().pending,false);
+  assert.equal(f.errors.length,1);
+  assert.ok(f.errors[0] instanceof DaiSeekUnavailableError);
+  p.advance();assert.deepEqual(f.calls,[20]);
+  p.dispose();
+});
+
+test('DAI retains exact finite stream-end seeks when duration is unchanged',()=>{
+  const f=fixture(),p=f.policy;
+  f.replace([]);p.request(100);
+  assert.deepEqual(f.calls,[100]);
+  assert.equal(p.getState().pending,false);
   p.dispose();
 });

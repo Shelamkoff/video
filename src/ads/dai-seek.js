@@ -80,6 +80,11 @@ export function createDaiSeekPolicy({
   }
   function issue(destination,operation,announced,expected){
     if(!ready()||!isSeekable(destination))throw new DaiSeekUnavailableError('DAI seek destination is not available');
+    const duration=getDuration();
+    // The SDK queries and seekable-range check can outlive a duration update.
+    // Validate the final destination and the entire deferred request again.
+    if(!time(duration)||duration===0||destination>duration||(operation?.target??destination)>duration)
+      throw new DaiSeekUnavailableError('DAI seek destination is not available');
     if(isAd()||isSeeking()||closed||points!==announced||pending!==expected)
       throw new DaiSeekUnavailableError('DAI seek decision is no longer current');
     pending=operation;writing=true;
