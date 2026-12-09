@@ -30,6 +30,9 @@ jobs:
       - name: Repeat actual HTTP WebVTT chapter loading and rendering
         if: always()
         run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native concurrent HTTP video and WebVTT expose positive duration|native WebVTT chapter track loads automatically|native matching layout and hidden preview surfaces preserve HTTP chapter video metadata'
+      - name: Isolate native and managed chapter loading on the same demo page
+        if: always()
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native chapter isolation on demo surface'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
