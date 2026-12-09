@@ -5,6 +5,7 @@ import {createVideoSessionManager,VideoSessionCleanupError} from '../src/session
 import {createRecoveringSessionOpener,VideoRecoveryExhaustedError,waitForVideoReady,capturePlaybackCheckpoint,recoverVideoPlayback,createPlaybackRecovery} from '../src/recovery.js';
 
 import {createVideoSeries} from '../src/series.js';
+import {PlaylistReloadConflictError} from '../src/playlist.js';
 import {createAdController} from '../src/ads.js';
 import {createStitchedTimeline,createStitchedContentCoordinates} from '../src/ads/ssai.js';
 
@@ -542,4 +543,34 @@ test('automatic mapped recovery discards saved positions during ads or metadata 
   assert.equal(classified,0);assert.equal(recovery.getState().attempts,0);
   assert.deepEqual(f.calls,['load:a']);
   f.series.destroy();f.player.destroy();
+});
+
+test('a stale playlist revision independently rejects reload while the same media is still committed',async()=>{
+  const hold=deferred(),calls=[];
+  let state={duration:100,currentTime:20,paused:true,ended:false};
+  const player=createVideoPlayer({
+    getState:()=>state,subscribe:()=>()=>{},
+    play:()=>hold.promise,pause(){},
+    loadSource(request){calls.push('load:'+request.src)}
+  });
+  const series=createVideoSeries(player,{id:'show',seasons:[{id:'one',number:1,episodes:[
+    {id:'a',number:1,source:source('a')},{id:'b',number:2,source:source('b')}
+  ]}]});
+  await series.selectEpisode('a');
+  const before=series.getState(),playing=player.play();
+  // Navigation increments the playlist revision, but the active play command
+  // refuses source admission before the player changes media revision.
+  await assert.rejects(series.selectEpisode('b'),{name:'SourceCommandInProgressError'});
+  const after=series.getState();
+  assert.equal(after.revision,before.revision+1);
+  assert.equal(after.currentSourceRevision,before.currentSourceRevision);
+  assert.equal(player.sourceRevision,before.currentSourceRevision);
+  assert.equal(after.current.id,'a');
+  hold.resolve();await playing;
+  await assert.rejects(series.reload({expectedRevision:before.revision,expectedSourceRevision:before.currentSourceRevision}),PlaylistReloadConflictError);
+  assert.deepEqual(calls,['load:a']);
+  assert.equal(series.getState().pendingIndex,null);
+  await series.reload({expectedRevision:after.revision,expectedSourceRevision:after.currentSourceRevision});
+  assert.deepEqual(calls,['load:a','load:a']);
+  series.destroy();player.destroy();
 });
