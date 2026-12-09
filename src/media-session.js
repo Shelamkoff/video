@@ -40,7 +40,7 @@ export function createVideoMediaSession(player,{
   let metadata=null,lastMetadata=unset,lastPlayback=unset,lastPosition=unset,readToken=null,dirty=false;
   let contentAction=null,adAction=null,gate=null,gateEpoch=0;
   let positionSupported=supported&&typeof session.setPositionState==='function';
-  const registered=new Set();
+  const registered=new Set(),cleanupActions=new Set();
   function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Platform observers do not own playback. */}}
   function attempt(fn){try{fn()}catch(error){report(error)}}
   const current=()=>active&&!player.destroyed;
@@ -189,8 +189,8 @@ export function createVideoMediaSession(player,{
         if(!supported)return;
         const failures=[];
         const cleanup=fn=>{try{fn()}catch(error){failures.push(error)}};
-        for(const name of registered)cleanup(()=>session.setActionHandler(name,null));
-        registered.clear();
+        for(const name of cleanupActions)cleanup(()=>session.setActionHandler(name,null));
+        registered.clear();cleanupActions.clear();
         if('metadata' in session)cleanup(()=>{session.metadata=null});
         if('playbackState' in session)cleanup(()=>{session.playbackState='none'});
         if(positionSupported)cleanup(()=>session.setPositionState());
@@ -200,8 +200,23 @@ export function createVideoMediaSession(player,{
       if(!supported)return;
       owners.add(session);
       for(const name of actions){
-        try{session.setActionHandler(name,details=>execute(name,details));registered.add(name)}
-        catch(error){if(error?.name!=='NotSupportedError')report(error)}
+        // A platform implementation can retain the handler before rejecting
+        // registration. Disable that callback and retain rollback ownership.
+        let enabled=true;
+        cleanupActions.add(name);
+        try{
+          session.setActionHandler(name,details=>{if(enabled)execute(name,details)});
+          registered.add(name);
+        }catch(error){
+          enabled=false;
+          if(error?.name==='NotSupportedError'){
+            cleanupActions.delete(name);
+          }else{
+            try{session.setActionHandler(name,null);cleanupActions.delete(name)}
+            catch(cleanup){report(new AggregateError([error,cleanup],'Media session action registration rollback failed'));continue}
+            report(error);
+          }
+        }
       }
       onCleanup(player.subscribe(refresh));
       sync();publishMetadata();refresh();

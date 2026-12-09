@@ -15,3 +15,5 @@ Test the platform boundary using a controlled MediaSession double: unsupported f
 References: [W3C Media Session](https://www.w3.org/TR/mediasession/), [MDN MediaSession](https://developer.mozilla.org/en-US/docs/Web/API/MediaSession), [MDN position state](https://developer.mozilla.org/en-US/docs/Web/API/MediaSession/setPositionState).
 
 The metadata factory result is committed only if the same metadata update, logical content and bridge lifetime still own the platform. Nested metadata updates, logical source changes and teardown during factory execution invalidate the obsolete result; transport-only reloads still retain logical metadata.
+
+Failed non-unsupported action registrations disable their callbacks and attempt immediate rollback. If that rollback fails, the bridge retains the cleanup obligation until removal, without advertising the rejected action as registered. Both errors are reported together. A genuinely unsupported action remains excluded from the registered action set.

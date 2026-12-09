@@ -293,3 +293,41 @@ test('metadata factory cannot publish a stale value after a nested update, sourc
     f.player.destroy();
   }
 });
+
+test('partially registered system actions are rolled back without disabling successful actions',async()=>{
+  for(const failsRollback of [false,true]){
+    const f=fixture(),p=platform(),errors=[];
+    const register=p.session.setActionHandler;
+    const failure=Error('partial registration failed'),cleanup=Error('rollback failed');
+    let retained,removalAttempts=0;
+    p.session.setActionHandler=(name,fn)=>{
+      if(name==='seekforward'){
+        if(fn!==null){
+          register(name,fn);retained=fn;throw failure;
+        }
+        removalAttempts++;
+        if(failsRollback&&removalAttempts===1)throw cleanup;
+      }
+      register(name,fn);
+    };
+    const controller=bridge(f,p,{onError:error=>errors.push(error)});
+    const off=f.player.use(controller.plugin);await flush();
+    assert.equal(controller.getRegisteredActions().includes('seekforward'),false);
+    assert.equal(controller.getRegisteredActions().includes('play'),true);
+    assert.equal(removalAttempts,1);
+    assert.equal(p.handlers.has('seekforward'),failsRollback);
+    assert.equal(errors.length,1);
+    if(failsRollback){
+      assert.ok(errors[0] instanceof AggregateError);
+      assert.deepEqual(errors[0].errors,[failure,cleanup]);
+    }else assert.equal(errors[0],failure);
+    retained({seekOffset:10});p.action('seekforward',{seekOffset:10});await flush();
+    assert.deepEqual(f.calls,[]);
+    p.action('play');await flush();assert.deepEqual(f.calls,['play']);
+    off();
+    assert.equal(removalAttempts,failsRollback?2:1);
+    assert.equal(p.handlers.size,0);assert.equal(f.listeners.size,0);
+    retained({seekOffset:10});await flush();assert.deepEqual(f.calls,['play']);
+    f.player.destroy();
+  }
+});
