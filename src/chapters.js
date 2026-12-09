@@ -149,25 +149,28 @@ export function createChapterNavigation(player,index,{blocked=()=>false,coordina
   const chapters=createVideoChapters(index.items.map(item=>({start:item.start,title:item.title,...(item.end===Infinity?{}:{end:item.end})})));
   const revision=player.sourceRevision;
   let disposed=false,busy=false;
-  const current=()=>!disposed&&!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision&&!blocked();
+  const alive=()=>!disposed&&!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision;
+  // Host code can dispose this controller or switch its source synchronously.
+  const current=()=>alive()&&!blocked()&&alive();
   const usable=state=>!!state&&state.live!==true&&state.loading!==true&&state.seeking!==true&&state.ended!==true&&
     Number.isFinite(state.currentTime)&&Number.isFinite(state.duration)&&state.duration>0;
   return Object.freeze({
     async getCurrent(){
       if(!current())return null;
       const mapping=resolveContentCoordinates(player,coordinates);
-      if(mapping===null)return null;
+      if(mapping===null||!alive())return null;
       const state=projectContentState(await player.getState(),mapping);
-      return current()&&resolveContentCoordinates(player,coordinates)===mapping&&usable(state)?chapters.at(state.currentTime):null;
+      return current()&&resolveContentCoordinates(player,coordinates)===mapping&&alive()&&usable(state)?chapters.at(state.currentTime):null;
     },
     async seek(start){
       if(!Number.isFinite(start)||start<0)throw new RangeError('Invalid chapter start');
-      if(busy||!current()||!chapters.items.some(item=>item.start===start))return false;
+      if(busy||!alive()||!chapters.items.some(item=>item.start===start))return false;
       busy=true;
       try{
+        if(!current())return false;
         const mapping=resolveContentCoordinates(player,coordinates);
-        if(mapping===null)return false;
-        const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping;
+        if(mapping===null||!alive())return false;
+        const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping&&alive();
         const target=await planContentSeek(player,mapping,start,valid,state=>usable(state)&&start<state.duration,false,true);
         return target!==null&&valid();
       }finally{busy=false}

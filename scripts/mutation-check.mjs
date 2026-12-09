@@ -76,6 +76,10 @@ const mutants=[
     "true",
     "test/resume.test.js"
   ],
+  ["chapter command reserves before host gate","src/chapters.js","if(busy||!alive()||!chapters.items.some","if(busy||!current()||!chapters.items.some","test/content-time.test.js"],
+  ["segment command reserves before host gate","src/segments.js","if(busy||!alive())return false;","if(busy||!current())return false;","test/content-time.test.js"],
+  ["chapter rechecks liveness after coordinate resolver","src/chapters.js","const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping&&alive();","const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping;","test/content-time.test.js"],
+  ["segment rechecks liveness after coordinate resolver","src/segments.js","const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping&&alive();","const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping;","test/content-time.test.js"],
   [
     "chapter exclusive end",
     "src/chapters.js",

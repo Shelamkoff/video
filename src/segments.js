@@ -34,7 +34,9 @@ export function createSegmentSkip(player,index,{blocked=()=>false,coordinates}={
   if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   const segments=createVideoSegments(index.items),revision=player.sourceRevision;
   let disposed=false,busy=false;
-  const current=()=>!disposed&&!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision&&!blocked();
+  const alive=()=>!disposed&&!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision;
+  // Host code can dispose this controller or switch its source synchronously.
+  const current=()=>alive()&&!blocked()&&alive();
   function candidate(state){
     if(!state||state.live===true||state.loading===true||state.ended===true||state.seeking===true||
       !Number.isFinite(state.currentTime)||!Number.isFinite(state.duration)||state.duration<=0)return null;
@@ -44,8 +46,8 @@ export function createSegmentSkip(player,index,{blocked=()=>false,coordinates}={
   async function read(skipId){
     if(!current())return null;
     const mapping=resolveContentCoordinates(player,coordinates);
-    const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping;
-    if(mapping===null)return null;
+    const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping&&alive();
+    if(mapping===null||!alive())return null;
     const state=projectContentState(await player.getState(),mapping);
     if(!valid())return null;
     const segment=candidate(state);
@@ -69,7 +71,7 @@ export function createSegmentSkip(player,index,{blocked=()=>false,coordinates}={
     async getCandidate(){return busy?null:(await read())?.segment??null},
     async skip(id){
       if(typeof id!=='string'||!id.trim())throw new TypeError('Expected a segment id');
-      if(busy||!current())return false;
+      if(busy||!alive())return false;
       busy=true;
       try{
         const result=await read(id);

@@ -346,3 +346,68 @@ test('chapter navigation and resume never seek to the stream end as an interior 
   assert.equal(f.values.get('video.resume.v1:content'),'12');
   f.destroy();
 });
+
+test('chapter and segment commands reserve before invoking a reentrant host gate',async()=>{
+  for(const kind of ['chapter','segment']){
+    for(const mapped of [false,true]){
+      const f=fixture(),options={};
+      let navigation,nested,reentered=false;
+      const command=()=>kind==='chapter'?navigation.seek(4):navigation.skip(mapped?'intro':'recap');
+      options.blocked=()=>{
+        if(!reentered){reentered=true;nested=command()}
+        return false;
+      };
+      if(mapped)options.coordinates=f.coordinates;
+      navigation=kind==='chapter'?createChapterNavigation(f.player,chapters,options):createSegmentSkip(f.player,segments,options);
+      assert.equal(await command(),true,kind+' mapped='+mapped);
+      assert.equal(await nested,false);
+      assert.deepEqual(f.calls,[kind==='chapter'?(mapped?9:4):(mapped?9:12)]);
+      navigation.destroy();f.destroy();
+    }
+  }
+});
+
+test('host disposal at mapped seek admission never issues an obsolete chapter or segment command',async()=>{
+  for(const kind of ['chapter','segment']){
+    for(const callback of ['gate','resolver']){
+      let armed=false,navigation;
+      const f=fixture({policy(){armed=true;return true}});
+      const options={
+        blocked(){if(armed&&callback==='gate')navigation.destroy();return false},
+        coordinates(){if(armed&&callback==='resolver')navigation.destroy();return f.mapping()}
+      };
+      navigation=kind==='chapter'?createChapterNavigation(f.player,chapters,options):createSegmentSkip(f.player,segments,options);
+      const result=await (kind==='chapter'?navigation.seek(4):navigation.skip('intro'));
+      assert.equal(armed,true,kind+' '+callback);
+      assert.equal(result,false);
+      assert.deepEqual(f.calls,[],kind+' '+callback);
+      assert.equal(await (kind==='chapter'?navigation.getCurrent():navigation.getCandidate()),null);
+      f.destroy();
+    }
+  }
+});
+
+test('coordinate resolution that disposes a navigation controller does not read media or return a candidate',async()=>{
+  for(const kind of ['chapter','segment']){
+    const f=fixture();let reads=0,navigation;
+    f.reader(()=>{reads++;return f.state()});
+    const options={coordinates(){navigation.destroy();return f.mapping()}};
+    navigation=kind==='chapter'?createChapterNavigation(f.player,chapters,options):createSegmentSkip(f.player,segments,options);
+    assert.equal(await (kind==='chapter'?navigation.getCurrent():navigation.getCandidate()),null);
+    assert.equal(reads,0);
+    assert.deepEqual(f.calls,[]);
+    f.destroy();
+  }
+});
+
+test('raw chapter and segment reads do not touch media after a host gate destroys their controller',async()=>{
+  for(const kind of ['chapter','segment']){
+    const f=fixture();let reads=0,navigation;
+    f.reader(()=>{reads++;return f.state()});
+    const options={blocked(){navigation.destroy();return false}};
+    navigation=kind==='chapter'?createChapterNavigation(f.player,chapters,options):createSegmentSkip(f.player,segments,options);
+    assert.equal(await (kind==='chapter'?navigation.getCurrent():navigation.getCandidate()),null);
+    assert.equal(reads,0);
+    f.destroy();
+  }
+});
