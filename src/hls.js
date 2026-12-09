@@ -32,7 +32,8 @@ export function createHlsProvider(video,hls,options){
     ...nativeControls,
     getPlaybackDiagnostics(){
       const observed=native.getPlaybackDiagnostics();
-      const level=Number.isInteger(hls.currentLevel)&&hls.currentLevel>=0?hls.levels?.[hls.currentLevel]:null;
+      const currentLevel=hls.currentLevel;
+      const level=Number.isInteger(currentLevel)&&currentLevel>=0?hls.levels?.[currentLevel]:null;
       const live=hls.latestLevelDetails?.live===true;
       return {...observed,renditionId:level?getId(level):null,bitrateBps:level?.bitrate,
         bandwidthEstimateBps:hls.bandwidthEstimate,
@@ -40,12 +41,14 @@ export function createHlsProvider(video,hls,options){
     },
     getState(){
       const state=native.getState();
-      return {...state,live:typeof hls.latestLevelDetails?.live==="boolean"?hls.latestLevelDetails.live:state.live===true?true:null};
+      const live=hls.latestLevelDetails?.live;
+      return {...state,live:typeof live==="boolean"?live:state.live===true?true:null};
     },
     goLive(){
-      if(hls.latestLevelDetails?.live!==true){
+      const live=hls.latestLevelDetails?.live;
+      if(live!==true){
         // No known live playlist: only native unbounded timelines can supply a fallback.
-        if(hls.latestLevelDetails?.live===false)throw new RangeError("Not a live stream");
+        if(live===false)throw new RangeError("Not a live stream");
         return native.goLive();
       }
       const target=hls.liveSyncPosition;
@@ -64,7 +67,11 @@ export function createHlsProvider(video,hls,options){
     }:{}),
     ...(Array.isArray(hls.audioTracks)&&typeof hls.audioTrack==="number"?{
       getAudioTracks(){
-        return hls.audioTracks.map((track,index)=>({id:audioId(track),label:track.name||track.lang||"Audio",language:track.lang||"",active:hls.audioTrack===index}));
+        const tracks=hls.audioTracks,selected=hls.audioTrack;
+        return tracks.map((track,index)=>{
+          const language=track.lang||"";
+          return {id:audioId(track),label:track.name||language||"Audio",language,active:selected===index};
+        });
       },
       setAudioTrack(id){
         const index=hls.audioTracks.findIndex(track=>audioId(track)===id);
@@ -78,11 +85,16 @@ export function createHlsProvider(video,hls,options){
         // A manifest without selectable external subtitles can still expose
         // native in-band captions. Do not list the same HLS track twice.
         if(!external.length)return native.getTextTracks?.()??[];
-        return external.map((track,index)=>({
-          id:subtitleId(track),label:track.name||track.lang||"Subtitles",language:track.lang||"",
-          kind:typeof track.characteristics==="string"&&track.characteristics.includes("public.accessibility.transcribes-spoken-dialog")?"captions":"subtitles",
-          active:hls.subtitleTrack===index&&hls.subtitleDisplay!==false
-        }));
+        const selected=hls.subtitleTrack;
+        const visible=Number.isInteger(selected)&&selected>=0&&selected<external.length&&hls.subtitleDisplay!==false;
+        return external.map((track,index)=>{
+          const language=track.lang||"",characteristics=track.characteristics;
+          return {
+            id:subtitleId(track),label:track.name||language||"Subtitles",language,
+            kind:typeof characteristics==="string"&&characteristics.includes("public.accessibility.transcribes-spoken-dialog")?"captions":"subtitles",
+            active:selected===index&&visible
+          };
+        });
       },
       setTextTrack(id){
         const external=hls.subtitleTracks;
@@ -102,13 +114,14 @@ export function createHlsProvider(video,hls,options){
     }:{}),
     subscribeErrors(listener){return subscribeHlsPlaybackErrors(video,hls,listener)},
     getQualities(){
-      const levels=hls.levels??[];
+      const levels=hls.levels??[],selected=hls.manualLevel;
       return [
-        {id:"auto",label:"Auto",active:hls.manualLevel===-1},
+        {id:"auto",label:"Auto",active:selected===-1},
         ...levels.map((level,index)=>{
-          const resolution=level.height>0?`${level.height}p`:(level.name||`Level ${index+1}`);
-          const bitrate=level.bitrate>0?` · ${Number((level.bitrate/1000000).toFixed(2))} Mbps`:"";
-          return {id:getId(level),label:resolution+bitrate,active:hls.manualLevel===index};
+          const height=level.height,bandwidth=level.bitrate;
+          const resolution=height>0?`${height}p`:(level.name||`Level ${index+1}`);
+          const bitrate=bandwidth>0?` · ${Number((bandwidth/1000000).toFixed(2))} Mbps`:"";
+          return {id:getId(level),label:resolution+bitrate,active:selected===index};
         })
       ];
     },

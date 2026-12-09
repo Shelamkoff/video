@@ -7,6 +7,14 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["HLS diagnostics use the validated level snapshot","src/hls.js","hls.levels?.[currentLevel]","hls.levels?.[hls.currentLevel]","test/hls-observation-snapshots.test.js"],
+  ["HLS quality choices share the selected level","src/hls.js","return {id:getId(level),label:resolution+bitrate,active:selected===index};","return {id:getId(level),label:resolution+bitrate,active:hls.manualLevel===index};","test/hls-observation-snapshots.test.js"],
+  ["HLS quality labels use sampled dimensions and bitrate","src/hls.js","const height=level.height,bandwidth=level.bitrate;\n          const resolution=height>0?`${height}p`:(level.name||`Level ${index+1}`);","const height=level.height,bandwidth=level.bitrate;\n          const resolution=height>0?`${level.height}p`:(level.name||`Level ${index+1}`);","test/hls-observation-snapshots.test.js"],
+  ["HLS audio choices share the selected index","src/hls.js","label:track.name||language||\"Audio\",language,active:selected===index","label:track.name||language||\"Audio\",language,active:hls.audioTrack===index","test/hls-observation-snapshots.test.js"],
+  ["HLS text choices share the selected index","src/hls.js","active:selected===index&&visible","active:hls.subtitleTrack===index&&visible","test/hls-observation-snapshots.test.js"],
+  ["HLS text kind uses the validated characteristics","src/hls.js","typeof characteristics===\"string\"&&characteristics.includes","typeof characteristics===\"string\"&&track.characteristics.includes","test/hls-observation-snapshots.test.js"],
+  ["HLS state returns the validated live observation","src/hls.js","live:typeof live===\"boolean\"?live:state.live===true?true:null","live:typeof live===\"boolean\"?hls.latestLevelDetails.live:state.live===true?true:null","test/hls-observation-snapshots.test.js"],
+  ["HLS go-live admission uses the observed manifest classification","src/hls.js","if(live===false)throw new RangeError(\"Not a live stream\");","if(hls.latestLevelDetails?.live===false)throw new RangeError(\"Not a live stream\");","test/hls-observation-snapshots.test.js"],
   ["playlist unconditional play retains committed source ownership","src/playlist.js","if (job.play && !player.sourceLoading && currentSourceRevision === player.sourceRevision)","if (job.play && (job.guardSourceRevision === undefined ||\n        (!player.sourceLoading && currentSourceRevision === player.sourceRevision)))","test/playlist-play-ownership.test.js"],
   ["preload rejects obsolete mapping failures before consuming the current attempt","src/plugins/preload.js","              if(coordinates!==undefined&&resolveContentCoordinates(player,coordinates)!==mapping)return;","              if(false)return;","test/preload-observation-errors.test.js"],
   ["native position preserves its finite sample","src/native.js","currentTime:Number.isFinite(currentTime)?currentTime:null,","currentTime:Number.isFinite(currentTime)?video.currentTime:null,","test/native-state-snapshots.test.js"],
@@ -288,7 +296,7 @@ const mutants=[
   [
     "HLS live playlist classification",
     "src/hls.js",
-    "live:typeof hls.latestLevelDetails?.live===\"boolean\"?hls.latestLevelDetails.live:state.live===true?true:null",
+    "live:typeof live===\"boolean\"?live:state.live===true?true:null",
     "live:state.live",
     "test/live.test.js"
   ],
@@ -1054,7 +1062,7 @@ const mutants=[
   [
     "HLS diagnostics use playback level",
     "src/hls.js",
-    "hls.levels?.[hls.currentLevel]",
+    "hls.levels?.[currentLevel]",
     "hls.levels?.[hls.manualLevel]",
     "test/diagnostics.test.js"
   ],
