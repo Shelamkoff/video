@@ -615,6 +615,7 @@ const mutants=[
     "test/segments.test.js"
   ],
   ["explicit advertising operation detaches stale observations","src/ads.js","if(mode!=='auto'){readToken=null;dirty=true}","if(mode!=='auto'){dirty=true}","test/ads.test.js"],
+  ["advertising snapshot publication is monotonic under reentrancy","src/ads.js","if(ticket!==publication)break;","if(false)break;","test/ads.test.js"],
   [
     "ads started waterfall boundary",
     "src/ads.js",

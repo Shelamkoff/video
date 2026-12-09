@@ -52,6 +52,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
   const fixedSchedule=resolveSchedule?null:compileSchedule(schedule);
   let cachedSchedule=null,resolvingSchedule=false;
   const attempted=new Set(),listeners=new Set();
+  let publication=0;
   let revision=player.sourceRevision,contentRevision=player.contentRevision,installed=false,disposed=false,operation=null,armed=false,readToken=null,dirty=false,completion=null;
   function currentSchedule(){
     if(fixedSchedule)return fixedSchedule;
@@ -84,8 +85,14 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
   }
   function notify(){
     if(!listeners.size)return;
-    const state=snapshot();
-    for(const listener of [...listeners])if(listeners.has(listener))callback(listener,state,operation,operation?.attempt?.provider);
+    const state=snapshot(),ticket=++publication;
+    const op=operation,provider=op?.attempt?.provider;
+    for(const listener of [...listeners]){
+      // A host observer can synchronously initiate source replacement or
+      // removal. Do not send an older snapshot after a nested publication.
+      if(ticket!==publication)break;
+      if(listeners.has(listener))callback(listener,state,op,provider);
+    }
   }
   function event(type,op,provider=null,result=null){
     callback(onEvent,Object.freeze({type,sourceRevision:op.revision,break:op.break,providerId:provider?.id??null,result}),op,provider);

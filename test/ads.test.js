@@ -289,3 +289,28 @@ test('a manually requested break supersedes older pending mid-roll observations'
   assert.deepEqual(calls,['pause','manual','play','pause','mid','play']);
   player.destroy();
 });
+
+test('a nested source replacement never publishes obsolete advertising snapshots to later observers',async()=>{
+  const f=fixture(),seen=[],events=[],wait=deferred();
+  let loading,started;
+  const ads=createAdController(f.player,{schedule,providers:[
+    provider('direct',async ctx=>{started=ctx.markStarted();await wait.promise;return 'completed'})
+  ],onEvent:event=>events.push(event)});
+  f.player.use(ads.plugin);
+  ads.subscribe(state=>{
+    if(state.phase==='playing'&&!loading)loading=f.player.loadSource({kind:'custom',src:'replacement'});
+  });
+  ads.subscribe(state=>seen.push(state));
+  const pending=ads.play(),cancelled=assert.rejects(pending,{name:'AbortError'});
+  await flush();await loading;await flush();
+  assert.equal(started,false);
+  assert.ok(seen.some(state=>state.sourceRevision===1&&state.phase==='cancelling'));
+  assert.ok(seen.every((state,index)=>index===0||state.sourceRevision>=seen[index-1].sourceRevision));
+  assert.equal(seen.some(state=>state.sourceRevision===0&&state.phase==='playing'),false);
+  assert.equal(ads.getState().phase,'cancelling');
+  wait.resolve();await cancelled;await flush();
+  assert.deepEqual(f.calls,['load:replacement']);
+  assert.equal(ads.getState().phase,'idle');
+  assert.equal(seen.at(-1).sourceRevision,1);assert.equal(seen.at(-1).phase,'idle');
+  f.player.destroy();
+});
