@@ -1,4 +1,7 @@
 import {test,expect} from '@playwright/test';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {dirname} from 'node:path';
+import {inspectHeapRetainers} from '../scripts/heap-retainers.mjs';
 
 test('100 repeated native view mounts restore DOM, listeners and bounded retained DOM counters',async({page})=>{
   await page.goto('/browser/streaming.html');
@@ -71,7 +74,47 @@ function survivalEvidence(samples,afterIdle){
 }
 
 
-test('24 complete native sessions adopt prepared media and release views and installed plugins',async({page})=>{
+async function captureRetainerEvidence(page,session,testInfo,persistent){
+  if(!persistent.length){
+    console.log('lifecycle heap diagnostic: no persistent tracked objects');
+    return;
+  }
+  // WeakRef.deref keeps an object alive through the current JS job. Finish
+  // that job and collect before capturing the graph, then resolve heap IDs.
+  // Never obtain a debugger handle to the target before taking the snapshot.
+  await page.evaluate(()=>window.fullLifecycle.settle());
+  await session.send('HeapProfiler.enable');
+  await session.send('HeapProfiler.collectGarbage');
+  const chunks=[];
+  const onChunk=({chunk})=>chunks.push(chunk);
+  session.on('HeapProfiler.addHeapSnapshotChunk',onChunk);
+  try{
+    await session.send('HeapProfiler.takeHeapSnapshot',{reportProgress:false});
+  }finally{session.off('HeapProfiler.addHeapSnapshotChunk',onChunk)}
+  const data=chunks.join('');
+  const file=testInfo.outputPath('lifecycle.heapsnapshot');
+  await mkdir(dirname(file),{recursive:true});
+  await writeFile(file,data,'utf8');
+  const targets=[];
+  try{
+    for(const entry of persistent){
+      const {result}=await session.send('Runtime.evaluate',{
+        expression:'window.fullLifecycle.findTracked('+JSON.stringify(entry.id)+')',
+        objectGroup:'lifecycle-target-id',returnByValue:false
+      });
+      if(!result.objectId){targets.push({...entry,heapId:null});continue}
+      const {heapSnapshotObjectId}=await session.send('HeapProfiler.getHeapObjectId',{objectId:result.objectId});
+      targets.push({...entry,heapId:heapSnapshotObjectId==='0'?null:heapSnapshotObjectId});
+    }
+  }finally{await session.send('Runtime.releaseObjectGroup',{objectGroup:'lifecycle-target-id'})}
+  const paths=inspectHeapRetainers(JSON.parse(data),targets.filter(entry=>entry.heapId!==null).map(entry=>entry.heapId));
+  const report={targets,paths};
+  await writeFile(testInfo.outputPath('lifecycle-retainers.json'),JSON.stringify(report,null,2),'utf8');
+  console.log('lifecycle heap retainer evidence',JSON.stringify(report));
+}
+
+
+test('24 complete native sessions adopt prepared media and release views and installed plugins',async({page},testInfo)=>{
   test.setTimeout(120000);
   await page.goto('/browser/streaming.html');
   await page.addStyleTag({url:'/src/styles.css'});
@@ -189,6 +232,7 @@ test('24 complete native sessions adopt prepared media and release views and ins
     }
     window.fullLifecycle={
       host,settle,retained,
+      findTracked:id=>tracked.find(entry=>entry.id===id)?.ref.deref(),
       async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return {completed,adoptions}}
     };
   });
@@ -233,9 +277,13 @@ test('24 complete native sessions adopt prepared media and release views and ins
     console.log('complete native session lifecycle evidence',JSON.stringify({cycles:24,warmup:1,baseline,samples}));
     await page.evaluate(()=>window.fullLifecycle.settle());
     const afterIdle=await evidence();
+    const survival=survivalEvidence(samples,afterIdle);
     console.log('complete native session survivor identities',JSON.stringify({
-      ...survivalEvidence(samples,afterIdle),afterIdle
+      ...survival,afterIdle
     }));
+    if(process.env.VIDEO_LIFECYCLE_HEAP==='1'){
+      await captureRetainerEvidence(page,session,testInfo,survival.persistent);
+    }
     expect(samples.at(-1).memory.nodes).toBeLessThanOrEqual(samples[0].memory.nodes+32);
     if(failures.length)throw new AggregateError(failures,'Native lifecycle retention bounds failed');
   }finally{await session.detach()}

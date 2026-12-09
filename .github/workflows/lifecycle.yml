@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/lifecycle.yml'
       - 'browser/lifecycle.spec.mjs'
+      - 'scripts/heap-retainers.mjs'
+      - 'test/heap-retainers.test.js'
       - 'src/view.js'
       - 'src/session.js'
       - 'src/media-session.js'
@@ -27,9 +29,16 @@ jobs:
       - run: node scripts/browser-fixture.mjs
       - name: Compare repeated native media lifecycle with and without library
         run: npx playwright test browser/lifecycle.spec.mjs --project=chromium --workers=1 --repeat-each=3 --retries=0 --grep '24 complete native sessions|native-only lifecycle baseline'
+      - name: Capture heap retention paths without changing acceptance bounds
+        if: always()
+        env:
+          VIDEO_LIFECYCLE_HEAP: '1'
+        run: npx playwright test browser/lifecycle.spec.mjs --project=chromium --workers=1 --retries=0 --output=heap-diagnostic-results --grep '24 complete native sessions'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: lifecycle-evidence-${{ github.run_attempt }}
-          path: test-results/
+          path: |
+            test-results/
+            heap-diagnostic-results/
           if-no-files-found: ignore
