@@ -281,7 +281,7 @@ test('mapped resume autosave detaches a stalled observation when metadata is rem
     f.reader(()=>{reads++;return old.promise});await flush();
     f.emit();f.emit();await flush();assert.equal(reads,1);
     if(unavailable){f.replaceMapping(null);await flush()}
-    f.remap();f.reader(null);f.update({currentTime:22});await flush();
+    f.reader(null);f.update({currentTime:22});f.remap();await flush();
     // The new content observation is committed before the old read settles.
     assert.equal(f.values.get('video.resume.v1:content'),'12');
     const before=f.writes.slice();
@@ -298,7 +298,7 @@ test('mapped resume reports current read errors but suppresses obsolete failures
     coordinates:f.coordinates,onError:error=>errors.push(error)});
   const off=f.player.use(resume.plugin);
   f.reader(()=>old.promise);await flush();
-  f.remap();f.reader(()=>fresh.promise);await flush();
+  f.reader(()=>fresh.promise);f.remap();await flush();
   old.reject(Error('obsolete state'));await flush();assert.deepEqual(errors,[]);
   const failure=Error('current state');
   fresh.reject(failure);await flush();assert.deepEqual(errors,[failure]);
