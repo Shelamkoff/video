@@ -321,3 +321,28 @@ test('mapping replacement resets resume autosave throttling for the new content 
   assert.equal(f.values.get('video.resume.v1:content'),'14');
   f.destroy();
 });
+
+test('content seek planning preserves the terminal-position boundary without a timeline capability',async()=>{
+  const f=fixture({withTimeline:false});
+  const mapping={player:f.player,sourceRevision:f.player.sourceRevision,project:state=>state,resolveSeek:()=>40};
+  assert.equal(f.player.capabilities.timeline,false);
+  assert.equal(await planContentSeek(f.player,mapping,4,()=>true,()=>true,false,true),null);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(await planContentSeek(f.player,mapping,40,()=>true,()=>true,true,true),40);
+  assert.deepEqual(f.calls,[40]);
+  f.destroy();
+});
+
+test('chapter navigation and resume never seek to the stream end as an interior content position',async()=>{
+  const f=fixture({withTimeline:false});
+  const original=f.mapping();
+  f.replaceMapping({...original,resolveSeek:()=>40});
+  f.update({currentTime:22});
+  assert.equal(await f.resume.save(),12);
+  f.update({currentTime:6});
+  assert.equal(await f.resume.restore(),null);
+  assert.equal(await f.nav.seek(4),false);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(f.values.get('video.resume.v1:content'),'12');
+  f.destroy();
+});

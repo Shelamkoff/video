@@ -23,7 +23,7 @@ export async function planContentSeek(player,coordinates,seconds,valid,accept,al
   if(!state||!accept(state))return null;
   const target=coordinates===undefined?seconds:coordinates?.resolveSeek(seconds,raw)??null;
   if(!valid()||target===null)return null;
-  if(!Number.isFinite(target)||target<0||!Number.isFinite(raw.duration)||target>raw.duration)return null;
+  if(!Number.isFinite(target)||target<0||!Number.isFinite(raw.duration)||target>raw.duration||(!allowEnd&&target===raw.duration))return null;
   if(timeline&&!timeline.seekable.some(([start,end])=>target>=start&&(target<end||allowEnd&&target===end&&target===raw.duration)))return null;
   if(execute){await player.seek(target);if(!valid())return null}
   return target;
