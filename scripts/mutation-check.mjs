@@ -618,6 +618,8 @@ const mutants=[
   ["advertising snapshot publication is monotonic under reentrancy","src/ads.js","if(ticket!==publication)break;","if(false)break;","test/ads.test.js"],
   ["ads reject seeking end observations","src/ads.js","if(!armed||state.seeking===true)return;","if(!armed)return;","test/ads.test.js"],
   ["ads revalidate completion after postroll cleanup","src/ads.js","if(!valid()||operation||completion||fresh.ended!==true||fresh.loading===true||","if(!valid()||operation||completion||fresh.loading===true||","test/ads.test.js"],
+  ["ads preserve cancelled provider aggregate failure diagnostics","src/ads.js","if(error instanceof AggregateError)report(error,op,provider);","if(false)report(error,op,provider);","test/ads.test.js"],
+  ["ads capture observer error context before dispatch","src/ads.js","Promise.resolve(fn(value)).catch(error=>reportContext(error,context))","Promise.resolve(fn(value)).catch(error=>report(error,op,provider))","test/ads.test.js"],
   [
     "ads started waterfall boundary",
     "src/ads.js",

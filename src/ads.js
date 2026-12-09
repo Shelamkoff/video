@@ -75,13 +75,19 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
       skipAvailable:!!(visible?.attempt?.started&&visible.attempt.provider.skip),
       attemptedBreakIds:Object.freeze([...attempted])});
   }
-  function report(error,op,provider){
-    const context=Object.freeze({sourceRevision:op?.revision??revision,break:op?.break??null,providerId:provider?.id??null});
+  function failureContext(op,provider){
+    return Object.freeze({sourceRevision:op?.revision??revision,break:op?.break??null,providerId:provider?.id??null});
+  }
+  function reportContext(error,context){
     try{Promise.resolve(onError(error,context)).catch(()=>{})}catch{/* Observer failures cannot own playback. */}
   }
+  function report(error,op,provider){reportContext(error,failureContext(op,provider))}
   function callback(fn,value,op,provider){
-    try{Promise.resolve(fn(value)).catch(error=>report(error,op,provider))}
-    catch(error){report(error,op,provider)}
+    // Capture before dispatch: an asynchronous observer can fail after the
+    // mutable operation has advanced to another break or source.
+    const context=failureContext(op,provider);
+    try{Promise.resolve(fn(value)).catch(error=>reportContext(error,context))}
+    catch(error){reportContext(error,context)}
   }
   function notify(){
     if(!listeners.size)return;
@@ -146,7 +152,13 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
       let outcome;
       try{outcome=await provider.playBreak(context)}
       catch(error){
-        if(!isCurrent()){result='cancelled';break}
+        if(!isCurrent()){
+          // Ordinary aborts are expected. Aggregate failures can include
+          // resource cleanup errors from a cancelled provider: retain the
+          // original break diagnostics without restarting obsolete playback.
+          if(error instanceof AggregateError)report(error,op,provider);
+          result='cancelled';break;
+        }
         failed=true;report(error,op,provider);event('provider-error',op,provider);
         op.attempt=null;
         if(attempt.started){result='failed';break}

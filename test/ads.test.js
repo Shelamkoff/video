@@ -344,3 +344,48 @@ test('post-roll cleanup rechecks actual completion rather than announcing an ear
   assert.deepEqual(played,['post']);assert.deepEqual(completed,[0]);
   f.player.destroy();
 });
+
+test('late aggregate provider errors remain visible after cancellation without reviving obsolete ads',async()=>{
+  for(const action of ['source','remove']){
+    const f=fixture(),hold=deferred(),reports=[],calls=[];
+    const cleanup=new AggregateError([Error('could not stop ad')],'provider cleanup failed');
+    const ads=createAdController(f.player,{schedule,providers:[
+      provider('direct',async ctx=>{calls.push(ctx.break.id);ctx.markStarted();await hold.promise}),
+      provider('fallback',()=>{calls.push('fallback');return 'no-fill'})
+    ],onError:(error,context)=>reports.push({error,context})});
+    const off=f.player.use(ads.plugin);
+    const pending=ads.play(),cancelled=assert.rejects(pending,{name:'AbortError'});
+    await flush();assert.equal(ads.getState().phase,'playing');
+    if(action==='source')await f.player.loadSource({kind:'custom',src:'next'});else off();
+    hold.reject(cleanup);await cancelled;await flush();
+    assert.deepEqual(calls,['preroll']);
+    assert.deepEqual(f.calls,action==='source'?['load:next']:[]);
+    assert.deepEqual(reports,[{error:cleanup,context:{sourceRevision:0,break:schedule[0],providerId:'direct'}}]);
+    assert.equal(ads.getState().busy,false);
+    f.player.destroy();
+  }
+});
+
+test('async advertising observer failures keep their original break and source revision',async()=>{
+  const f=fixture(),eventFailure=deferred(),idleFailure=deferred(),reports=[];
+  const eventError=Error('late break observer'),idleError=Error('late idle observer');
+  let heldEvent=false,heldIdle=false;
+  const ads=createAdController(f.player,{schedule,providers:[
+    provider('direct',ctx=>{ctx.markStarted();return 'completed'})
+  ],onEvent(event){
+    if(event.type==='break-end'&&event.break.id==='preroll'&&!heldEvent){heldEvent=true;return eventFailure.promise}
+  },onError:(error,context)=>reports.push({error,context})});
+  ads.subscribe(state=>{
+    if(state.phase==='idle'&&state.sourceRevision===0&&!heldIdle){heldIdle=true;return idleFailure.promise}
+  });
+  f.player.use(ads.plugin);await ads.play();await flush();
+  assert.equal(heldEvent,true);assert.equal(heldIdle,true);
+  await f.player.loadSource({kind:'custom',src:'next'});await ads.play();await flush();
+  eventFailure.reject(eventError);idleFailure.reject(idleError);await flush();
+  assert.deepEqual(reports,[
+    {error:eventError,context:{sourceRevision:0,break:schedule[0],providerId:null}},
+    {error:idleError,context:{sourceRevision:0,break:null,providerId:null}}
+  ]);
+  assert.equal(ads.getState().sourceRevision,1);assert.equal(ads.getState().busy,false);
+  f.player.destroy();
+});
