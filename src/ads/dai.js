@@ -49,9 +49,10 @@ export function createImaDaiContentCoordinates(player,session){
   function project(raw){
     const points=usable(raw);
     if(!points)return null;
-    const duration=session.toContentTime(raw.duration),position=session.toContentTime(raw.currentTime);
-    if(finite(duration)===null||duration<=0||duration>raw.duration||
-      finite(position)===null||position>duration||position>raw.currentTime||
+    const duration=session.toContentTime(raw.duration);
+    if(finite(duration)===null||duration<=0||duration>raw.duration||usable(raw)!==points)return null;
+    const position=session.toContentTime(raw.currentTime);
+    if(finite(position)===null||position>duration||position>raw.currentTime||
       usable(raw)!==points)return null;
     return Object.freeze({...raw,duration,currentTime:position,live:false});
   }

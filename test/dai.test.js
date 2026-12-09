@@ -915,3 +915,43 @@ for(const dash of [false,true]){
     }
   }
 }
+
+
+for(const dash of [false,true]){
+  for(const action of ['ad','fatal','dispose','metadata','invalid-duration']){
+    test('DAI '+(dash?'DASH':'HLS')+' discards content conversion invalidated by '+action,async()=>{
+      for(const operation of ['project','resolveSeek']){
+        const f=fixture({dash,syncLoad:true,syncManifest:true,factory:{enableVodSeeking:true}});
+        const session=await f.open();
+        let disposal;
+        try{
+          const player=session.player,points=configureMappedSample(f),manager=f.manager();
+          f.video.currentTime=8;
+          const state=await player.getState();
+          const mapping=createImaDaiContentCoordinates(player,f.handles[0]);
+          const convert=manager.contentTimeForStreamTime,reads=[],seeks=[];
+          const resolve=manager.streamTimeForContentTime;
+          manager.streamTimeForContentTime=time=>{seeks.push(time);return resolve(time)};
+          manager.contentTimeForStreamTime=time=>{
+            reads.push(time);
+            if(reads.length===1){
+              if(action==='ad')manager.emit('AD_PERIOD_STARTED');
+              else if(action==='fatal')f.engine().fail();
+              else if(action==='dispose')disposal=session.destroy();
+              else if(action==='metadata')manager.setCuePoints(points.map(point=>({...point})));
+              else if(action==='invalid-duration')return NaN;
+            }
+            return convert(time);
+          };
+          const result=operation==='project'?mapping.project(state):mapping.resolveSeek(10,state);
+          assert.equal(result,null,operation);
+          assert.deepEqual(reads,[20],operation);
+          assert.deepEqual(seeks,[],operation);
+          assert.equal(f.video.currentTime,8);
+        }finally{await (disposal??session.destroy())}
+        assert.equal(f.manager().boundary.count(),0);
+        assert.equal(f.engine().boundary.count(),0);
+      }
+    });
+  }
+}

@@ -1392,6 +1392,7 @@ const mutants=[
     "value",
     "test/content-time.test.js"
   ],
+  ["DAI checks content ownership and duration before the second conversion","src/ads/dai.js","    const duration=session.toContentTime(raw.duration);\n    if(finite(duration)===null||duration<=0||duration>raw.duration||usable(raw)!==points)return null;\n    const position=session.toContentTime(raw.currentTime);\n    if(finite(position)===null||position>duration||position>raw.currentTime||","    const duration=session.toContentTime(raw.duration),position=session.toContentTime(raw.currentTime);\n    if(finite(duration)===null||duration<=0||duration>raw.duration||\n      finite(position)===null||position>duration||position>raw.currentTime||","test/dai.test.js"],
   ["DAI content mapping excludes pending snapback","src/ads/dai.js","!observed?.ready||observed.pending||!observed.cuePoints","!observed?.ready||!observed.cuePoints","test/dai.test.js"],
   ["DAI content mapping excludes observed cue periods","src/ads/dai.js","insideCue(observed.cuePoints,raw.currentTime)||insideCue(observed.cuePoints,position)","false","test/dai.test.js"],
   ["DAI content mapping excludes stale media duration","src/ads/dai.js","video.seeking===true||video.duration!==raw.duration||raw.ended===true","video.seeking===true||raw.ended===true","test/dai.test.js"],
