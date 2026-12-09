@@ -1,0 +1,77 @@
+name: WebKit media pipeline diagnostics
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/webkit-media-diagnostics.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        pipeline: [default, request-playbin2, request-playbin3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx playwright install --with-deps webkit
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: node scripts/browser-fixture.mjs
+      - name: Record browser and media environment
+        run: |
+          mkdir -p .media-diagnostics
+          {
+            uname -a
+            cat /etc/os-release
+            node --version
+            npx playwright --version
+            cat node_modules/playwright-core/browsers.json
+            ffprobe -v error -show_format -show_streams -of json .test-media/fixture.mp4
+            if command -v gst-inspect-1.0 >/dev/null; then
+              gst-inspect-1.0 --version
+              gst-inspect-1.0 playbin | head -n 18 || true
+              gst-inspect-1.0 playbin3 | head -n 18 || true
+            fi
+          } > .media-diagnostics/environment.txt 2>&1
+          cat .media-diagnostics/environment.txt
+      - name: Compare repeated native and managed media loads with pipeline tracing
+        env:
+          PIPELINE: ${{ matrix.pipeline }}
+          GST_DEBUG: 'webkitmediaplayer:5,playbin*:4,qtdemux:4'
+          GST_DEBUG_NO_COLOR: '1'
+          DEBUG: 'pw:browser'
+        run: |
+          # These are diagnostic requests, not guaranteed engine selections.
+          # WebKit revisions differ in which environment variable they honor.
+          # Check the emitted media-pipeline logs before interpreting a contrast.
+          unset WEBKIT_GST_USE_PLAYBIN2 WEBKIT_GST_USE_PLAYBIN3
+          case "$PIPELINE" in
+            default) ;;
+            request-playbin2) export WEBKIT_GST_USE_PLAYBIN2=1 ;;
+            request-playbin3) export WEBKIT_GST_USE_PLAYBIN3=1 ;;
+            *) exit 2 ;;
+          esac
+          printf 'Requested configuration: %s\n' "$PIPELINE" > .media-diagnostics/configuration.txt
+          env | grep -E '^WEBKIT_GST_USE_PLAYBIN[23]=' >> .media-diagnostics/configuration.txt || true
+          status=0
+          npx playwright test --project=webkit --workers=1 --repeat-each=15 --retries=0 --grep 'native matching layout and hidden preview surfaces preserve HTTP chapter video metadata|native WebVTT chapter track loads automatically and explicit metadata overrides it$|native chapter isolation on demo surface: view-without-track$|WebVTT sprites crop the correct image region without starting another video request$' > .media-diagnostics/playwright.log 2>&1 || status=$?
+          grep -E 'Running [0-9]+ tests|[0-9]+ (passed|failed)|Expected:|Received:|Native chapter evidence|Matching layout native chapter evidence|Demo view layout isolation evidence|media failure evidence' .media-diagnostics/playwright.log | tail -n 80 || true
+          grep -Ei 'playbin3|creating pipeline|duration query failed|duration.*invalid' .media-diagnostics/playwright.log > .media-diagnostics/pipeline-evidence.txt || true
+          printf 'Playwright exit status: %s\n' "$status"
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: webkit-pipeline-${{ matrix.pipeline }}-${{ github.run_attempt }}
+          path: |
+            .media-diagnostics/
+            test-results/
+          include-hidden-files: true
+          if-no-files-found: warn
