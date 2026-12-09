@@ -244,27 +244,48 @@ test.describe('touch gestures',()=>{
 });
 
 test('native WebVTT chapter track loads automatically and explicit metadata overrides it',async({page})=>{
-  await page.route('**/native-chapters.vtt',route=>route.fulfill({contentType:'text/vtt',body:'WEBVTT\n\n00:00.000 --> 00:06.000\nOpening\n\n00:06.000 --> 00:12.000\nFinale\n'}));
   await page.evaluate(async()=>{
     const {createVideoPlayer}=await import('/src/index.js');
     const {createNativeProvider}=await import('/src/native.js');
     const {mountVideoView}=await import('/src/view.js');
     const root=document.createElement('div'),video=document.createElement('video');root.id='native-chapters-test';
     video.src=document.querySelector('#media').src;
-    const track=document.createElement('track');track.kind='chapters';track.srclang='en';track.src='/native-chapters.vtt';
+    const track=document.createElement('track');track.kind='chapters';track.srclang='en';track.src='/.test-media/native-chapters.vtt';
     video.append(track);root.append(video);document.querySelector('.demo').append(root);
     const player=createVideoPlayer(createNativeProvider(video));
     const view=mountVideoView(root,player,{video,chapterLanguage:'en'});
-    window.nativeChapterTest={view,player,track};
+    window.nativeChapterTest={view,player,track,video,root};
   });
   const root=page.locator('#native-chapters-test');
-  await expect(root.locator('.vp-markers span')).toHaveCount(1,{timeout:15000});
-  await root.getByRole('button',{name:'Settings'}).click();
-  await expect(root.getByRole('combobox',{name:'Chapter'}).locator('option')).toHaveText(['Choose chapter','0:00 · Opening','0:06 · Finale']);
-  await page.evaluate(()=>window.nativeChapterTest.view.setMetadata({chapters:[]}));
-  await expect(root.locator('.vp-markers span')).toHaveCount(0);
-  expect(await page.evaluate(()=>window.nativeChapterTest.track.track.mode)).toBe('disabled');
-  await page.evaluate(()=>{window.nativeChapterTest.view.destroy();window.nativeChapterTest.player.destroy();});
+  try{
+    // Keep the actual HTTP media and native WebVTT fetch separate from
+    // assertions about the library's chapter rendering.
+    await expect.poll(()=>page.evaluate(()=>window.nativeChapterTest.video.duration),{timeout:15000}).toBeGreaterThan(6);
+    await expect.poll(()=>page.evaluate(()=>window.nativeChapterTest.track.readyState),{timeout:15000}).toBe(2);
+    await expect.poll(()=>page.evaluate(()=>Array.from(window.nativeChapterTest.track.track.cues??[],cue=>({start:cue.startTime,end:cue.endTime,text:cue.text})))).toEqual([
+      {start:0,end:6,text:'Opening'},{start:6,end:12,text:'Finale'}
+    ]);
+    await expect(root.locator('.vp-markers span')).toHaveCount(1,{timeout:15000});
+    await root.getByRole('button',{name:'Settings'}).click();
+    await expect(root.getByRole('combobox',{name:'Chapter'}).locator('option')).toHaveText(['Choose chapter','0:00 · Opening','0:06 · Finale']);
+    await page.evaluate(()=>window.nativeChapterTest.view.setMetadata({chapters:[]}));
+    await expect(root.locator('.vp-markers span')).toHaveCount(0);
+    expect(await page.evaluate(()=>window.nativeChapterTest.track.track.mode)).toBe('disabled');
+  }catch(error){
+    const evidence=await page.evaluate(()=>{
+      const {video,track,root}=window.nativeChapterTest;
+      return {duration:String(video.duration),videoReady:video.readyState,networkState:video.networkState,
+        mediaError:video.error?.code??null,trackReady:track.readyState,mode:track.track.mode,
+        cues:Array.from(track.track.cues??[],cue=>({start:cue.startTime,end:cue.endTime,text:cue.text})),
+        markers:root.querySelectorAll('.vp-markers span').length,seekDisabled:root.querySelector('[data-vp=seek]')?.disabled??null};
+    }).catch(()=>null);
+    console.log('Native chapter evidence',JSON.stringify(evidence));throw error;
+  }finally{
+    await page.evaluate(()=>{
+      const {view,player,video,root}=window.nativeChapterTest;
+      view.destroy();player.destroy();video.pause();video.removeAttribute('src');video.load();root.remove();
+    });
+  }
 });
 
 test('source switch discards late state and menu responses from previous media',async({page})=>{
