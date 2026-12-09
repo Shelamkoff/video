@@ -220,3 +220,17 @@ test('external source selected by a pending episode observer supersedes ad-drive
   assert.deepEqual(errors,[]);
   f.player.destroy();f.series.destroy();
 });
+
+test('immediate playlist completion also requires a fresh ended observation',async()=>{
+  const f=fixture(),controller=new AbortController();
+  const complete=createAdPlaylistCompletion(f.player,f.series,()=>f.player.play());
+  await f.player.play();
+  await complete({sourceRevision:0,signal:controller.signal});
+  assert.deepEqual(f.calls,['play']);
+  assert.equal(f.series.getCurrentEpisode().id,'a');
+  f.end();
+  await complete({sourceRevision:0,signal:controller.signal});
+  assert.deepEqual(f.calls,['play','load:b','play']);
+  assert.equal(f.series.getCurrentEpisode().id,'b');
+  f.player.destroy();f.series.destroy();
+});

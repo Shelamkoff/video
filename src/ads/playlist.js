@@ -20,9 +20,10 @@ export function createAdPlaylistCompletion(player,playlist,play,{beforeNext}={})
       const proceed=await beforeNext(Object.freeze({sourceRevision,signal,current:before.current,next}));
       if(typeof proceed!=='boolean')throw new TypeError('Next-item decision must be boolean');
       if(!proceed||!valid())return;
-      const state=await player.getState();
-      if(!valid()||state.ended!==true||state.loading===true||state.live===true||state.seeking===true)return;
     }
+    // Even the no-countdown path must not navigate after a replay or seek.
+    const state=await player.getState();
+    if(!valid()||state.ended!==true||state.loading===true||state.live===true||state.seeking===true)return;
     const accepted=await playlist.next({expectedRevision:before.revision,expectedSourceRevision:sourceRevision,play:false});
     // A source change performed by this command invalidates the old end signal.
     // Revalidate the accepted selection instead of relying on that signal.

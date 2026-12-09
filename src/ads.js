@@ -204,7 +204,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
         if(!valid()||operation)return;
         if(state.loading===true||state.live===true){armed=false;return}
         if(state.ended===true){
-          if(!armed)return;
+          if(!armed||state.seeking===true)return;
           armed=false;
           const due=currentSchedule().post.filter(value=>!attempted.has(value.id));
           if(!valid()||operation)return;
@@ -213,6 +213,13 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
             if(result==='cancelled')return;
           }
           if(valid()&&!operation&&onContentEnded&&!completion){
+            // Post-rolls can take arbitrarily long. The original observation
+            // is not evidence that the same content is still at its end.
+            if(due.length){
+              const fresh=await player.getState();
+              if(!valid()||operation||completion||fresh.ended!==true||fresh.loading===true||
+                fresh.live===true||fresh.seeking===true)return;
+            }
             const controller=new AbortController();completion=controller;
             try{await onContentEnded(Object.freeze({sourceRevision:token.revision,signal:controller.signal}))}
             catch(error){

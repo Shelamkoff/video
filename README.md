@@ -528,7 +528,7 @@ const onContentEnded = createAdPlaylistCompletion(player, series, () => ads.play
 // Render countdown.getState() / subscribe(); call cancel() or advance().
 ```
 
-The optional gate starts after post-roll cleanup and before selecting the next item. Expiry or `advance()` allows continuation; `cancel()` leaves the completed item selected. Replay, source changes and removal of the ad controller invalidate the old decision. The helper rechecks the accepted source and playlist selection, and actual end state after the gate. The default without a gate remains immediate. Destroy the countdown when removing its surrounding view; the countdown does not own the player, ads or playlist.
+The optional gate starts after post-roll cleanup and before selecting the next item. Expiry or `advance()` allows continuation; `cancel()` leaves the completed item selected. Replay, source changes and removal of the ad controller invalidate the old decision. The controller rechecks actual content completion after post-roll cleanup. The helper rechecks the accepted source, playlist selection and current end state before navigation, both with and without a gate. The default without a gate remains immediate after that observation. Destroy the countdown when removing its surrounding view; the countdown does not own the player, ads or playlist.
 
 
 ## Viewer preferences

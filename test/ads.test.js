@@ -314,3 +314,33 @@ test('a nested source replacement never publishes obsolete advertising snapshots
   assert.equal(seen.at(-1).sourceRevision,1);assert.equal(seen.at(-1).phase,'idle');
   f.player.destroy();
 });
+
+test('a seeking end observation cannot start a post-roll or content completion',async()=>{
+  const f=fixture(),played=[],completed=[];
+  const ads=createAdController(f.player,{schedule:[{id:'post',position:'post'}],providers:[
+    provider('direct',ctx=>{played.push(ctx.break.id);ctx.markStarted();return 'completed'})
+  ],onContentEnded:ctx=>completed.push(ctx.sourceRevision)});
+  f.player.use(ads.plugin);await ads.play();await flush();
+  f.update({currentTime:100,ended:true,paused:true,seeking:true});await flush();
+  assert.deepEqual(played,[]);assert.deepEqual(completed,[]);
+  f.update({seeking:false});await flush();
+  assert.deepEqual(played,['post']);assert.deepEqual(completed,[0]);
+  f.player.destroy();
+});
+
+test('post-roll cleanup rechecks actual completion rather than announcing an earlier ended observation',async()=>{
+  const f=fixture(),wait=deferred(),played=[],completed=[];
+  const ads=createAdController(f.player,{schedule:[{id:'post',position:'post'}],providers:[
+    provider('direct',async ctx=>{played.push(ctx.break.id);ctx.markStarted();await wait.promise;return 'completed'})
+  ],onContentEnded:ctx=>completed.push(ctx.sourceRevision)});
+  f.player.use(ads.plugin);await ads.play();await flush();
+  f.update({currentTime:100,paused:true,ended:true});await flush();
+  assert.deepEqual(played,['post']);assert.equal(ads.getState().busy,true);
+  // A host can receive a new media observation even while the post-roll is
+  // releasing its resources. Do not equate settlement with content completion.
+  f.update({currentTime:0,paused:false,ended:false});wait.resolve();await flush();
+  assert.equal(ads.getState().busy,false);assert.deepEqual(completed,[]);
+  f.update({currentTime:100,paused:true,ended:true});await flush();
+  assert.deepEqual(played,['post']);assert.deepEqual(completed,[0]);
+  f.player.destroy();
+});
