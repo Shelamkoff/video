@@ -141,3 +141,61 @@ test('loss of confirmed VOD metadata cancels pending continuation before ad comp
   f.vod(true);f.begin(1);f.end(1);
   assert.deepEqual(f.calls,[20]);
 });
+
+
+test('seek planning reserves before synchronous SDK cue queries',()=>{
+  const f=fixture(),p=f.policy;f.update();
+  let nestedError,entered=false;
+  f.query(target=>{
+    if(!entered){
+      entered=true;
+      try{p.request(11)}catch(error){nestedError=error}
+    }
+    return f.points().filter(point=>point.start<=target).at(-1)??null;
+  });
+  p.request(40);
+  assert.ok(nestedError instanceof DaiSeekUnavailableError);
+  assert.match(nestedError.message,/already pending/);
+  assert.deepEqual(f.calls,[20]);
+  assert.equal(p.getState().target,40);
+  p.dispose();
+});
+
+test('a replaced cue list invalidates a seek decision made during an SDK query',()=>{
+  const f=fixture(),p=f.policy;f.update();
+  let changed=false;
+  const previous=f.points().map(value=>({...value}));
+  f.query(target=>{
+    const sampled=previous.filter(point=>point.start<=target).at(-1)??null;
+    if(!changed){
+      changed=true;
+      f.replace(previous.map(value=>({...value})));
+    }
+    return sampled;
+  });
+  assert.throws(()=>p.request(40),DaiSeekUnavailableError);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(p.getState().pending,false);
+  assert.equal(p.getState().ready,true);
+  f.query(target=>f.points().filter(point=>point.start<=target).at(-1)??null);
+  p.request(40);assert.deepEqual(f.calls,[20]);
+  p.dispose();
+});
+
+test('cancellation during the final SDK query cannot resurrect a deferred continuation',()=>{
+  const f=fixture(),p=f.policy;f.update();p.request(40);f.begin(1);
+  let queries=0;
+  f.query(target=>{
+    const sampled=f.points().filter(point=>point.start<=target).at(-1)??null;
+    // The first query verifies the just-completed cue. The next one
+    // starts planning the continuation and can synchronously cancel it.
+    if(++queries===2)assert.equal(p.cancel(),true);
+    return sampled;
+  });
+  f.end(1);
+  assert.equal(queries>=2,true);
+  assert.deepEqual(f.calls,[20]);
+  assert.equal(p.getState().pending,false);
+  p.advance();assert.deepEqual(f.calls,[20]);
+  p.dispose();
+});

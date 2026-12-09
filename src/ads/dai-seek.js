@@ -18,7 +18,7 @@ export class DaiSeekUnavailableError extends Error {
 export function createDaiSeekPolicy({
   getDuration,getPosition,isVod,isSeeking,isAd,isUsable,isSeekable,previousCuePoint,seek,onChange=()=>{},onError=()=>{}
 }){
-  let points=null,pending=null,closed=false,writing=false;
+  let points=null,pending=null,closed=false,writing=false,planning=false;
   const report=error=>{try{onError(error)}catch{/* Host observations cannot own seeking. */}};
   const notify=()=>{try{onChange()}catch(error){report(error)}};
   function ready(){
@@ -53,42 +53,49 @@ export function createDaiSeekPolicy({
     }
     throw new DaiSeekUnavailableError('DAI cue point status could not be verified');
   }
-  function plan(target){
-    if(!ready())throw new DaiSeekUnavailableError('DAI VOD cue points are not ready');
+  function plan(target,announced){
+    if(!ready()||points!==announced)throw new DaiSeekUnavailableError('DAI VOD cue points are not ready');
     if(!time(target)||target>getDuration())throw new RangeError('DAI seek target is outside the stream');
     // Cross-check the latest SDK cue point against the announced geometry.
     // Unknown or changed metadata must not become permission to skip.
     const observed=previousCuePoint(target);
     if(observed!=null){
       const latest=cue(observed);
-      if(!points.some(point=>same(point,latest))||latest.start>target)throw new DaiSeekUnavailableError('DAI cue point list changed');
+      if(!announced.some(point=>same(point,latest))||latest.start>target)throw new DaiSeekUnavailableError('DAI cue point list changed');
     }
-    for(const point of points){
+    for(const point of announced){
       if(point.start>=target)break;
       const value=fresh(point);
       if(!value.played)return {target,point:value,breakActive:false,started:false,ended:false};
     }
     return null;
   }
-  function issue(destination,operation){
+  function issue(destination,operation,announced,expected){
     if(!ready()||!isSeekable(destination))throw new DaiSeekUnavailableError('DAI seek destination is not available');
+    if(isAd()||isSeeking()||closed||points!==announced||pending!==expected)
+      throw new DaiSeekUnavailableError('DAI seek decision is no longer current');
     pending=operation;writing=true;
     try{seek(destination)}
     catch(error){pending=null;throw error}
     finally{writing=false;notify()}
   }
   function request(target){
-    if(closed||!isUsable())throw new DaiSeekUnavailableError('DAI session is not available');
-    if(writing||pending||isSeeking())throw new DaiSeekUnavailableError('A DAI seek is already pending');
-    if(isAd())throw new DaiSeekUnavailableError('DAI ad period owns seeking');
-    if(!ready())throw new DaiSeekUnavailableError('DAI VOD cue points are not ready');
-    const position=getPosition();
-    if(!time(position)||position>getDuration())throw new DaiSeekUnavailableError('DAI position is not available');
-    // An SDK ad-state notification can lag a native media event.
-    if(points.some(point=>position>point.start&&position<point.end))throw new DaiSeekUnavailableError('Current position lies inside a DAI ad break');
-    const operation=plan(target);
-    const destination=operation?.point.start??target;
-    issue(destination,operation);
+    if(closed)throw new DaiSeekUnavailableError('DAI session is not available');
+    if(writing||planning||pending)throw new DaiSeekUnavailableError('A DAI seek is already pending');
+    planning=true;
+    try{
+      if(!isUsable())throw new DaiSeekUnavailableError('DAI session is not available');
+      if(isSeeking())throw new DaiSeekUnavailableError('A DAI seek is already pending');
+      if(isAd())throw new DaiSeekUnavailableError('DAI ad period owns seeking');
+      if(!ready())throw new DaiSeekUnavailableError('DAI VOD cue points are not ready');
+      const announced=points,position=getPosition();
+      if(!time(position)||position>getDuration())throw new DaiSeekUnavailableError('DAI position is not available');
+      // An SDK ad-state notification can lag a native media event.
+      if(announced.some(point=>position>point.start&&position<point.end))throw new DaiSeekUnavailableError('Current position lies inside a DAI ad break');
+      const operation=plan(target,announced);
+      const destination=operation?.point.start??target;
+      issue(destination,operation,announced,null);
+    }finally{planning=false}
   }
   function cancel(){
     if(!pending)return false;
@@ -114,21 +121,27 @@ export function createDaiSeekPolicy({
   }
   function advance(){
     const operation=pending;
-    if(closed||writing||!operation)return;
-    if(!ready()){cancel();return}
-    observeBreakPosition(operation);
-    if(!operation.ended||isAd()||isSeeking())return;
-    const position=getPosition();
-    if(!time(position)||position<operation.point.end)return;
+    if(closed||writing||planning||!operation)return;
+    planning=true;
     try{
+      if(!ready()){cancel();return}
+      const announced=points;
+      observeBreakPosition(operation);
+      if(!operation.ended||isAd()||isSeeking())return;
+      const position=getPosition();
+      if(!time(position)||position<operation.point.end)return;
       // The SDK may publish its played flag after AD_BREAK_ENDED. Wait
       // until an observed update confirms it; never synthesize completion.
       if(!fresh(operation.point).played)return;
+      if(pending!==operation||closed||points!==announced)return;
       if(operation.target<=position){pending=null;notify();return}
-      const next=plan(operation.target);
+      const next=plan(operation.target,announced);
       if(next&&next.point.start<=operation.point.start)throw new DaiSeekUnavailableError('DAI snapback did not advance');
-      issue(next?.point.start??operation.target,next);
-    }catch(error){pending=null;notify();report(error)}
+      issue(next?.point.start??operation.target,next,announced,operation);
+    }catch(error){
+      if(pending===operation){pending=null;notify()}
+      report(error);
+    }finally{planning=false}
   }
   return Object.freeze({
     getState,updateCuePoints,request,cancel,breakStarted,breakEnded,advance,

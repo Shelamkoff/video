@@ -1217,6 +1217,9 @@ const mutants=[
     "",
     "test/dai.test.js"
   ],
+  ["DAI reserves seek planning before SDK callbacks","src/ads/dai-seek.js","if(writing||planning||pending)throw new DaiSeekUnavailableError('A DAI seek is already pending');","if(writing||pending)throw new DaiSeekUnavailableError('A DAI seek is already pending');","test/dai-seek.test.js"],
+  ["DAI commits only against the planned cue list","src/ads/dai-seek.js","if(isAd()||isSeeking()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||closed||pending!==expected)","test/dai-seek.test.js"],
+  ["DAI continuation cannot restore a cancelled operation","src/ads/dai-seek.js","if(isAd()||isSeeking()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||closed||points!==announced)","test/dai-seek.test.js"],
   [
     "DAI snapback earliest unplayed cue",
     "src/ads/dai-seek.js",
