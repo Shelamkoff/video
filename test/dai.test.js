@@ -696,3 +696,39 @@ test('mapped DAI resume persists content time and restores through required adve
   assert.equal(handle.getState().seek.pending,false);
   await session.destroy();
 });
+
+test('direct DAI resource disposal shares terminal completion during reentrant and overlapping cleanup',async()=>{
+  for(const destroyFailure of [false,true]){
+    const hold=deferred(),f=fixture({dash:true,syncLoad:true,destroyGate:hold,destroyFailure});
+    const context={source:f.source,video:f.video,signal:f.controller.signal};
+    const owned=await f.factory(context);
+    const manager=f.manager(),reset=manager.reset.bind(manager);
+    let nested;
+    manager.reset=()=>{nested=owned.dispose();reset()};
+    const closing=owned.dispose();
+    const outcome=closing.then(()=>({ok:true}),error=>({error}));
+    try{
+      assert.equal(nested,closing);
+      assert.equal(owned.dispose(),closing);
+      await flush();
+      let settled=false;
+      void outcome.then(()=>{settled=true});
+      await flush();assert.equal(settled,false);
+      assert.equal(f.handles[0].getState().phase,'disposed');
+      await assert.rejects(f.factory(context),/already owns/);
+      assert.equal(f.calls.filter(x=>x==='reset').length,1);
+      assert.equal(f.calls.filter(x=>x==='engine-destroy').length,1);
+    }finally{hold.resolve();await outcome}
+    const result=await outcome;
+    assert.equal(owned.dispose(),closing);
+    if(destroyFailure){
+      assert.ok(result.error instanceof VideoSessionCleanupError);
+      await assert.rejects(owned.dispose(),error=>error===result.error);
+      await assert.rejects(f.factory(context),/already owns/);
+    }else{
+      assert.equal(result.ok,true);
+      assert.equal(f.video.controls,true);assert.equal(f.video.autoplay,true);assert.equal(f.video.playbackRate,1.5);
+      const replacement=await f.factory(context);await replacement.dispose();
+    }
+  }
+});

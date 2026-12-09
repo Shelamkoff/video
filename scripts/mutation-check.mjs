@@ -1177,6 +1177,7 @@ const mutants=[
     "void sample;",
     "test/dai.test.js"
   ],
+  ["DAI shares terminal disposal including reentrant callers","src/ads/dai.js","if(disposal)return disposal;","if(disposal)return Promise.resolve();","test/dai.test.js"],
   [
     "DAI cleanup resets SDK polling",
     "src/ads/dai.js",

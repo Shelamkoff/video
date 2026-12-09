@@ -110,7 +110,7 @@ function createDaiFactory(api,transport,{
     let phase='requesting',timer=null,resolveOpening,rejectOpening,seekPolicy=null,lastSeekReady=null;
     let observedMode='unknown',manifestParsed=false;
     const saved={controls:video.controls,autoplay:video.autoplay,playbackRate:video.playbackRate};
-    let controlsOwned=false;
+    let controlsOwned=false,disposal=null;
     function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Observer isolation. */}}
     function call(fn,...args){try{Promise.resolve(fn(...args)).catch(report)}catch(error){report(error)}}
     const snapshot=()=>Object.freeze({phase,streamId,streamMode:observedMode,inAd:adBreak||adPeriod,progress,skippable,seek:seekPolicy?.getState()??null});
@@ -185,25 +185,33 @@ function createDaiFactory(api,transport,{
       publish();
       seekPolicy?.advance();
     }
-    async function dispose(){
-      if(closed)return;
-      closed=true;phase='disposed';progress=null;skippable=false;adBreak=false;adPeriod=false;seekPolicy?.dispose();
-      finishOpening(new ImaDaiStreamError('DAI session disposed'));
-      const failures=[],cleanup=fn=>{try{fn()}catch(error){failures.push(error)}};
-      for(const remove of removers.splice(0).reverse())cleanup(remove);
-      errorListeners.clear();stateListeners.clear();
-      if(controlsOwned)cleanup(()=>video.pause());
-      if(manager)cleanup(()=>manager.reset());
-      if(engine){try{await engine.destroy()}catch(error){failures.push(error)}}
-      if(controlsOwned){
-        cleanup(()=>{video.srcObject=null});
-        cleanup(()=>video.removeAttribute('src'));
-        cleanup(()=>video.load());
-        if(!failures.length)cleanup(()=>Object.assign(video,saved));
-      }
-      if(!failures.length){occupied=false;reservedUi.delete(adUiElement)}
-      publish();
-      if(failures.length)throw new VideoSessionCleanupError(failures,'DAI session cleanup failed');
+    function dispose(){
+      if(disposal)return disposal;
+      // Publish the terminal completion before invoking any SDK cleanup.
+      // Reentrant callers must await the same work, including any failure.
+      let resolve,reject;
+      disposal=new Promise((a,b)=>{resolve=a;reject=b});
+      closed=true;phase='disposed';progress=null;skippable=false;adBreak=false;adPeriod=false;
+      void (async()=>{
+        const failures=[],cleanup=fn=>{try{fn()}catch(error){failures.push(error)}};
+        cleanup(()=>seekPolicy?.dispose());
+        cleanup(()=>finishOpening(new ImaDaiStreamError('DAI session disposed')));
+        for(const remove of removers.splice(0).reverse())cleanup(remove);
+        errorListeners.clear();stateListeners.clear();
+        if(controlsOwned)cleanup(()=>video.pause());
+        if(manager)cleanup(()=>manager.reset());
+        if(engine){try{await engine.destroy()}catch(error){failures.push(error)}}
+        if(controlsOwned){
+          cleanup(()=>{video.srcObject=null});
+          cleanup(()=>video.removeAttribute('src'));
+          cleanup(()=>video.load());
+          if(!failures.length)cleanup(()=>Object.assign(video,saved));
+        }
+        if(!failures.length){occupied=false;reservedUi.delete(adUiElement)}
+        publish();
+        if(failures.length)throw new VideoSessionCleanupError(failures,'DAI session cleanup failed');
+      })().then(resolve,reject);
+      return disposal;
     }
     try{
       const request=await createRequest(context);checkAbort(signal);
