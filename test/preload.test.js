@@ -4,6 +4,7 @@ import {createVideoPlayer} from '../src/index.js';
 import {createVideoSessionManager} from '../src/session.js';
 import {createVideoPlaylist} from '../src/playlist.js';
 import {createPlaylistPreload} from '../src/plugins/preload.js';
+import {createStitchedTimeline,createStitchedContentCoordinates} from '../src/ads/ssai.js';
 
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 async function flush(){for(let i=0;i<120;i++)await Promise.resolve()}
@@ -245,5 +246,80 @@ test('a late external reservation is not adopted as owned work',async()=>{
   assert.equal(f.preload.getState().phase,'skipped');
   await f.preload.cancel();
   assert.equal(f.manager.preparedSource.src,'external');
+  await f.destroy();
+});
+
+function stitched(player,postStart=90){
+  return createStitchedContentCoordinates(player,createStitchedTimeline(100,[
+    {id:'mid',start:40,end:50},{id:'post',start:postStart,end:100}
+  ]));
+}
+
+test('stitched preload uses content remaining time and ignores midroll, postroll and unmatched duration',async()=>{
+  let mapping=null;const contexts=[];
+  const f=fixture({options:{leadSeconds:3,coordinates:()=>mapping,shouldPrepare(ctx){contexts.push(ctx);return true}}});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  mapping=stitched(f.manager.player);
+  for(const patch of [{currentTime:45},{currentTime:95},{currentTime:87,duration:99},{currentTime:86,duration:100}]){
+    f.current().update(patch);await flush();
+    assert.equal(f.manager.preparationReserved,false);
+  }
+  assert.deepEqual(contexts,[]);
+  f.current().update({currentTime:87});await flush();
+  assert.equal(f.manager.preparedSource.src,'b');
+  assert.equal(contexts.length,1);
+  assert.equal(contexts[0].duration,80);
+  assert.equal(contexts[0].position,77);
+  assert.equal(contexts[0].remainingSeconds,3);
+  assert.equal(f.prepared[0],contexts[0]);
+  await f.playlist.next();await flush();
+  assert.deepEqual(f.calls,['open:a','play:a','prepare:b','close:a','activate:b']);
+  await f.destroy();
+});
+
+test('missing or stale mapping never falls back to stream coordinates',async()=>{
+  let mapping=null;
+  const f=fixture({options:{leadSeconds:10,coordinates:()=>mapping}});
+  mapping=stitched(f.manager.player); // Bound before the first source is adopted.
+  assert.throws(()=>createPlaylistPreload(f.manager,f.playlist,{leadSeconds:10,shouldPrepare:()=>true,coordinates:null}),TypeError);
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:96});await flush();
+  assert.equal(f.manager.preparationReserved,false);
+  mapping=null;f.preload.refresh();await flush();
+  assert.equal(f.manager.preparationReserved,false);
+  mapping=stitched(f.manager.player,99);f.preload.refresh();await flush();
+  assert.equal(f.manager.preparedSource.src,'b');
+  await f.destroy();
+});
+
+test('a replaced mapping detaches an unresolved observation and admits the new content position',async()=>{
+  let mapping=null;const hold=deferred(),f=fixture({options:{leadSeconds:3,coordinates:()=>mapping}});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  mapping=stitched(f.manager.player);
+  f.current().reader(()=>hold.promise);await flush();
+  f.current().update({currentTime:93});f.current().reader(null);await flush();
+  assert.equal(f.manager.preparationReserved,false);
+  mapping=stitched(f.manager.player,95);f.preload.refresh();await flush();
+  assert.equal(f.manager.preparedSource.src,'b');
+  assert.equal(f.prepared[0].remainingSeconds,2);
+  hold.resolve({duration:100,currentTime:89,paused:false,ended:false,live:false});await flush();
+  assert.equal(f.prepared.length,1);
+  assert.equal(f.calls.filter(x=>x==='prepare:b').length,1);
+  await f.destroy();
+});
+
+test('a policy cannot admit speculation after replacing the authoritative mapping',async()=>{
+  let mapping=null,checks=0;
+  const f=fixture({options:{leadSeconds:3,coordinates:()=>mapping,
+    shouldPrepare(){if(++checks===1)mapping=null;return true}}});
+  f.manager.player.use(f.preload.plugin);await f.playlist.next({play:true});await flush();
+  mapping=stitched(f.manager.player);
+  f.current().update({currentTime:88});await flush();
+  assert.equal(checks,1);
+  assert.equal(f.manager.preparationReserved,false);
+  assert.deepEqual(f.calls,['open:a','play:a']);
+  mapping=stitched(f.manager.player);f.preload.refresh();await flush();
+  assert.equal(checks,2);
+  assert.equal(f.manager.preparedSource.src,'b');
   await f.destroy();
 });

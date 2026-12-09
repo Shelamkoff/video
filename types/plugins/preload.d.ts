@@ -1,4 +1,4 @@
-import type {VideoPlugin,VideoSource} from '../index.js';
+import type {VideoPlugin,VideoSource,VideoContentCoordinatesResolver} from '../index.js';
 import type {VideoSessionManager} from '../session.js';
 import type {VideoPlaylist,VideoPlaylistState} from '../playlist.js';
 
@@ -6,6 +6,7 @@ export interface PlaylistPreloadContext {
   readonly sourceRevision:number;
   readonly current:NonNullable<VideoPlaylistState['current']>;
   readonly next:VideoPlaylistState['items'][number];
+  /** Content duration in mapped mode; raw media duration otherwise. */
   readonly duration:number;
   readonly position:number;
   readonly remainingSeconds:number;
@@ -22,6 +23,8 @@ export interface PlaylistPreloadOptions {
   readonly shouldPrepare:(context:PlaylistPreloadContext)=>boolean;
   /** Suppress new speculative work during ads or other host ownership. */
   readonly blocked?:()=>boolean;
+  /** Optional source-bound content timeline. Null metadata or an ad observation suppresses new preparation. */
+  readonly coordinates?:VideoContentCoordinatesResolver;
   readonly onPrepared?:(context:PlaylistPreloadContext)=>void|Promise<void>;
   readonly onError?:(error:unknown)=>void|Promise<void>;
 }

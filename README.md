@@ -669,14 +669,15 @@ Use the same `openVideoSource({kind: 'dai', src: movieId}, {video, factories: {d
 Use the HLS or Shaka factory with `streamMode: 'live'`, an authorized SDK LiveStreamRequest and the corresponding HLS/DASH format. Explicit mode waits for actual stream-type metadata and rejects mismatches. The default HLS auto mode and Shaka VOD mode remain compatible. Live sessions never enable VOD snapback; raw native controls, DVR seek, goLive and rate changes remain unavailable. Read the player's live state, timeline and diagnostics; `handle.getState().streamMode` reports the first confirmed session type. The SDK's live time conversion uses stream coordinates. Do not combine with client-side advertising for the same inventory.
 
 
-#### Content-time history, segments and chapters
+#### Content-time history, segments, chapters and preload
 
 ```js
 import { createStitchedContentCoordinates } from '@shelamkoff/video/ads/ssai';
 
 const mapping = createStitchedContentCoordinates(player, timeline);
 const coordinates = revision => revision === mapping.sourceRevision ? mapping : null;
-// Pass coordinates to createVideoHistory, createVideoResume, createSegmentSkip or createChapterNavigation.
+// Pass coordinates to createVideoHistory, createVideoResume, createSegmentSkip,
+// createChapterNavigation or createPlaylistPreload.
 ```
 
-These consumers use content time when explicitly configured. Supply authoritative metadata for each media revision and return null while it is unavailable. Ads and mismatched observations do not produce content positions. The default policy denies forward seeks that cross inserted ads; an explicit service-aware authorization callback can delegate to the advertising provider's own seek policy. Actual commands are still issued on the original player in raw stream coordinates. Use a separate storage namespace for content-time history. Native controls and other unadapted consumers still use stream time.
+These consumers use content time when explicitly configured. Supply authoritative metadata for each media revision and return null while it is unavailable. Ads and mismatched observations do not produce content positions. When passed to playlist preload, leadSeconds and the policy context use content time; no new preparation starts during an ad or unavailable mapping. A previously accepted preparation is not implicitly discarded, and the plugin still does not advance or skip advertising. The default policy denies forward seeks that cross inserted ads; an explicit service-aware authorization callback can delegate to the advertising provider's own seek policy. Actual commands are still issued on the original player in raw stream coordinates. Use a separate storage namespace for content-time history. Native controls and other unadapted consumers still use stream time.

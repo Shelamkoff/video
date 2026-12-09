@@ -232,10 +232,11 @@ const streamingPreparer=createBrowserSessionOpener(root,{
   async verifyPrepared(session,signal){await waitForVideoReady(session.player,{timeoutMs:10000,...(signal?{signal}:{})})}
 });
 const streamManager=createVideoSessionManager({openSource:streamingPreparer,prepareSource:streamingPreparer.prepare});
-await streamManager.prepare('/next.m3u8');await streamManager.clearPrepared();await streamManager.destroy();
+await streamManager.prepare('/next.m3u8');await streamManager.clearPrepared();
+const streamPlaylist=createVideoPlaylist(streamManager.player,[{id:'one',source:{kind:'native',src:'/movie.mp4'}},{id:'two',source:{kind:'hls',src:'/stream.m3u8'}}]);
 
 import {createPlaylistPreload,type PlaylistPreloadState} from '@shelamkoff/video/plugins/preload';
-const preload=createPlaylistPreload(streamManager,mixedPlaylist,{leadSeconds:15,shouldPrepare:context=>context.next.source.kind==='hls'});
+const preload=createPlaylistPreload(streamManager,streamPlaylist,{leadSeconds:15,shouldPrepare:context=>context.next.source.kind==='hls'});
 const stopPreload=streamManager.player.use(preload.plugin);
 const preloadState:PlaylistPreloadState=preload.getState();
 preload.refresh();await preload.cancel();stopPreload();
@@ -280,5 +281,8 @@ const mappedHistory=createVideoHistory(sourcePlayer,serial,{key:'content:series'
 const mappedResume=createVideoResume(sourcePlayer,{key:'content:movie',storage:localStorage,coordinates:resolveStitchedCoordinates});
 const mappedSegments=createSegmentSkip(sourcePlayer,segmentIndex,{coordinates:resolveStitchedCoordinates});
 const mappedChapters=createChapterNavigation(sourcePlayer,chapterIndex,{coordinates:resolveStitchedCoordinates});
+const preloadCoordinates=createStitchedContentCoordinates(streamManager.player,stitchedTimeline);
+const mappedPreload=createPlaylistPreload(streamManager,streamPlaylist,{leadSeconds:10,coordinates:revision=>revision===preloadCoordinates.sourceRevision?preloadCoordinates:null,shouldPrepare:context=>context.remainingSeconds<=10});
+const removeMappedPreload=streamManager.player.use(mappedPreload.plugin);mappedPreload.refresh();await mappedPreload.cancel();removeMappedPreload();streamPlaylist.destroy();await streamManager.destroy();
 await mappedHistory.save();await mappedResume.restore();await mappedSegments.getCandidate();await mappedChapters.seek(12);
 mappedSegments.destroy();mappedChapters.destroy();

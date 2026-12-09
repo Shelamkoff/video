@@ -964,6 +964,9 @@ const mutants=[
     "if(false)throw error;",
     "test/session.test.js"
   ],
+  ["preload uses projected content time","src/plugins/preload.js","const state=projectContentState(raw,mapping);","const state=raw;","test/preload.test.js"],
+  ["preload detaches obsolete mapping reads","src/plugins/preload.js","if(readToken&&readToken.mapping!==mapping)invalidate();","if(false&&readToken&&readToken.mapping!==mapping)invalidate();","test/preload.test.js"],
+  ["preload rechecks authoritative mapping after policy","src/plugins/preload.js","return fresh===mapping&&canAdmit()&&same();","return canAdmit()&&same();","test/preload.test.js"],
   [
     "preload configured lead time",
     "src/plugins/preload.js",

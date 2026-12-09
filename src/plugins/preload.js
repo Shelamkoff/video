@@ -1,15 +1,18 @@
+import {resolveContentCoordinates,projectContentState} from '../content-time.js';
+
 /**
  * Speculative next-item preparation. The session manager owns media and
  * navigation; this optional plugin only decides when to request preparation.
  */
 export function createPlaylistPreload(manager,playlist,{
-  leadSeconds,shouldPrepare,blocked=()=>false,onError=error=>console.error(error),onPrepared=()=>{}
+  leadSeconds,shouldPrepare,blocked=()=>false,coordinates,onError=error=>console.error(error),onPrepared=()=>{}
 }={}){
   const player=manager?.player;
   if(!player?.capabilities?.source||typeof manager.prepare!=='function'||typeof manager.clearPrepared!=='function'||
     !playlist||typeof playlist.getState!=='function'||typeof playlist.subscribe!=='function')throw new TypeError('Expected a session manager and playlist');
   if(!Number.isFinite(leadSeconds)||leadSeconds<=0)throw new RangeError('Preload lead time must be positive and finite');
   if([shouldPrepare,blocked,onError,onPrepared].some(fn=>typeof fn!=='function'))throw new TypeError('Expected preload callbacks');
+  if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   let active=false,disposed=false,selection=null,observedRevision=player.sourceRevision;
   let attemptedRevision=null,ownedRevision=null,readToken=null,dirty=false,job=null,clearing=null;
   let phase='idle',nextId=null;
@@ -58,19 +61,32 @@ export function createPlaylistPreload(manager,playlist,{
         ownedRevision=null;
       }
       dirty=true;
-      if(readToken||!eligible())return;
-      const snapshot=selection;
+      if((readToken&&coordinates===undefined)||!eligible())return;
+      const snapshot=selection,revision=observedRevision;
+      const mapping=resolveContentCoordinates(player,coordinates);
+      if(!canAdmit()||selection!==snapshot||revision!==observedRevision||revision!==player.sourceRevision)return;
+      if(mapping===null){invalidate();return}
+      // A replacement mapping must not wait for an obsolete provider read.
+      if(readToken&&readToken.mapping!==mapping)invalidate();
+      if(readToken)return;
       const index=(snapshot.currentIndex+1)%snapshot.items.length;
       const next=snapshot.items[index];
       if(!next)return;
-      const token={revision:observedRevision,selection:snapshot};
+      const token={revision,selection:snapshot,mapping};
       readToken=token;dirty=false;
-      const current=()=>eligible()&&readToken===token&&selection===snapshot&&
-        token.revision===player.sourceRevision;
+      const same=()=>readToken===token&&selection===snapshot&&token.revision===player.sourceRevision;
+      const current=()=>{
+        if(!eligible()||!same())return false;
+        if(coordinates===undefined)return true;
+        const fresh=resolveContentCoordinates(player,coordinates);
+        return fresh===mapping&&canAdmit()&&same();
+      };
       void (async()=>{
         try{
-          const state=await player.getState();
+          const raw=await player.getState();
           if(!current())return;
+          const state=projectContentState(raw,mapping);
+          if(!state||(coordinates!==undefined&&!current()))return;
           if(state.live!==false||state.paused!==false||state.ended!==false||state.loading===true||state.seeking===true||
             !Number.isFinite(state.duration)||state.duration<=0||!Number.isFinite(state.currentTime)||state.currentTime<0)return;
           const remaining=state.duration-state.currentTime;
