@@ -46,11 +46,15 @@ export function createVideoMediaSession(player,{
   const current=()=>active&&!player.destroyed;
   function publishMetadata(){
     if(!active||!('metadata' in session)||lastMetadata===metadata)return;
-    const value=metadata;
+    const value=metadata,expectedContent=contentRevision;
     lastMetadata=value;
     attempt(()=>{
-      if(value===null||!createMetadata)session.metadata=null;
-      else session.metadata=createMetadata({...value,artwork:value.artwork.map(image=>({...image}))});
+      const prepared=value===null||!createMetadata?null:
+        createMetadata({...value,artwork:value.artwork.map(image=>({...image}))});
+      // Metadata factories are host code. A nested update, logical source
+      // switch or teardown must not be overwritten by this older result.
+      if(current()&&metadata===value&&lastMetadata===value&&
+        contentRevision===expectedContent&&player.contentRevision===expectedContent)session.metadata=prepared;
     });
   }
   function publishPlayback(value){

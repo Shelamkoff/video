@@ -260,3 +260,36 @@ test('partial API support does not manufacture metadata or repeatedly call unsup
   handlers.get('play')({});await flush();assert.deepEqual(other.calls,['play']);
   other.player.destroy();assert.equal(handlers.size,0);
 });
+
+test('metadata factory cannot publish a stale value after a nested update, source switch or removal',async()=>{
+  for(const action of ['update','source','remove']){
+    const f=fixture(),p=platform();
+    let armed=false,triggered=false,off,replacement;
+    const controller=bridge(f,p,{createMetadata(value){
+      if(armed&&!triggered){
+        triggered=true;
+        if(action==='update')controller.setMetadata({title:'Replacement'});
+        else if(action==='source')replacement=f.player.loadSource(source('b'));
+        else off();
+      }
+      return value;
+    }});
+    off=f.player.use(controller.plugin);await flush();
+    controller.setMetadata({title:'Initial'});
+    assert.equal(p.session.metadata.title,'Initial');
+    const before=p.metadataWrites.length;
+    armed=true;
+    controller.setMetadata({title:'Obsolete'});
+    if(replacement)await replacement;
+    await flush();
+    assert.equal(triggered,true);
+    assert.deepEqual(p.metadataWrites.slice(before).map(value=>value?.title??null),
+      action==='update'?['Replacement']:[null]);
+    assert.equal(p.session.metadata?.title??null,action==='update'?'Replacement':null);
+    if(action==='remove'){
+      assert.equal(p.handlers.size,0);
+      assert.equal(f.listeners.size,0);
+    }
+    f.player.destroy();
+  }
+});

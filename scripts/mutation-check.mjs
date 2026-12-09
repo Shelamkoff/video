@@ -849,6 +849,7 @@ const mutants=[
     "return true;",
     "test/recovery.test.js"
   ],
+  ["media session rejects obsolete constructed metadata","src/media-session.js","if(current()&&metadata===value&&lastMetadata===value&&\n        contentRevision===expectedContent&&player.contentRevision===expectedContent)session.metadata=prepared;","session.metadata=prepared;","test/media-session.test.js"],
   [
     "media session logical metadata identity",
     "src/media-session.js",
