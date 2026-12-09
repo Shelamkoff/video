@@ -137,3 +137,47 @@ test('IMA validates setup, invalid request and aborted factory results',async()=
   assert.deepEqual(delayed.calls,[]);
   await assert.rejects(delayed.provider.playBreak(r.value),{name:'AbortError'});
 });
+
+
+test('IMA abort during cue point inspection or slot sizing stops initialization and releases the loader',async()=>{
+  for(const phase of ['cue points','slot size']){
+    const r=context(),reason=Error('opening cancelled during '+phase);
+    let sizeReads=0,sizePropertyReads=0,registrations=0;
+    const f=fixture({getSize(){
+      sizeReads++;
+      if(phase==='slot size')r.controller.abort(reason);
+      return {get width(){sizePropertyReads++;return 640},height:360};
+    }});
+    const add=f.manager.addEventListener;
+    f.manager.addEventListener=(...args)=>{registrations++;add(...args)};
+    if(phase==='cue points')f.manager.getCuePoints=()=>{r.controller.abort(reason);return []};
+    const pending=f.provider.playBreak(r.value),rejected=assert.rejects(pending,error=>error===reason);
+    await flush();f.load();await rejected;
+    assert.equal(sizeReads,phase==='cue points'?0:1);
+    assert.equal(sizePropertyReads,0);
+    assert.equal(registrations,0);
+    assert.equal(r.started(),0);
+    assert.deepEqual(f.calls,[['request',f.request],'manager','destroy','contentComplete']);
+    assert.equal(f.loader.count()+f.manager.count(),0);
+    const next=createImaAdProvider(sdk,f.loader,{createRequest:()=>null,getSize:()=>({width:1,height:1})});
+    assert.equal(await next.playBreak(context().value),'no-fill');
+  }
+});
+
+test('IMA cancellation during manager event registration prevents all remaining registrations',async()=>{
+  const f=fixture(),r=context(),reason=Error('registration interrupted'),installed=[];
+  const add=f.manager.addEventListener;
+  f.manager.addEventListener=(name,fn)=>{
+    installed.push(name);
+    add(name,fn);
+    if(installed.length===1)r.controller.abort(reason);
+  };
+  const pending=f.provider.playBreak(r.value),rejected=assert.rejects(pending,error=>error===reason);
+  await flush();f.load();await rejected;
+  assert.deepEqual(installed,['error']);
+  assert.equal(f.loader.count()+f.manager.count(),0);
+  assert.equal(r.started(),0);
+  assert.deepEqual(f.calls,[['request',f.request],'manager','destroy','contentComplete']);
+  const next=createImaAdProvider(sdk,f.loader,{createRequest:()=>null,getSize:()=>({width:1,height:1})});
+  assert.equal(await next.playBreak(context().value),'no-fill');
+});

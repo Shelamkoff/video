@@ -68,6 +68,7 @@ export function createImaAdProvider(ima,loader,{id='ima',createRequest,getSize,r
             else resolve(outcome);
           }
           function listen(target,name,handler){
+            if(settled)return;
             removers.push(()=>target.removeEventListener(name,handler));
             target.addEventListener(name,handler);
           }
@@ -98,8 +99,10 @@ export function createImaAdProvider(ima,loader,{id='ima',createRequest,getSize,r
               manager=event.getAdsManager({currentTime:0},renderingSettings);
               if(signal.aborted){finish('error',abortReason(signal));return}
               const points=manager.getCuePoints();
+              if(settled)return;
               if(!Array.isArray(points)||points.length)throw new Error('IMA scheduled ad rules and VMAP are not supported by this provider');
               const size=getSize();
+              if(settled)return;
               if(!Number.isFinite(size?.width)||size.width<=0||!Number.isFinite(size?.height)||size.height<=0)throw new RangeError('Invalid IMA ad slot size');
               listen(manager,types.error,guarded(event=>finish('error',sdkFailure(event))));
               listen(manager,types.loaded,guarded(checkLinear));

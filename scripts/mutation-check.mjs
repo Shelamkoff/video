@@ -43,6 +43,9 @@ const mutants=[
     "test/playlist.test.js"
   ],
   ["auto-advance waits for a settled end observation","src/plugins/auto-advance.js","if (state.ended !== true || state.seeking === true || !armed) return;","if (state.ended !== true || !armed) return;","test/auto-advance.test.js"],
+  ["IMA does not continue after cancellation in cue point inspection","src/ads/ima.js","              const points=manager.getCuePoints();\n              if(settled)return;","              const points=manager.getCuePoints();","test/ima-ads.test.js"],
+  ["IMA does not inspect slot dimensions after cancellation","src/ads/ima.js","              const size=getSize();\n              if(settled)return;","              const size=getSize();","test/ima-ads.test.js"],
+  ["IMA stops adding event handlers after terminal settlement","src/ads/ima.js","          function listen(target,name,handler){\n            if(settled)return;","          function listen(target,name,handler){","test/ima-ads.test.js"],
   ["auto-advance source ownership","src/plugins/auto-advance.js","selection.currentIndex !== null && selection.pendingIndex === null &&\n          selection.currentSourceRevision === player.sourceRevision","selection.currentIndex !== null && selection.pendingIndex === null","test/auto-advance.test.js"],
   ["playlist conditional media revision","src/playlist.js","      if (!conditionalSourceMatches(job)) {\n        if (job.reload) throw new PlaylistReloadConflictError();","      if (false && !conditionalSourceMatches(job)) {\n        if (job.reload) throw new PlaylistReloadConflictError();","test/playlist.test.js"],
   ["playlist reentrant pending source guard","src/playlist.js","        if (!conditionalSourceMatches(job)) {\n          if (job.reload)","        if (false && !conditionalSourceMatches(job)) {\n          if (job.reload)","test/auto-advance.test.js"],
