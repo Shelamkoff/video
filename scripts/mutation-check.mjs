@@ -957,6 +957,9 @@ const mutants=[
   ["session rejects fatal registration errors","src/session.js","if(registrationFailure)throw new Error(registrationFailure.message,{cause:registrationFailure});","if(false)throw new Error(registrationFailure.message,{cause:registrationFailure});","test/session.test.js"],
   ["session does not reject nonfatal registration errors","src/session.js","else if(valid()&&error.fatal===true)registrationFailure??=error;","else if(valid())registrationFailure??=error;","test/session.test.js"],
   ["session rejects controllers destroyed during registration","src/session.js","if(session.player.destroyed)throw new TypeError('Owned video source session was destroyed during registration');","if(false)throw new TypeError('Owned video source session was destroyed during registration');","test/session.test.js"],
+  ["session conditionally clears exact preparation identity","src/session.js","if(expectedId!==undefined&&preparation?.id!==expectedId)return Promise.resolve();","if(false)return Promise.resolve();","test/session.test.js"],
+  ["preload passes its owned reservation to conditional cleanup","src/plugins/preload.js","manager.clearPrepared(expectedId)","manager.clearPrepared()","test/preload.test.js"],
+  ["preload does not present obsolete preparation as active","src/plugins/preload.js","const obsolete=ownedRevision!==null&&ownedId!==undefined&&!ownsSlot();","const obsolete=false;","test/preload.test.js"],
   [
     "session streaming preparation is opt-in",
     "src/session.js",

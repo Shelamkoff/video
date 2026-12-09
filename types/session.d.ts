@@ -17,8 +17,12 @@ export interface VideoSessionManager {
   readonly preparedSource:VideoSource|null;
   /** Includes an opening, accepted or disposing speculative session. */
   readonly preparationReserved:boolean;
+  /** Opaque identity of the current preparation, including opening and cleanup.
+   * Optional for existing custom manager implementations. */
+  readonly preparationId?:symbol|null;
   prepare(input:string|VideoSource):Promise<boolean>;
-  clearPrepared():Promise<void>;
+  /** If an identifier is supplied, clear only that exact reservation. */
+  clearPrepared(expectedId?:symbol):Promise<void>;
   open(input:string|VideoSource):Promise<void>;
   /** Destroy the public controller and await all owned sessions. */
   destroy():Promise<void>;

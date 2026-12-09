@@ -323,3 +323,46 @@ test('a policy cannot admit speculation after replacing the authoritative mappin
   assert.equal(f.manager.preparedSource.src,'b');
   await f.destroy();
 });
+
+test('preload cancellation or removal cannot clear a manually replaced reservation, even with the same source',async()=>{
+  for(const action of ['cancel','remove','refresh']){
+    const f=fixture(),off=f.manager.player.use(f.preload.plugin);
+    await f.playlist.next({play:true});await flush();
+    f.current().update({currentTime:95});await flush();
+    const old=f.manager.preparationId;
+    assert.equal(f.preload.getState().phase,'prepared');
+    await f.manager.clearPrepared(old);
+    await f.manager.prepare({kind:'native',src:'b'});
+    const replacement=f.manager.preparationId;
+    assert.notEqual(replacement,old);
+    assert.equal(f.preload.getState().phase,'idle');
+    if(action==='cancel')await f.preload.cancel();
+    else if(action==='remove')off();
+    else {f.preload.refresh();await flush();await f.preload.cancel()}
+    await flush();
+    assert.equal(f.manager.preparationId,replacement);
+    assert.equal(f.manager.preparedSource.src,'b');
+    assert.equal(f.calls.filter(x=>x==='close:b').length,1);
+    assert.equal(f.prepared.length,1);
+    await f.manager.clearPrepared(replacement);
+    assert.equal(f.calls.filter(x=>x==='close:b').length,2);
+    await f.destroy();
+  }
+});
+
+test('obsolete preload ownership cannot clear an unrelated pending reservation',async()=>{
+  const f=fixture();
+  f.manager.player.use(f.preload.plugin);
+  await f.playlist.next({play:true});await flush();
+  f.current().update({currentTime:95});await flush();
+  await f.manager.clearPrepared();
+  const external=f.manager.prepare({kind:'native',src:'external'});
+  const replacement=f.manager.preparationId;
+  await f.preload.cancel();
+  await external;
+  assert.equal(f.manager.preparationId,replacement);
+  assert.equal(f.manager.preparedSource.src,'external');
+  assert.equal(f.prepared.length,1);
+  assert.equal(f.calls.includes('close:external'),false);
+  await f.destroy();
+});

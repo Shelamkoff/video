@@ -823,3 +823,28 @@ test('a provider that destroys its controller during registration cannot become 
   assert.deepEqual(log,['unsubscribe','dispose']);
   await manager.destroy();
 });
+
+test('conditional preparation cleanup addresses one reservation even for an identical replacement source',async()=>{
+  const log=[],manager=createVideoSessionManager({
+    openSource:request=>resources(request,log).session,
+    prepareSource:request=>stagedResources(request,log).session
+  });
+  const request=source('native','next');
+  assert.equal(manager.preparationId,null);
+  const first=manager.prepare(request),id=manager.preparationId;
+  assert.equal(typeof id,'symbol');assert.equal(manager.preparationReserved,true);
+  await first;assert.equal(manager.preparationId,id);
+  await manager.clearPrepared(Symbol('unrelated'));
+  assert.equal(manager.preparationId,id);assert.equal(manager.preparedSource.src,'next');
+  const clearing=manager.clearPrepared(id);
+  assert.equal(manager.preparationId,id);assert.equal(manager.clearPrepared(id),clearing);
+  await clearing;assert.equal(manager.preparationId,null);
+  await manager.prepare(request);const replacement=manager.preparationId;
+  assert.notEqual(replacement,id);
+  await manager.clearPrepared(id);
+  assert.equal(manager.preparationId,replacement);assert.equal(manager.preparedSource.src,'next');
+  await assert.rejects(manager.clearPrepared(null),TypeError);
+  await manager.open(request);
+  assert.equal(manager.preparationId,null);assert.equal(manager.source.src,'next');
+  await manager.destroy();
+});

@@ -14,12 +14,21 @@ export function createPlaylistPreload(manager,playlist,{
   if([shouldPrepare,blocked,onError,onPrepared].some(fn=>typeof fn!=='function'))throw new TypeError('Expected preload callbacks');
   if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   let active=false,disposed=false,selection=null,observedRevision=player.sourceRevision;
-  let attemptedRevision=null,ownedRevision=null,readToken=null,dirty=false,job=null,clearing=null;
+  let attemptedRevision=null,ownedRevision=null,ownedId=null,readToken=null,dirty=false,job=null,clearing=null;
   let phase='idle',nextId=null;
   function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Host observers do not own preparation. */}}
+  function ownsSlot(){
+    return ownedRevision!==null&&(ownedId===undefined?manager.preparationReserved:
+      ownedId!==null&&manager.preparationId===ownedId);
+  }
+  function forgetSlot(){
+    ownedRevision=null;ownedId=null;
+    if(phase==='preparing'||phase==='prepared'){phase='idle';nextId=null}
+  }
   function getState(){
-    return Object.freeze({phase:disposed?'disposed':phase,sourceRevision:observedRevision,nextItemId:nextId,
-      preparedSource:manager.preparedSource});
+    const obsolete=ownedRevision!==null&&ownedId!==undefined&&!ownsSlot();
+    return Object.freeze({phase:disposed?'disposed':obsolete?'idle':phase,sourceRevision:observedRevision,
+      nextItemId:obsolete?null:nextId,preparedSource:manager.preparedSource});
   }
   function invalidate(){readToken=null;dirty=false}
   function sync(){
@@ -37,13 +46,15 @@ export function createPlaylistPreload(manager,playlist,{
   function clear(){
     if(clearing)return clearing;
     if(ownedRevision===null)return Promise.resolve();
-    ownedRevision=null;
+    const expectedId=ownedId;
+    ownedRevision=null;ownedId=null;
+    if(expectedId===null)return Promise.resolve();
     // Publish the shared completion before abort dispatch can reenter cancel().
     let resolve,reject;
     const completion=new Promise((a,b)=>{resolve=a;reject=b});
     const pending=completion.finally(()=>{clearing=null;if(active)refresh()});
     clearing=pending;
-    try{Promise.resolve(manager.clearPrepared()).then(resolve,reject)}catch(error){reject(error)}
+    try{Promise.resolve(manager.clearPrepared(expectedId)).then(resolve,reject)}catch(error){reject(error)}
     return pending;
   }
   function cancel(){
@@ -54,11 +65,12 @@ export function createPlaylistPreload(manager,playlist,{
     if(!active)return;
     try{
       sync();
+      if(ownedRevision!==null&&ownedId!==undefined&&!ownsSlot())forgetSlot();
       // An admitted source command normally consumes or discards the slot.
       // If it failed before entering the session router, release the old slot.
       if(ownedRevision!==null&&ownedRevision!==observedRevision&&!player.sourceLoading){
         if(manager.preparationReserved){void clear().catch(report);return}
-        ownedRevision=null;
+        forgetSlot();
       }
       dirty=true;
       if((readToken&&coordinates===undefined)||!eligible())return;
@@ -105,17 +117,22 @@ export function createPlaylistPreload(manager,playlist,{
           ownedRevision=token.revision;phase='preparing';nextId=next.id;
           const operation={revision:token.revision};job=operation;
           try{
-            const prepared=await manager.prepare(next.source);
+            const preparing=manager.prepare(next.source);
+            // The built-in manager reserves synchronously and exposes the
+            // identity through its whole lifetime, before the opener runs.
+            ownedId=manager.preparationId;
+            const prepared=await preparing;
             if(active&&job===operation&&observedRevision===operation.revision&&ownedRevision===operation.revision){
+              if(prepared&&!ownsSlot()){forgetSlot();return}
               phase=prepared?'prepared':'skipped';
-              if(!prepared)ownedRevision=null;
+              if(!prepared){ownedRevision=null;ownedId=null}
               if(prepared){
                 try{Promise.resolve(onPrepared(context)).catch(report)}catch(error){report(error)}
               }
             }
           }catch(error){
             if(active&&job===operation&&observedRevision===operation.revision&&ownedRevision===operation.revision){
-              ownedRevision=null;phase='failed';report(error);
+              ownedRevision=null;ownedId=null;phase='failed';report(error);
             }else if(error?.name!=='AbortError'&&error instanceof AggregateError)report(error);
           }finally{
             if(job===operation){job=null;if(active)refresh()}

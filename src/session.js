@@ -70,7 +70,7 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
     if(active&&sameSource(active.session.source,source))return false;
     if(preparation)throw new Error('A source preparation is already reserved');
     const controller=new AbortController();
-    const slot={source,controller,promise:null,entry:null,cleanup:null,cleanupError:null};
+    const slot={id:Symbol('video preparation'),source,controller,promise:null,entry:null,cleanup:null,cleanupError:null};
     preparation=slot;
     const valid=()=>!closed&&preparation===slot&&!controller.signal.aborted;
     slot.promise=Promise.resolve().then(async()=>{
@@ -271,8 +271,13 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
     get resolvedSource(){return player.sourceLoading?null:active?.session.resolvedSource??active?.session.source??null},
     get preparedSource(){return preparation?.entry&&!preparation.cleanup?preparation.source:null},
     get preparationReserved(){return preparation!==null},
+    get preparationId(){return preparation?.id??null},
     prepare,
-    clearPrepared(){return preparation?discard(preparation):Promise.resolve()},
+    clearPrepared(expectedId){
+      if(expectedId!==undefined&&typeof expectedId!=='symbol')return Promise.reject(new TypeError('Expected a preparation identifier'));
+      if(expectedId!==undefined&&preparation?.id!==expectedId)return Promise.resolve();
+      return preparation?discard(preparation):Promise.resolve();
+    },
     async open(input){return player.loadSource(resolveVideoSource(input,{baseURL}))},
     destroy(){
       if(closing)return closing;

@@ -182,6 +182,8 @@ const preloadManager=createVideoSessionManager({openSource:browserOpener,prepare
 await preloadManager.open('/first.mp4');
 await preloadManager.prepare('/next.mp4');
 const prepared=preloadManager.preparedSource;
+const preparedId:symbol|null|undefined=preloadManager.preparationId;
+if(preparedId)await preloadManager.clearPrepared(preparedId);
 await preloadManager.open('/next.mp4');await preloadManager.clearPrepared();await preloadManager.destroy();
 
 import {createRecoveringSessionOpener,waitForVideoReady} from '@shelamkoff/video/recovery';
