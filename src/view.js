@@ -762,139 +762,152 @@ export function mountVideoView(root, player, options) {
   function destroy() {
     if (!active) return;
     active = false;
-    mounted.delete(root);
     const failures = [];
-    try { unsubscribe(); } catch (error) { failures.push(error); }
-    try { unsubscribeErrors(); } catch (error) { failures.push(error); }
-    try { stopChapters?.(); } catch (error) { failures.push(error); }
-    stopChapters = null;
-    events.abort();
-    menuEvents?.abort();menuEvents=null;
-    stopMenuRefresh();pendingSettings.clear();settingReads.clear();
-    clearHide();
-    if(refreshFrame!==null)window.cancelAnimationFrame(refreshFrame);
-    refreshFrame=null;pendingReads.clear();dirtyReads.clear();renderTicket=null;
-    resetGesture();
-    hidePreview();
-    previewImg.removeAttribute('src');
-    previewVideo.removeAttribute('src');
-    previewVideo.load();
-    layer.remove();
-    video.controls = originalControls;
-    if (!originalClass) root.classList.remove('vp-player');
-    if (originalTabindex === null) root.removeAttribute('tabindex');
-    else root.setAttribute('tabindex', originalTabindex);
-    for(const [name,value] of addedAttributes)if(root.getAttribute(name)===value)root.removeAttribute(name);
+    const cleanup=fn=>{try{fn()}catch(error){failures.push(error)}};
+    try {
+      cleanup(unsubscribe);
+      cleanup(unsubscribeErrors);
+      cleanup(()=>stopChapters?.());
+      stopChapters = null;
+      cleanup(()=>events.abort());
+      cleanup(()=>menuEvents?.abort());menuEvents=null;
+      cleanup(stopMenuRefresh);pendingSettings.clear();settingReads.clear();
+      cleanup(clearHide);
+      if(refreshFrame!==null)cleanup(()=>window.cancelAnimationFrame(refreshFrame));
+      refreshFrame=null;pendingReads.clear();dirtyReads.clear();renderTicket=null;
+      cleanup(resetGesture);
+      cleanup(hidePreview);
+      cleanup(()=>previewImg.removeAttribute('src'));
+      cleanup(()=>previewVideo.removeAttribute('src'));
+      cleanup(()=>previewVideo.load());
+      cleanup(()=>layer.remove());
+      cleanup(()=>{video.controls = originalControls});
+      if (!originalClass) cleanup(()=>root.classList.remove('vp-player'));
+      cleanup(()=>{
+        if (originalTabindex === null) root.removeAttribute('tabindex');
+        else root.setAttribute('tabindex', originalTabindex);
+      });
+      for(const [name,value] of addedAttributes)cleanup(()=>{
+        if(root.getAttribute(name)===value)root.removeAttribute(name);
+      });
+    } finally {
+      // Keep the reservation until every restoration step has been attempted.
+      // An unsubscribe or a DOM callback cannot mount another view under
+      // the old cleanup and have its newly installed attributes removed.
+      mounted.delete(root);
+    }
     if (failures.length) throw new AggregateError(failures, 'Video view cleanup failed');
   }
 
-  const c = player.capabilities;
-  setIcon(back, 'back', 'Back');
-  setIcon(previous, 'previous', 'Previous video');
-  setIcon(next, 'next', 'Next video');
-  setIcon(play, 'play', 'Play');
-  setIcon(mute, 'volume', 'Mute');
-  setIcon(fullscreen, 'fullscreen', 'Fullscreen');
-  setIcon(settings, 'more', 'Settings');
-  menu.id=menuId(document);
-  settings.setAttribute('aria-controls',menu.id);
-  back.hidden = typeof onBack !== 'function';
-  previous.hidden = typeof onPrevious !== 'function';
-  next.hidden = typeof onNext !== 'function';
-  mute.hidden = !c.mute;
-  volume.hidden = !c.volume;
-  fullscreen.hidden = !c.fullscreen;
-  find('rate-row').hidden = !c.playbackRate;
-  find('quality-row').hidden = !(c.qualities && c.qualitySelection);
-  find('audio-row').hidden = !(c.audioTracks && c.audioTrackSelection);
-  find('captions-row').hidden = !(c.textTracks && c.textTrackSelection);
-  pip.hidden = !c.pictureInPicture;
-  settings.hidden = !(c.playbackRate || (c.audioTracks && c.audioTrackSelection) || (c.qualities && c.qualitySelection) || (c.textTracks && c.textTrackSelection) || c.pictureInPicture);
-
-  listen(back, 'click', () => run(onBack,{navigation:true}));
-  listen(previous, 'click', () => run(onPrevious,{navigation:true}));
-  listen(next, 'click', () => run(onNext,{navigation:true}));
-  listen(play, 'click', () => run(togglePlayback));
-  listen(video, 'pointerdown', touchDown);
-  listen(video, 'pointerup', touchUp);
-  listen(video, 'pointercancel', event => { if(event.pointerType==='touch'){touchStart=null;lastTap=null;} });
-  listen(video, 'click', event => {
-    showControls();
-    // PointerEvent on modern browsers, recent pointerup for legacy MouseEvent.
-    if(event.pointerType==='touch'||(!event.pointerType&&window.performance.now()-lastTouchEnd<650))return;
-    run(togglePlayback);
-  });
-  listen(mute, 'click', () => {if(state?.muted!=null)run(() => player.setMuted(!state.muted),{preference:'muted'});});
-  listen(volume, 'input', () => {
-    volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
-    setAttribute(volume,'aria-valuetext',Math.round(Number(volume.value)*100)+'%');
-    if(state?.volume!=null)run(() => player.setVolume(Number(volume.value)),{preference:'volume'});
-  });
-  listen(fullscreen, 'click', () => run(toggleFullscreen));
-  listen(settings, 'click', () => {
-    if (!menu.hidden) closeMenu();
-    else openMenu();
-  });
-  listen(chapterSelect, 'change', () => {
-    if (chapterSelect.value !== '' && bounds) {
-      const target = Number(chapterSelect.value);
-      if (target >= bounds.start && target < bounds.end) run(() => player.seek(target));
-    }
-  });
-  listen(rate,'change',()=>updateSetting(rate,value=>player.setPlaybackRate(Number(value)),'playbackRate'));
-  listen(quality,'change',()=>updateSetting(quality,value=>player.setQuality(value),'quality'));
-  listen(audio,'change',()=>updateSetting(audio,value=>player.setAudioTrack(value),'audio'));
-  listen(captions,'change',()=>updateSetting(captions,value=>player.setTextTrack(value || null),'text'));
-  listen(pip, 'click', () => run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture()));
-  listen(goLive,'click',()=>{if(state?.live===true&&bounds)run(()=>player.goLive())});
-  listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });
-  listen(seek, 'change', () => {
-    scrubbing = false;
-    if (bounds) run(() => player.seek(clamp(Number(seek.value),bounds.start,bounds.end)));
-    showControls();
-  });
-  function cancelScrub() { if (scrubbing) { scrubbing = false; requestRefresh(); } }
-  listen(seek, 'pointercancel', cancelScrub);
-  listen(seek, 'blur', cancelScrub);
-  listen(timeline, 'pointermove', showPreview);
-  listen(timeline, 'pointerleave', hidePreview);
-  listen(previewImg, 'load', renderThumbnail);
-  listen(previewImg, 'error', () => { previewImage.hidden = true; });
-  listen(previewVideo, 'loadedmetadata', updatePreviewFrame);
-  listen(previewVideo, 'loadeddata', updatePreviewFrame);
-  listen(previewVideo, 'seeked', updatePreviewFrame);
-  listen(previewVideo, 'error', () => { previewVideo.hidden = true; });
-  if (!player.capabilities.errors) listen(video, 'error', () => report(new Error(video.error?.message || 'Video could not be loaded'),true));
-  listen(video,'playing',()=>{if(fatalPlaybackError)clearStatus(true);requestRefresh()});
-  listen(video,'loadstart',()=>{invalidateMedia();requestRefresh()});
-  listen(video,'emptied',()=>{invalidateMedia();requestRefresh()});
-  listen(root, 'pointermove', showControls);
-  listen(root, 'focusin', showControls);
-  listen(root,'focusout',()=>{window.queueMicrotask(()=>{
-    if(!active)return;
-    const focused=document.activeElement;
-    if(!menu.hidden&&!menu.contains(focused)&&focused!==settings)closeMenu();
-    showControls();
-  })});
-  const bottom = layer.querySelector('.vp-bottom');
-  listen(bottom, 'pointerenter', () => { hovering = true; showControls(); });
-  listen(bottom, 'pointerleave', () => { hovering = false; showControls(); });
-  listen(root, 'keydown', event => {
-    if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); closeMenu(true); return; }
-    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target!==root) return;
-    let action,preference;
-    switch (event.key.toLowerCase()) {
-      case ' ': case 'k': action = togglePlayback; break;
-      case 'm': if (c.mute&&state?.muted!=null) {action = () => player.setMuted(!state.muted);preference='muted'} break;
-      case 'f': if (c.fullscreen) action = toggleFullscreen; break;
-      case 'arrowleft': case 'arrowright':
-        if (bounds && c.seek) action = () => player.seek(clamp((state?.currentTime ?? bounds.start) + (event.key === 'ArrowLeft' ? -5 : 5), bounds.start, bounds.end));
-        break;
-    }
-    if (action) { event.preventDefault(); showControls(); run(action,{preference}); }
-  });
-
+  // Include partially installed event handlers in initialization rollback.
+  mounted.add(root);
   try {
+    const c = player.capabilities;
+    setIcon(back, 'back', 'Back');
+    setIcon(previous, 'previous', 'Previous video');
+    setIcon(next, 'next', 'Next video');
+    setIcon(play, 'play', 'Play');
+    setIcon(mute, 'volume', 'Mute');
+    setIcon(fullscreen, 'fullscreen', 'Fullscreen');
+    setIcon(settings, 'more', 'Settings');
+    menu.id=menuId(document);
+    settings.setAttribute('aria-controls',menu.id);
+    back.hidden = typeof onBack !== 'function';
+    previous.hidden = typeof onPrevious !== 'function';
+    next.hidden = typeof onNext !== 'function';
+    mute.hidden = !c.mute;
+    volume.hidden = !c.volume;
+    fullscreen.hidden = !c.fullscreen;
+    find('rate-row').hidden = !c.playbackRate;
+    find('quality-row').hidden = !(c.qualities && c.qualitySelection);
+    find('audio-row').hidden = !(c.audioTracks && c.audioTrackSelection);
+    find('captions-row').hidden = !(c.textTracks && c.textTrackSelection);
+    pip.hidden = !c.pictureInPicture;
+    settings.hidden = !(c.playbackRate || (c.audioTracks && c.audioTrackSelection) || (c.qualities && c.qualitySelection) || (c.textTracks && c.textTrackSelection) || c.pictureInPicture);
+
+    listen(back, 'click', () => run(onBack,{navigation:true}));
+    listen(previous, 'click', () => run(onPrevious,{navigation:true}));
+    listen(next, 'click', () => run(onNext,{navigation:true}));
+    listen(play, 'click', () => run(togglePlayback));
+    listen(video, 'pointerdown', touchDown);
+    listen(video, 'pointerup', touchUp);
+    listen(video, 'pointercancel', event => { if(event.pointerType==='touch'){touchStart=null;lastTap=null;} });
+    listen(video, 'click', event => {
+      showControls();
+      // PointerEvent on modern browsers, recent pointerup for legacy MouseEvent.
+      if(event.pointerType==='touch'||(!event.pointerType&&window.performance.now()-lastTouchEnd<650))return;
+      run(togglePlayback);
+    });
+    listen(mute, 'click', () => {if(state?.muted!=null)run(() => player.setMuted(!state.muted),{preference:'muted'});});
+    listen(volume, 'input', () => {
+      volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
+      setAttribute(volume,'aria-valuetext',Math.round(Number(volume.value)*100)+'%');
+      if(state?.volume!=null)run(() => player.setVolume(Number(volume.value)),{preference:'volume'});
+    });
+    listen(fullscreen, 'click', () => run(toggleFullscreen));
+    listen(settings, 'click', () => {
+      if (!menu.hidden) closeMenu();
+      else openMenu();
+    });
+    listen(chapterSelect, 'change', () => {
+      if (chapterSelect.value !== '' && bounds) {
+        const target = Number(chapterSelect.value);
+        if (target >= bounds.start && target < bounds.end) run(() => player.seek(target));
+      }
+    });
+    listen(rate,'change',()=>updateSetting(rate,value=>player.setPlaybackRate(Number(value)),'playbackRate'));
+    listen(quality,'change',()=>updateSetting(quality,value=>player.setQuality(value),'quality'));
+    listen(audio,'change',()=>updateSetting(audio,value=>player.setAudioTrack(value),'audio'));
+    listen(captions,'change',()=>updateSetting(captions,value=>player.setTextTrack(value || null),'text'));
+    listen(pip, 'click', () => run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture()));
+    listen(goLive,'click',()=>{if(state?.live===true&&bounds)run(()=>player.goLive())});
+    listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });
+    listen(seek, 'change', () => {
+      scrubbing = false;
+      if (bounds) run(() => player.seek(clamp(Number(seek.value),bounds.start,bounds.end)));
+      showControls();
+    });
+    function cancelScrub() { if (scrubbing) { scrubbing = false; requestRefresh(); } }
+    listen(seek, 'pointercancel', cancelScrub);
+    listen(seek, 'blur', cancelScrub);
+    listen(timeline, 'pointermove', showPreview);
+    listen(timeline, 'pointerleave', hidePreview);
+    listen(previewImg, 'load', renderThumbnail);
+    listen(previewImg, 'error', () => { previewImage.hidden = true; });
+    listen(previewVideo, 'loadedmetadata', updatePreviewFrame);
+    listen(previewVideo, 'loadeddata', updatePreviewFrame);
+    listen(previewVideo, 'seeked', updatePreviewFrame);
+    listen(previewVideo, 'error', () => { previewVideo.hidden = true; });
+    if (!player.capabilities.errors) listen(video, 'error', () => report(new Error(video.error?.message || 'Video could not be loaded'),true));
+    listen(video,'playing',()=>{if(fatalPlaybackError)clearStatus(true);requestRefresh()});
+    listen(video,'loadstart',()=>{invalidateMedia();requestRefresh()});
+    listen(video,'emptied',()=>{invalidateMedia();requestRefresh()});
+    listen(root, 'pointermove', showControls);
+    listen(root, 'focusin', showControls);
+    listen(root,'focusout',()=>{window.queueMicrotask(()=>{
+      if(!active)return;
+      const focused=document.activeElement;
+      if(!menu.hidden&&!menu.contains(focused)&&focused!==settings)closeMenu();
+      showControls();
+    })});
+    const bottom = layer.querySelector('.vp-bottom');
+    listen(bottom, 'pointerenter', () => { hovering = true; showControls(); });
+    listen(bottom, 'pointerleave', () => { hovering = false; showControls(); });
+    listen(root, 'keydown', event => {
+      if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); closeMenu(true); return; }
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target!==root) return;
+      let action,preference;
+      switch (event.key.toLowerCase()) {
+        case ' ': case 'k': action = togglePlayback; break;
+        case 'm': if (c.mute&&state?.muted!=null) {action = () => player.setMuted(!state.muted);preference='muted'} break;
+        case 'f': if (c.fullscreen) action = toggleFullscreen; break;
+        case 'arrowleft': case 'arrowright':
+          if (bounds && c.seek) action = () => player.seek(clamp((state?.currentTime ?? bounds.start) + (event.key === 'ArrowLeft' ? -5 : 5), bounds.start, bounds.end));
+          break;
+      }
+      if (action) { event.preventDefault(); showControls(); run(action,{preference}); }
+    });
+
     root.classList.add('vp-player');
     if (originalTabindex === null) root.tabIndex = 0;
     defaultAttribute('role','group');
@@ -902,7 +915,6 @@ export function mountVideoView(root, player, options) {
     defaultAttribute('aria-keyshortcuts',['Space','K',...(c.mute?['M']:[]),...(c.fullscreen?['F']:[]),...(c.seek?['ArrowLeft','ArrowRight']:[])].join(' '));
     root.append(layer);
     video.controls = false;
-    mounted.add(root);
     setMetadata(options);
     unsubscribe = player.subscribe(requestRefresh);
     if (player.capabilities.errors) unsubscribeErrors = player.subscribeErrors(error => { if (error.fatal !== false) report(error.message,error.fatal===true); });
