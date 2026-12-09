@@ -7,6 +7,9 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["session observes fatal prepared errors before activation","src/session.js","          if(!entry.session.player.destroyed)observeCandidateErrors(entry);\n          requireCandidate();","          requireCandidate();","test/prepared-activation-errors.test.js"],
+  ["session retains one prepared error observer through adoption","src/session.js","        if(errorOwner===candidate)return;","        if(false)return;","test/prepared-activation-errors.test.js"],
+  ["session discards failed speculative error before cold fallback","src/session.js","const failed=entry;entry=null;registrationFailure=null;","const failed=entry;entry=null;","test/prepared-activation-errors.test.js"],
   ["preparation admission rechecks source ownership after descriptor resolution","src/session.js","    const source=resolveVideoSource(input,{baseURL});\n    requirePreparationAdmission();","    const source=resolveVideoSource(input,{baseURL});","test/preparation-admission-ownership.test.js"],
   ["error delivery rechecks subscription ownership after normalization","src/index.js","          args=[normalize(args[0])];\n          if(!active||destroyed)return;","          args=[normalize(args[0])];","test/error-subscription-ownership.test.js"],
   ["source descriptor destruction blocks capability discovery","src/index.js","      const request=normalizeVideoSource(source);\n      assertActive();","      const request=normalizeVideoSource(source);","test/command-admission-ownership.test.js"],

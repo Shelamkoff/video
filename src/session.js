@@ -151,18 +151,39 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
         try{await dispose(previous)}catch(error){poisoned=error;throw error}
       }
       if(!valid())throw aborted();
-      let entry;
+      let entry,registrationFailure=null,errorOwner=null;
+      function requireCandidate(){
+        if(!valid())throw aborted();
+        if(registrationFailure)throw new Error(registrationFailure.message,{cause:registrationFailure});
+      }
+      function observeCandidateErrors(candidate){
+        if(errorOwner===candidate)return;
+        const {session}=candidate;
+        if(!session.player.capabilities.errors)return;
+        candidate.removers.push(session.player.subscribeErrors(error=>{
+          if(entry!==candidate)return;
+          if(active===candidate&&!closed)emit(errorListeners,error);
+          // Keep the candidate's fatal observations through activation and
+          // registration, without forwarding them as active-source events.
+          else if(valid()&&error.fatal===true)registrationFailure??=error;
+        }));
+        errorOwner=candidate;
+      }
       try{
         entry=await takePrepared(source,valid);
         if(poisoned)throw new Error('Video session manager requires replacement after failed disposal',{cause:poisoned});
         if(entry){
           if(!valid())throw aborted();
+          // Observe the prepared candidate before its speculative observer
+          // is detached by activation; keep this subscription after adoption.
+          if(!entry.session.player.destroyed)observeCandidateErrors(entry);
+          requireCandidate();
           try{await entry.session.activate()}
           catch(error){
             if(!(error instanceof PreparedVideoSourceUnavailableError))throw error;
             // A failed speculative session is disposable. Only this explicit
             // pre-activation failure permits a cold open of the same source.
-            const failed=entry;entry=null;
+            const failed=entry;entry=null;registrationFailure=null;
             try{await dispose(failed)}catch(cleanup){
               poisoned=cleanup;
               throw new VideoSessionCleanupError([error,cleanup],'Prepared video cleanup failed');
@@ -180,18 +201,11 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
         validateSession(entry,source);
         if(!valid())throw aborted();
         const {session}=entry;
-        let registrationFailure=null;
         entry.removers.push(session.player.subscribe(()=>{
           if(active===entry&&!closed)emit(listeners);
         }));
-        if(session.player.capabilities.errors)entry.removers.push(session.player.subscribeErrors(error=>{
-          if(active===entry&&!closed)emit(errorListeners,error);
-          // Some providers deliver an already observed fatal error during
-          // registration. Do not lose it or publish an unusable candidate.
-          else if(valid()&&error.fatal===true)registrationFailure??=error;
-        }));
-        if(!valid())throw aborted();
-        if(registrationFailure)throw new Error(registrationFailure.message,{cause:registrationFailure});
+        observeCandidateErrors(entry);
+        requireCandidate();
         if(session.player.destroyed)throw new TypeError('Owned video source session was destroyed during registration');
         active=entry;
       }catch(error){
