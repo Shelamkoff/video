@@ -20,7 +20,7 @@ export class DaiSeekUnavailableError extends Error {
 export function createDaiSeekPolicy({
   getDuration,getPosition,isVod,isSeeking,isAd,isUsable,isSeekable,previousCuePoint,seek,onChange=()=>{},onError=()=>{}
 }){
-  let points=null,pending=null,closed=false,writing=false,planning=false;
+  let points=null,pending=null,closed=false,writing=false,planning=false,cueGeneration=0;
   const report=error=>{try{onError(error)}catch{/* Host observations cannot own seeking. */}};
   const notify=()=>{try{onChange()}catch(error){report(error)}};
   function ready(){
@@ -34,14 +34,20 @@ export function createDaiSeekPolicy({
   }
   function updateCuePoints(input){
     if(closed)return;
+    const generation=++cueGeneration;
+    const current=()=>!closed&&cueGeneration===generation;
     try{
       if(!Array.isArray(input))throw new TypeError('Expected DAI cue points');
       const sorted=Array.from(input,cue).sort((a,b)=>a.start-b.start);
+      if(!current())return;
       for(let i=1;i<sorted.length;i++)if(sorted[i-1].end>sorted[i].start)throw new TypeError('Overlapping DAI cue points');
       points=Object.freeze(sorted);
       if(pending&&!sorted.some(point=>same(point,pending.point)))pending=null;
-    }catch(error){points=null;pending=null;report(error)}
-    notify();
+    }catch(error){
+      if(!current())return;
+      points=null;pending=null;report(error);
+    }
+    if(current())notify();
   }
   function fresh(point){
     // Probe inside the cue first. Some SDK boundaries treat the end as

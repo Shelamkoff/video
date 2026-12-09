@@ -232,3 +232,64 @@ test('DAI planning uses the validated geometry and played flag from each SDK cue
   for(const point of observations)assert.deepEqual(point.reads,{start:1,end:1,played:1});
   p.dispose();
 });
+
+
+for(const kind of ['dispose','replace','replace-invalid','replace-throw']){
+  test('DAI discards an invalidated cue update during '+kind,()=>{
+    const f=fixture(),p=f.policy,replacement=[{start:40,end:45,played:true}];
+    f.update();f.states.length=0;
+    let reads=0;
+    const point={
+      get start(){
+        reads++;
+        if(kind==='dispose')p.dispose();
+        else f.replace(replacement);
+        if(kind==='replace-throw')throw Error('obsolete cue accessor');
+        return kind==='replace-invalid'?NaN:20;
+      },
+      end:25,played:false
+    };
+    p.updateCuePoints([point]);
+    assert.equal(reads,1);
+    assert.deepEqual(p.getState().cuePoints,kind==='dispose'?null:replacement);
+    assert.equal(p.getState().ready,kind!=='dispose');
+    assert.equal(f.states.length,kind==='dispose'?0:1);
+    assert.deepEqual(f.errors,[]);
+    p.dispose();
+  });
+}
+
+test('a nested authoritative cue update preserves a still-valid deferred seek',()=>{
+  const f=fixture(),p=f.policy;
+  f.update();p.request(40);
+  const replacement=f.points().map(value=>({...value}));
+  p.updateCuePoints([{
+    get start(){f.replace(replacement);return 70},
+    end:75,played:false
+  }]);
+  assert.deepEqual(p.getState().cuePoints,replacement);
+  assert.equal(p.getState().pending,true);
+  assert.equal(p.getState().break.start,20);
+  f.begin(1);f.end(1);
+  assert.deepEqual(f.calls,[20,40]);
+  assert.equal(p.getState().pending,false);
+  p.dispose();
+});
+
+test('a replacement published by an error observer is notified only once',()=>{
+  const replacement=[{start:40,end:45,played:false}],states=[],errors=[];
+  let p;
+  p=createDaiSeekPolicy({
+    getDuration:()=>100,getPosition:()=>10,isVod:()=>true,isSeeking:()=>false,
+    isAd:()=>false,isUsable:()=>true,isSeekable:()=>true,previousCuePoint:()=>null,seek:()=>{},
+    onChange:()=>states.push(p.getState()),
+    onError:error=>{errors.push(error);p.updateCuePoints(replacement)}
+  });
+  p.updateCuePoints(null);
+  assert.equal(errors.length,1);
+  assert.ok(errors[0] instanceof TypeError);
+  assert.deepEqual(p.getState().cuePoints,replacement);
+  assert.equal(states.length,1);
+  assert.deepEqual(states[0],p.getState());
+  p.dispose();
+});
