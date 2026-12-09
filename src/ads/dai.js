@@ -43,14 +43,15 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
     const removers=[],errorListeners=new Set(),stateListeners=new Set();
     let manager,engine,closed=false,settled=false,opened=false,failed=false,issued=false,requested=false;
     let adBreak=false,adPeriod=false,streamId=null,progress=null,skippable=false;
-    let phase='requesting',timer=null,resolveOpening,rejectOpening,seekPolicy=null;
+    let phase='requesting',timer=null,resolveOpening,rejectOpening,seekPolicy=null,lastSeekReady=null;
     const saved={controls:video.controls,autoplay:video.autoplay,playbackRate:video.playbackRate};
     let controlsOwned=false;
     function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Observer isolation. */}}
     function call(fn,...args){try{Promise.resolve(fn(...args)).catch(report)}catch(error){report(error)}}
     const snapshot=()=>Object.freeze({phase,streamId,inAd:adBreak||adPeriod,progress,skippable,seek:seekPolicy?.getState()??null});
     function publish(){
-      call(onState,snapshot(),source);
+      const value=snapshot();lastSeekReady=value.seek?.ready??null;
+      call(onState,value,source);
       if(!closed)for(const listener of [...stateListeners])if(stateListeners.has(listener))call(listener);
     }
     function finishOpening(error){
@@ -147,9 +148,15 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
         });
         // These observations also handle SDK flag updates arriving after
         // AD_BREAK_ENDED, without a timer or fabricated completion.
-        for(const name of ['timeupdate','seeked','durationchange','loadedmetadata','ended']){
-          listen(video,name,()=>{if(!closed&&!failed){seekPolicy.advance();publish()}});
-        }
+        const observeSeek=()=>{
+          if(closed||failed)return;
+          seekPolicy.advance();
+          // Native/HLS state observers already receive their own media events.
+          // Only publish an additional notification for a policy transition.
+          if(seekPolicy.getState().ready!==lastSeekReady)publish();
+        };
+        for(const name of ['timeupdate','seeked','durationchange','loadedmetadata','ended'])listen(video,name,observeSeek);
+        for(const name of ['hlsLevelLoaded','hlsLevelUpdated'])listen(engine,name,observeSeek,'on','off');
       }
       const opening=new Promise((resolve,reject)=>{resolveOpening=resolve;rejectOpening=reject});
       opening.catch(()=>{});

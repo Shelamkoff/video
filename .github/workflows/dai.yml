@@ -8,6 +8,7 @@ on:
       - 'playwright.dai.config.mjs'
       - 'browser/external/dai.spec.mjs'
       - 'src/ads/dai.js'
+      - 'src/ads/dai-seek.js'
 permissions:
   contents: read
 jobs:

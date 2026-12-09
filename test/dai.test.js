@@ -60,7 +60,7 @@ function fixture(options={}){
   const factory=createImaDaiHlsSourceFactory(api,Hls,{adUiElement,createRequest:()=>request,onState:value=>states.push(value),onSession:value=>handles.push(value),onError:error=>errors.push(error),...options.factory});
   const controller=new AbortController();
   const open=(signal=controller.signal)=>openVideoSource(source,{video,factories:{dai:factory},signal});
-  return {api,Hls,video,adUiElement,source,request,factory,open,controller,calls,managers,engines,states,errors,handles,
+  return {api,Hls,video,media,adUiElement,source,request,factory,open,controller,calls,managers,engines,states,errors,handles,
     manager:()=>managers.at(-1),engine:()=>engines.at(-1)};
 }
 
@@ -294,4 +294,28 @@ test('default DAI disables VOD seeking, opt-in mode validates required SDK contr
   missing.api.StreamManager.prototype.previousCuePointForStreamTime=undefined;
   await assert.rejects(missing.open(),/does not expose VOD seeking methods/);
   assert.ok(missing.calls.includes('engine-destroy'));
+});
+
+
+test('seek readiness follows HLS metadata without duplicate SDK-state publications on ordinary timeupdates',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true,factory:{enableVodSeeking:true}}),session=await f.open();
+  const handle=f.handles[0];
+  f.engine().latestLevelDetails=null;
+  f.manager().setCuePoints([]);
+  assert.equal(handle.getState().seek.ready,false);
+  const notices=f.states.length;
+  f.media.emit('timeupdate');
+  assert.equal(f.states.length,notices);
+  f.engine().latestLevelDetails={live:false};
+  f.engine().boundary.emit('hlsLevelLoaded','hlsLevelLoaded',{});
+  assert.equal(handle.getState().seek.ready,true);
+  assert.equal(f.states.length,notices+1);
+  f.media.emit('timeupdate');f.media.emit('seeked');
+  assert.equal(f.states.length,notices+1);
+  f.engine().latestLevelDetails.live=true;
+  f.engine().boundary.emit('hlsLevelUpdated','hlsLevelUpdated',{});
+  assert.equal(handle.getState().seek.ready,false);
+  assert.equal(f.states.length,notices+2);
+  await session.destroy();
+  assert.equal(f.media.count(),0);assert.equal(f.engine().boundary.count(),0);
 });
