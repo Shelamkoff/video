@@ -244,3 +244,37 @@ test('IMA ignores duplicate manager-loaded events during synchronous manager acq
     assert.equal(f.loader.count()+f.manager.count(),0);
   }finally{r.controller.abort();await outcome}
 });
+
+
+test('IMA completion observes cancellation during terminal SDK cleanup',async()=>{
+  for(const outcome of ['completed','skipped','no-fill']){
+    const f=fixture(),r=context(),reason=Error('content changed during SDK cleanup');
+    const complete=f.loader.contentComplete.bind(f.loader);
+    f.loader.contentComplete=()=>{complete();r.controller.abort(reason)};
+    const running=f.provider.playBreak(r.value);
+    const rejected=assert.rejects(running,error=>error===reason);
+    await flush();
+    if(outcome==='no-fill')f.error(1009);
+    else{
+      f.load();f.manager.emit('started',linear);
+      f.manager.emit(outcome==='skipped'?'skipped':'complete');
+      f.manager.emit('all');
+    }
+    await rejected;
+    assert.equal(f.loader.count()+f.manager.count(),0);
+    assert.equal(f.calls.filter(call=>call==='contentComplete').length,1);
+    assert.equal(f.calls.filter(call=>call==='destroy').length,outcome==='no-fill'?0:1);
+    const next=createImaAdProvider(sdk,f.loader,{createRequest:()=>null,getSize:()=>({width:1,height:1})});
+    assert.equal(await next.playBreak(context().value),'no-fill');
+  }
+});
+
+test('IMA preserves terminal cleanup errors when cleanup also cancels the request',async()=>{
+  const f=fixture(),r=context(),failure=Error('cleanup failed');
+  f.loader.contentComplete=()=>{r.controller.abort(Error('cancelled'));throw failure};
+  const running=f.provider.playBreak(r.value);
+  const rejected=assert.rejects(running,error=>error instanceof AggregateError&&error.errors.includes(failure));
+  await flush();f.load();f.manager.emit('started',linear);f.manager.emit('all');
+  await rejected;
+  assert.equal(f.loader.count()+f.manager.count(),0);
+});

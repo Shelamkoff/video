@@ -127,3 +127,23 @@ test('direct ad provider still settles a terminal load error before resource met
   assert.equal(f.listenerCount(),0);assert.equal(f.video.src,'');
   assert.deepEqual(f.calls,['src:/missing.mp4','play','pause','remove','load']);
 });
+
+
+test('direct ad completion observes cancellation during terminal media cleanup',async()=>{
+  for(const skipped of [false,true]){
+    const f=media(),r=request(),reason=Error('content changed during cleanup');
+    const p=createLinearAdProvider(f.video,{resolveAds:()=>[{src:'/ad.mp4',skippableAfter:0}]});
+    const pause=f.video.pause.bind(f.video);
+    f.video.pause=()=>{pause();r.controller.abort(reason)};
+    const running=p.playBreak(r.context);
+    const rejected=assert.rejects(running,error=>error===reason);
+    await flush();
+    if(skipped)assert.equal(p.skip(r.context),true);
+    else{f.video.ended=true;f.video.emit('ended')}
+    await rejected;
+    assert.equal(f.listenerCount(),0);
+    assert.deepEqual(f.calls,['src:/ad.mp4','play','pause','remove','load']);
+    const replacement=createLinearAdProvider(f.video,{resolveAds:()=>[]});
+    assert.equal(await replacement.playBreak(request().context),'no-fill');
+  }
+});

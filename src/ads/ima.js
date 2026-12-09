@@ -43,7 +43,7 @@ export function createImaAdProvider(ima,loader,{id='ima',createRequest,getSize,r
         if(signal.aborted)throw abortReason(signal);
         if(request===null)return 'no-fill';
         if(!request||typeof request!=='object')throw new TypeError('Expected an IMA AdsRequest or null');
-        return await new Promise((resolve,reject)=>{
+        const outcome=await new Promise((resolve,reject)=>{
           const key=Object.freeze({});
           const removers=[];
           let manager=null,acquiringManager=false,pendingSettlement=null;
@@ -145,6 +145,8 @@ export function createImaAdProvider(ima,loader,{id='ima',createRequest,getSize,r
             loader.requestAds(request,key);
           }catch(error){finish('error',error)}
         });
+        if(signal.aborted)throw abortReason(signal);
+        return outcome;
       }finally{reservedLoaders.delete(loader)}
     }
   });

@@ -88,6 +88,9 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
           aborted(context.signal);
           if(await playClip(session,clip,index===0)==='skipped')skipped=true;
         }
+        // A terminal media event may have settled the clip immediately
+        // before cancellation, including cancellation during cleanup.
+        aborted(context.signal);
         return skipped?'skipped':'completed';
       }finally{active=null;reservedElements.delete(video)}
     },
