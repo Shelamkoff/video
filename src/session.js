@@ -176,13 +176,19 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
         validateSession(entry,source);
         if(!valid())throw aborted();
         const {session}=entry;
+        let registrationFailure=null;
         entry.removers.push(session.player.subscribe(()=>{
           if(active===entry&&!closed)emit(listeners);
         }));
         if(session.player.capabilities.errors)entry.removers.push(session.player.subscribeErrors(error=>{
           if(active===entry&&!closed)emit(errorListeners,error);
+          // Some providers deliver an already observed fatal error during
+          // registration. Do not lose it or publish an unusable candidate.
+          else if(valid()&&error.fatal===true)registrationFailure??=error;
         }));
         if(!valid())throw aborted();
+        if(registrationFailure)throw new Error(registrationFailure.message,{cause:registrationFailure});
+        if(session.player.destroyed)throw new TypeError('Owned video source session was destroyed during registration');
         active=entry;
       }catch(error){
         if(error instanceof VideoSessionCleanupError)poisoned=error;

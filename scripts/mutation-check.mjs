@@ -938,6 +938,9 @@ const mutants=[
   ],
   ["browser surface preserves refused controller close","src/session.js","            if(!session.player.destroyed){\n              closing=undefined;","            if(false){\n              closing=undefined;","test/session.test.js"],
   ["browser preparation rejects destroyed controller","src/session.js","if(session?.player.destroyed)throw new PreparedVideoSourceUnavailableError('Prepared player has been destroyed');","if(false)throw new PreparedVideoSourceUnavailableError('Prepared player has been destroyed');","test/session.test.js"],
+  ["session rejects fatal registration errors","src/session.js","if(registrationFailure)throw new Error(registrationFailure.message,{cause:registrationFailure});","if(false)throw new Error(registrationFailure.message,{cause:registrationFailure});","test/session.test.js"],
+  ["session does not reject nonfatal registration errors","src/session.js","else if(valid()&&error.fatal===true)registrationFailure??=error;","else if(valid())registrationFailure??=error;","test/session.test.js"],
+  ["session rejects controllers destroyed during registration","src/session.js","if(session.player.destroyed)throw new TypeError('Owned video source session was destroyed during registration');","if(false)throw new TypeError('Owned video source session was destroyed during registration');","test/session.test.js"],
   [
     "session streaming preparation is opt-in",
     "src/session.js",

@@ -747,3 +747,79 @@ test('destroyed speculative players cannot be accepted by verification or activa
     assert.deepEqual(log,['dispose']);
   }
 });
+
+test('fatal errors observed during source registration reject the candidate without publishing it',async()=>{
+  for(const prepared of [false,true]){
+    const log=[],entries=[],forwarded=[],observed=[];
+    const create=(request,staged=false)=>{
+      log.push((staged?'prepare:':'open:')+request.src);
+      const stateListeners=new Set(),errorListeners=new Set();
+      const error={provider:'test',code:'network',message:'candidate failed',fatal:true};
+      const player=createVideoPlayer({
+        getState:()=>({duration:100,paused:true}),play(){log.push('play:'+request.src)},pause(){},
+        subscribe(fn){stateListeners.add(fn);return()=>stateListeners.delete(fn)},
+        subscribeErrors(fn){
+          errorListeners.add(fn);
+          // This is a synchronous provider notification at registration,
+          // not a separately fabricated error after the load returns.
+          if(request.src==='bad')fn(error);
+          return()=>errorListeners.delete(fn);
+        }
+      });
+      const entry={player,stateListeners,errorListeners};entries.push(entry);
+      return {source:request,player,activate(){log.push('activate:'+request.src)},
+        async destroy(){player.destroy();log.push('close:'+request.src)}};
+    };
+    const manager=createVideoSessionManager({openSource:request=>create(request),prepareSource:request=>create(request,true)});
+    const player=manager.player;
+    player.subscribe(()=>{observed.push(manager.source?.src??null)});
+    player.subscribeErrors(error=>forwarded.push(error));
+    await manager.open(source('native','a'));
+    if(prepared)await manager.prepare(source('native','bad'));
+    await assert.rejects(manager.open(source('native','bad')),error=>{
+      assert.equal(error.message,'candidate failed');
+      assert.deepEqual(error.cause,{provider:'test',code:'network',message:'candidate failed',fatal:true});
+      return true;
+    });
+    assert.equal(manager.source,null);
+    assert.equal(manager.preparationReserved,false);
+    assert.equal(entries[1].player.destroyed,true);
+    assert.equal(entries[1].stateListeners.size+entries[1].errorListeners.size,0);
+    assert.equal(log.filter(value=>value==='close:bad').length,1);
+    assert.equal(log.filter(value=>value==='open:bad').length,prepared?0:1);
+    assert.equal(observed.includes('bad'),false);
+    assert.deepEqual(forwarded,[]);
+    await manager.open(source('native','c'));
+    assert.equal(manager.source.src,'c');assert.equal(entries[2].player.destroyed,false);
+    await manager.destroy();
+  }
+});
+
+test('nonfatal registration errors do not prevent acceptance and runtime fatal events remain observable',async()=>{
+  const forwarded=[],listeners=new Set();
+  const warning={provider:'test',code:'retry',message:'retrying',fatal:false};
+  const manager=createVideoSessionManager({openSource(request){
+    const player=createVideoPlayer({getState:()=>({duration:10}),subscribe:()=>()=>{},
+      play(){},pause(){},subscribeErrors(fn){listeners.add(fn);fn(warning);return()=>listeners.delete(fn)}});
+    return {source:request,player,async destroy(){player.destroy()}};
+  }});
+  manager.player.subscribeErrors(error=>forwarded.push(error));
+  await manager.open(source('native','a'));assert.equal(manager.source.src,'a');
+  const fatal={...warning,code:'failed',message:'runtime failure',fatal:true};
+  for(const fn of listeners)fn(fatal);
+  assert.deepEqual(forwarded,[fatal]);
+  await manager.destroy();assert.equal(listeners.size,0);
+});
+
+test('a provider that destroys its controller during registration cannot become the active session',async()=>{
+  const log=[];
+  const manager=createVideoSessionManager({openSource(request){
+    const player=createVideoPlayer({getState:()=>({}),play(){},pause(){},
+      subscribe(){player.destroy();return()=>log.push('unsubscribe')}});
+    return {source:request,player,async destroy(){player.destroy();log.push('dispose')}};
+  }});
+  await assert.rejects(manager.open(source('native','a')),/destroyed during registration/);
+  assert.equal(manager.source,null);
+  assert.deepEqual(log,['unsubscribe','dispose']);
+  await manager.destroy();
+});
