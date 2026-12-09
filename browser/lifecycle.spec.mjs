@@ -90,10 +90,27 @@ test('24 complete native sessions adopt prepared media and release views and ins
       verifyPrepared:(session,signal)=>waitForVideoReady(session.player,{timeoutMs:8000,signal})
     });
     let completed=0,adoptions=0;
+    const tracked=[];
+    function track(kind,value){tracked.push({kind,ref:new WeakRef(value)})}
+    function retained(){
+      const counts={},connected=[];
+      for(const {kind,ref} of tracked){
+        const value=ref.deref();
+        if(!value)continue;
+        counts[kind]=(counts[kind]??0)+1;
+        if(value instanceof Node&&value.isConnected)connected.push(kind);
+      }
+      return {tracked:tracked.length,counts,connected};
+    }
+    function trackView(view,root){
+      track('view',view);track('layer',root.querySelector('.vp-layer'));
+      track('preview',root.querySelector('[data-vp=preview-video]'));
+    }
     async function cycle(){
       const id=completed,errors=[];
       const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare,onError:error=>errors.push(error)});
       const player=manager.player;
+      track('manager',manager);track('player',player);
       let view;
       const firstSource='/test-media/sintel/trailer.mp4';
       const nextSource='/test-media/bunny/trailer.mp4';
@@ -102,13 +119,16 @@ test('24 complete native sessions adopt prepared media and release views and ins
         await waitForVideoReady(player,{timeoutMs:8000});
         const first=host.querySelector('.vp-session-surface');
         const firstVideo=first.querySelector('video');
+        track('surface',first);track('video',firstVideo);
         const analytics=createVideoAnalytics(player,{onError:error=>errors.push(error)});
         const qoe=createVideoQoE(player,{onError:error=>errors.push(error)});
         const system=createVideoMediaSession(player,{onError:error=>errors.push(error)});
+        track('analytics',analytics);track('qoe',qoe);track('mediaSessionBridge',system);
         require(system.supported,'Chromium MediaSession missing');
         player.use(analytics.plugin);player.use(qoe.plugin);player.use(system.plugin);
         system.setMetadata({title:'First '+id});
         view=mountVideoView(first,player,{video:firstVideo,title:'First '+id,autoChapters:false,hideDelay:0});
+        trackView(view,first);
         await settle();
         require(navigator.mediaSession.metadata?.title==='First '+id,'Initial metadata not published');
         require(!first.querySelector('[data-vp=seek]').disabled,'Initial native seek is unavailable');
@@ -118,6 +138,7 @@ test('24 complete native sessions adopt prepared media and release views and ins
         const hidden=host.querySelector('.vp-session-surface[hidden]');
         const prepared=hidden?.querySelector('video');
         require(prepared&&hidden.inert&&prepared.paused&&prepared.duration>0,'Preparation not ready or not isolated');
+        track('surface',hidden);track('video',prepared);
         require(!firstVideo.paused&&host.children.length===2,'Preparation disturbed active media');
         const oldRevision=player.sourceRevision;
         view.destroy();view=null;
@@ -130,6 +151,7 @@ test('24 complete native sessions adopt prepared media and release views and ins
         adoptions++;
         system.setMetadata({title:'Second '+id});
         view=mountVideoView(hidden,player,{video:prepared,title:'Second '+id,autoChapters:false,hideDelay:0});
+        trackView(view,hidden);
         await waitForVideoReady(player,{timeoutMs:8000});
         await settle();
         require(navigator.mediaSession.metadata?.title==='Second '+id,'Replacement metadata not published');
@@ -150,7 +172,7 @@ test('24 complete native sessions adopt prepared media and release views and ins
       completed++;
     }
     window.fullLifecycle={
-      host,settle,
+      host,settle,retained,
       async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return {completed,adoptions}}
     };
   });
@@ -166,7 +188,9 @@ test('24 complete native sessions adopt prepared media and release views and ins
     await session.send('Runtime.releaseObjectGroup',{objectGroup:'full-lifecycle'});
     await session.send('HeapProfiler.collectGarbage');
     const memory=await session.send('Memory.getDOMCounters');
-    return {listeners,memory};
+    const heap=await session.send('Runtime.getHeapUsage');
+    const retained=await page.evaluate(()=>window.fullLifecycle.retained());
+    return {listeners,memory,heap,retained};
   }
   try{
     // One complete warm-up excludes initial platform and SDK allocation.
@@ -184,6 +208,7 @@ test('24 complete native sessions adopt prepared media and release views and ins
       // transient browser allocation. Do not retry or relax a failed bound.
       try{
         expect(sample.listeners).toEqual(baseline.listeners);
+        expect(sample.retained.connected).toEqual([]);
         expect(sample.memory.documents).toBeLessThanOrEqual(baseline.memory.documents+1);
         expect(sample.memory.nodes).toBeLessThanOrEqual(baseline.memory.nodes+96);
         expect(sample.memory.jsEventListeners).toBeLessThanOrEqual(baseline.memory.jsEventListeners+12);
@@ -224,8 +249,21 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
         await frame();
       }
     }
+    const tracked=[];
+    function track(kind,value){tracked.push({kind,ref:new WeakRef(value)})}
+    function retained(){
+      const counts={},connected=[];
+      for(const {kind,ref} of tracked){
+        const value=ref.deref();
+        if(!value)continue;
+        counts[kind]=(counts[kind]??0)+1;
+        if(value.isConnected)connected.push(kind);
+      }
+      return {tracked:tracked.length,counts,connected};
+    }
     function surface(source,prepared){
       const root=document.createElement('div'),video=document.createElement('video');
+      track('surface',root);track('video',video);
       root.className='vp-session-surface';
       root.hidden=prepared;root.inert=prepared;
       video.muted=true;video.controls=true;video.playsInline=true;video.preload='auto';
@@ -239,6 +277,7 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
       // importing any player or plugin implementation.
       const preview=document.createElement('video');
       preview.muted=true;preview.playsInline=true;preview.preload='none';preview.hidden=true;
+      track('layer',layer);track('preview',preview);
       layer.append(preview);entry.root.append(layer);entry.root.classList.add('vp-player');
       entry.video.controls=false;entry.preview=preview;entry.layer=layer;
     }
@@ -281,13 +320,15 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
       require(host.children.length===0,'Native baseline left a surface');
       completed++;
     }
-    window.nativeLifecycleBaseline={host,async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return completed}};
+    window.nativeLifecycleBaseline={host,retained,async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return completed}};
   });
   const session=await page.context().newCDPSession(page);
   async function evidence(){
     await session.send('HeapProfiler.collectGarbage');
     const memory=await session.send('Memory.getDOMCounters');
-    return memory;
+    const heap=await session.send('Runtime.getHeapUsage');
+    const retained=await page.evaluate(()=>window.nativeLifecycleBaseline.retained());
+    return {...memory,heap,retained};
   }
   try{
     await page.evaluate(()=>window.nativeLifecycleBaseline.batch(1));
@@ -301,6 +342,7 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
     }
     console.log('native-only lifecycle evidence',JSON.stringify({cycles:24,warmup:1,baseline,samples}));
     for(const sample of samples){
+      expect(sample.retained.connected).toEqual([]);
       expect(sample.documents).toBeLessThanOrEqual(baseline.documents+1);
       expect(sample.nodes).toBeLessThanOrEqual(baseline.nodes+96);
       expect(sample.jsEventListeners).toBeLessThanOrEqual(baseline.jsEventListeners+12);
