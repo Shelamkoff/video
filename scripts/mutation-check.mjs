@@ -658,6 +658,7 @@ const mutants=[
     "true",
     "test/segments.test.js"
   ],
+  ["ad provider rejection revokes context before error observers","src/ads.js","        // The rejected attempt no longer owns playback or skip authority.\n        // Revoke its context before invoking reentrant diagnostic observers.\n        op.attempt=null;\n        failed=true;report(error,op,provider);event('provider-error',op,provider);","        failed=true;report(error,op,provider);event('provider-error',op,provider);\n        op.attempt=null;","test/ad-attempt-ownership.test.js"],
   ["explicit advertising operation detaches stale observations","src/ads.js","if(mode!=='auto'){readToken=null;dirty=true}","if(mode!=='auto'){dirty=true}","test/ads.test.js"],
   ["advertising snapshot publication is monotonic under reentrancy","src/ads.js","if(ticket!==publication)break;","if(false)break;","test/ads.test.js"],
   ["ads reject seeking end observations","src/ads.js","if(!armed||state.seeking===true)return;","if(!armed)return;","test/ads.test.js"],

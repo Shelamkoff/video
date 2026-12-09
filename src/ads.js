@@ -167,8 +167,10 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
           if(error instanceof AggregateError)report(error,op,provider);
           result='cancelled';break;
         }
-        failed=true;report(error,op,provider);event('provider-error',op,provider);
+        // The rejected attempt no longer owns playback or skip authority.
+        // Revoke its context before invoking reentrant diagnostic observers.
         op.attempt=null;
+        failed=true;report(error,op,provider);event('provider-error',op,provider);
         if(attempt.started){result='failed';break}
         continue;
       }
