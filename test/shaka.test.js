@@ -186,3 +186,39 @@ test('Shaka explicit text visibility is respected independently from selection',
   await assert.rejects(player.setTextTrack('missing'),RangeError);
   player.destroy();
 });
+
+
+for(const action of ['audio-change','removed','fresh']){
+  test('Shaka revalidates manual quality after ABR configuration: '+action,async()=>{
+    const {video,engine,variants}=fixture();
+    const configure=engine.configure.bind(engine);
+    let version=0;
+    const selected=[];
+    engine.getVariantTracks=()=>variants.map(track=>({...track,version}));
+    engine.configure=(path,value)=>{
+      const result=configure(path,value);
+      version++;
+      if(action==='audio-change'){
+        for(const track of variants)track.active=track.id===3;
+      }else if(action==='removed')variants.splice(1,1);
+      return result;
+    };
+    const select=engine.selectVariantTrack.bind(engine);
+    engine.selectVariantTrack=track=>{selected.push(track);select(track)};
+    const player=createVideoPlayer(createShakaProvider(video,engine));
+    try{
+      const id=(await player.getQualities())[2].id;
+      if(action==='fresh'){
+        await player.setQuality(id);
+        assert.equal(selected.length,1);
+        assert.equal(selected[0].version,1);
+        assert.equal(selected[0].id,2);
+        assert.equal(variants.find(track=>track.active).audioId,4);
+      }else{
+        await assert.rejects(player.setQuality(id),RangeError);
+        assert.deepEqual(selected,[]);
+        assert.equal(variants.find(track=>track.active).id,action==='audio-change'?3:1);
+      }
+    }finally{player.destroy()}
+  });
+}

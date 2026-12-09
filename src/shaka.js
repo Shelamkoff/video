@@ -118,7 +118,11 @@ export function createShakaProvider(video, engine, options) {
       const track = variants().find(track => idFor('quality', track.id) === id);
       if (!track) throw new RangeError('Unknown Shaka quality');
       if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');
-      engine.selectVariantTrack(track);
+      // ABR configuration can synchronously publish a new track selection.
+      // Never pass a stale descriptor or switch away from the current audio.
+      const current = variants().find(candidate => idFor('quality', candidate.id) === id);
+      if (!current) throw new RangeError('Unknown Shaka quality');
+      engine.selectVariantTrack(current);
     },
     getTextTracks() {
       return textTracks().map(track => ({

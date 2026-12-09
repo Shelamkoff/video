@@ -268,6 +268,7 @@ const mutants=[
     "native.seek(0);",
     "test/live.test.js"
   ],
+  ["Shaka revalidates manual variant after ABR configuration","src/shaka.js","      if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');\n      // ABR configuration can synchronously publish a new track selection.\n      // Never pass a stale descriptor or switch away from the current audio.\n      const current = variants().find(candidate => idFor('quality', candidate.id) === id);\n      if (!current) throw new RangeError('Unknown Shaka quality');\n      engine.selectVariantTrack(current);","      if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');\n      engine.selectVariantTrack(track);","test/shaka.test.js"],
   [
     "Shaka authoritative live seek range",
     "src/shaka.js",
