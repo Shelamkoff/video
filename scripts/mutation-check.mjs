@@ -43,6 +43,8 @@ const mutants=[
     "test/playlist.test.js"
   ],
   ["auto-advance waits for a settled end observation","src/plugins/auto-advance.js","if (state.ended !== true || state.seeking === true || !armed) return;","if (state.ended !== true || !armed) return;","test/auto-advance.test.js"],
+  ["IMA defers terminal cleanup until manager acquisition returns","src/ads/ima.js","if(acquiringManager){pendingSettlement={outcome,error};return}","if(false){pendingSettlement={outcome,error};return}","test/ima-ads.test.js"],
+  ["IMA prevents duplicate acquisition during synchronous manager opening","src/ads/ima.js","if(event.getUserRequestContext()!==key||manager||acquiringManager)return;","if(event.getUserRequestContext()!==key||manager)return;","test/ima-ads.test.js"],
   ["IMA does not continue after cancellation in cue point inspection","src/ads/ima.js","              const points=manager.getCuePoints();\n              if(settled)return;","              const points=manager.getCuePoints();","test/ima-ads.test.js"],
   ["IMA does not inspect slot dimensions after cancellation","src/ads/ima.js","              const size=getSize();\n              if(settled)return;","              const size=getSize();","test/ima-ads.test.js"],
   ["IMA stops adding event handlers after terminal settlement","src/ads/ima.js","          function listen(target,name,handler){\n            if(settled)return;","          function listen(target,name,handler){","test/ima-ads.test.js"],

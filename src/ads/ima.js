@@ -46,10 +46,18 @@ export function createImaAdProvider(ima,loader,{id='ima',createRequest,getSize,r
         return await new Promise((resolve,reject)=>{
           const key=Object.freeze({});
           const removers=[];
-          let manager=null,issued=false,settled=false,observed=false,skipped=false;
+          let manager=null,acquiringManager=false,pendingSettlement=null;
+          let issued=false,settled=false,observed=false,skipped=false;
           function finish(outcome,error){
             if(settled)return;
             settled=true;
+            // A matched terminal event can occur inside getAdsManager().
+            // Wait for that synchronous acquisition to return before cleanup
+            // so the returned manager is not left without an owner.
+            if(acquiringManager){pendingSettlement={outcome,error};return}
+            release(outcome,error);
+          }
+          function release(outcome,error){
             const failures=[];
             for(const remove of removers.splice(0).reverse()){
               try{remove()}catch(cleanup){failures.push(cleanup)}
@@ -95,8 +103,17 @@ export function createImaAdProvider(ima,loader,{id='ima',createRequest,getSize,r
               else finish('error',error);
             }));
             listen(loader,types.managerLoaded,guarded(event=>{
-              if(event.getUserRequestContext()!==key||manager)return;
-              manager=event.getAdsManager({currentTime:0},renderingSettings);
+              if(event.getUserRequestContext()!==key||manager||acquiringManager)return;
+              acquiringManager=true;
+              try{manager=event.getAdsManager({currentTime:0},renderingSettings)}
+              finally{
+                acquiringManager=false;
+                if(pendingSettlement){
+                  const {outcome,error}=pendingSettlement;pendingSettlement=null;
+                  release(outcome,error);
+                }
+              }
+              if(settled)return;
               if(signal.aborted){finish('error',abortReason(signal));return}
               const points=manager.getCuePoints();
               if(settled)return;

@@ -181,3 +181,66 @@ test('IMA cancellation during manager event registration prevents all remaining 
   const next=createImaAdProvider(sdk,f.loader,{createRequest:()=>null,getSize:()=>({width:1,height:1})});
   assert.equal(await next.playBreak(context().value),'no-fill');
 });
+
+
+test('IMA releases the manager returned after a reentrant matched loader error',async()=>{
+  for(const cleanupFailure of [false,true]){
+    const f=fixture(),r=context(),cleanup=Error('manager cleanup failed');
+    if(cleanupFailure)f.manager.destroy=()=>{f.calls.push('destroy');throw cleanup};
+    const pending=f.provider.playBreak(r.value),rejected=assert.rejects(pending,error=>{
+      if(cleanupFailure)return error instanceof AggregateError&&error.errors.length===2&&
+        error.errors[0].name==='ImaAdError'&&error.errors[0].code===402&&error.errors[1]===cleanup;
+      return error.name==='ImaAdError'&&error.code===402;
+    });
+    await flush();
+    f.loader.emit('manager',{
+      getUserRequestContext:()=>f.key(),
+      getAdsManager(){
+        f.calls.push('manager');
+        f.error(402);
+        // Terminal delivery has occurred, but the SDK acquisition has not
+        // returned its owned resource yet. Cleanup cannot finish here.
+        assert.deepEqual(f.calls,[['request',f.request],'manager']);
+        return f.manager;
+      }
+    });
+    await rejected;
+    assert.equal(r.started(),0);
+    assert.deepEqual(f.calls,[['request',f.request],'manager','destroy','contentComplete']);
+    assert.equal(f.loader.count()+f.manager.count(),0);
+    const next=createImaAdProvider(sdk,f.loader,{createRequest:()=>null,getSize:()=>({width:1,height:1})});
+    assert.equal(await next.playBreak(context().value),'no-fill');
+  }
+});
+
+test('IMA ignores duplicate manager-loaded events during synchronous manager acquisition',async()=>{
+  const f=fixture(),r=context();let acquisitions=0;
+  const duplicate={
+    getUserRequestContext:()=>f.key(),
+    getAdsManager(){
+      acquisitions++;
+      return f.manager;
+    }
+  };
+  const pending=f.provider.playBreak(r.value);
+  const outcome=pending.then(value=>({value}),error=>({error}));
+  await flush();
+  try{
+    f.loader.emit('manager',{
+      getUserRequestContext:()=>f.key(),
+      getAdsManager(){
+        acquisitions++;
+        f.calls.push('manager');
+        f.loader.emit('manager',duplicate);
+        return f.manager;
+      }
+    });
+    assert.equal(acquisitions,1);
+    assert.equal(r.started(),1);
+    assert.deepEqual(f.calls,[['request',f.request],'manager',['init',640,360],'start']);
+    f.manager.emit('started',linear);f.manager.emit('all');
+    assert.deepEqual(await outcome,{value:'completed'});
+    assert.deepEqual(f.calls.slice(-2),['destroy','contentComplete']);
+    assert.equal(f.loader.count()+f.manager.count(),0);
+  }finally{r.controller.abort();await outcome}
+});
