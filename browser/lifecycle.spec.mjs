@@ -284,6 +284,11 @@ test('24 complete native sessions adopt prepared media and release views and ins
     if(process.env.VIDEO_LIFECYCLE_HEAP==='1'){
       await captureRetainerEvidence(page,session,testInfo,survival.persistent);
     }
+    // A controller surviving every sampled batch and idle collection is
+    // distinct from a short-lived object awaiting a later collection.
+    try{
+      expect(survival.persistent.filter(entry=>entry.kind==='player'||entry.kind==='manager')).toEqual([]);
+    }catch(error){failures.push(error)}
     expect(samples.at(-1).memory.nodes).toBeLessThanOrEqual(samples[0].memory.nodes+32);
     if(failures.length)throw new AggregateError(failures,'Native lifecycle retention bounds failed');
   }finally{await session.detach()}

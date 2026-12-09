@@ -16,6 +16,12 @@ const optional={
   getDisplayState:'displayState',getPlaybackDiagnostics:'diagnostics',requestFullscreen:'fullscreen',exitFullscreen:'fullscreen',
   requestPictureInPicture:'pictureInPicture',exitPictureInPicture:'pictureInPicture'
 };
+// Accessor descriptors can outlive an instance in V8's cached object
+// shapes. Keep their functions independent of any particular session.
+const routeOptional=Symbol('optional session operation');
+const optionalDescriptors=Object.fromEntries(Object.entries(optional).map(([name,capability])=>[
+  name,{get(){return this[routeOptional](name,capability)}}
+]));
 function aborted(){const error=new Error('Video source session cancelled');error.name='AbortError';return error}
 /** An opener could not establish that its partial resources were released. */
 export class VideoSessionCleanupError extends AggregateError {
@@ -269,19 +275,20 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
     if(slot)discard(slot).catch(()=>{});
     return closing;
   }
+  const methods=Object.fromEntries(Object.keys(optional).map(name=>[
+    name,Object.hasOwn(reads,name)?()=>read(name):(...args)=>command(name,...args)
+  ]));
   const provider={
+    [routeOptional](name,capability){
+      return !closed&&!player?.sourceLoading&&active?.session.player.capabilities[capability]?methods[name]:undefined;
+    },
     loadSource:load,getState:()=>read('getState'),
     subscribe:listener=>subscribe(listeners,listener),
     subscribeErrors:listener=>subscribe(errorListeners,listener),
     play:()=>command('play'),pause:()=>command('pause'),
     destroy(){shutdown()}
   };
-  for(const [name,capability] of Object.entries(optional)){
-    const method=Object.hasOwn(reads,name)?()=>read(name):(...args)=>command(name,...args);
-    Object.defineProperty(provider,name,{get(){
-      return !closed&&!player?.sourceLoading&&active?.session.player.capabilities[capability]?method:undefined;
-    }});
-  }
+  Object.defineProperties(provider,optionalDescriptors);
   player=createVideoPlayer(provider,{dynamicCapabilities:true,onListenerError:report});
   return Object.freeze({
     player,
