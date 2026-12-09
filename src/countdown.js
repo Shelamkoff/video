@@ -35,6 +35,9 @@ export function createNextItemCountdown({
     try{
       if(decision.signal.aborted){finish(decision,false);return}
       const time=now();
+      // The supplied clock may synchronously settle or replace this decision.
+      if(active!==decision)return;
+      if(decision.signal.aborted){finish(decision,false);return}
       if(!Number.isFinite(time)||time<decision.previous)throw new RangeError('Countdown clock must be finite and monotonic');
       decision.previous=time;
       const remaining=decision.deadline-time;
@@ -62,15 +65,22 @@ export function createNextItemCountdown({
         !next||typeof next.id!=='string'||!next.id.trim()||typeof next.title!=='string')throw new TypeError('Invalid next-item countdown context');
       if(signal.aborted)return false;
       if(delayMs===0)return true;
-      const started=now(),deadline=started+delayMs;
-      if(!Number.isFinite(started)||!Number.isFinite(deadline))throw new RangeError('Countdown clock must be finite');
       return new Promise((resolve,reject)=>{
-        const decision={signal,sourceRevision,next:Object.freeze({id:next.id,title:next.title}),deadline,previous:started,
+        const decision={signal,sourceRevision,next:Object.freeze({id:next.id,title:next.title}),deadline:null,previous:null,
           timer:undefined,resolve,reject,abort:null};
         decision.abort=()=>finish(decision,false);
+        // Reserve before calling the host clock so reentrant wait/cancel and
+        // destroy see the same decision. Do not initialize a settled one.
         active=decision;
         try{
           signal.addEventListener('abort',decision.abort,{once:true});
+          if(signal.aborted){finish(decision,false);return}
+          const started=now();
+          if(active!==decision)return;
+          if(signal.aborted){finish(decision,false);return}
+          const deadline=started+delayMs;
+          if(!Number.isFinite(started)||!Number.isFinite(deadline))throw new RangeError('Countdown clock must be finite');
+          decision.previous=started;decision.deadline=deadline;
           tick(decision);
         }catch(error){finish(decision,false,error)}
       });

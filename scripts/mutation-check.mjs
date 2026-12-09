@@ -656,6 +656,8 @@ const mutants=[
     "if(active)",
     "test/linear-ads.test.js"
   ],
+  ["countdown ignores obsolete clock observations","src/countdown.js","      if(active!==decision)return;\n      if(decision.signal.aborted){finish(decision,false);return}\n      if(!Number.isFinite(time)","      if(decision.signal.aborted){finish(decision,false);return}\n      if(!Number.isFinite(time)","test/countdown.test.js"],
+  ["countdown reserves before clock initialization","src/countdown.js","        active=decision;\n        try{\n          signal.addEventListener('abort',decision.abort,{once:true});\n          if(signal.aborted){finish(decision,false);return}\n          const started=now();","        try{\n          signal.addEventListener('abort',decision.abort,{once:true});\n          if(signal.aborted){finish(decision,false);return}\n          const started=now();\n          active=decision;","test/countdown.test.js"],
   [
     "countdown explicit cancellation result",
     "src/countdown.js",

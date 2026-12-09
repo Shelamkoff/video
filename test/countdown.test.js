@@ -97,3 +97,77 @@ test('cancellation from a waiting observer cannot publish stale waiting state to
   assert.equal(countdown.getState().phase,'idle');
   countdown.destroy();
 });
+
+test('clock initialization owns the decision before invoking application code',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let countdown,nested,reads=0;
+  countdown=createNextItemCountdown({delayMs:1000,now(){
+    reads++;
+    if(reads===1)nested=countdown.wait(context().value);
+    return 0;
+  }});
+  const waiting=countdown.wait(context().value);
+  await assert.rejects(nested,/already pending/);
+  assert.equal(countdown.getState().phase,'waiting');
+  assert.equal(reads,2);
+  assert.equal(countdown.advance(),true);
+  assert.equal(await waiting,true);
+  countdown.destroy();
+});
+
+test('settling from the clock during initialization or a tick cannot revive a countdown',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const phase of ['initial','tick','timer']){
+    for(const action of ['cancel','advance','abort','destroy']){
+      const r=context(),states=[];
+      const target=phase==='initial'?1:phase==='tick'?2:3;
+      let countdown,reads=0;
+      countdown=createNextItemCountdown({delayMs:2500,now(){
+        reads++;
+        if(reads===target){
+          if(action==='abort')r.controller.abort();
+          else countdown[action]();
+        }
+        return reads<=2?0:500;
+      }});
+      countdown.subscribe(value=>states.push(value.phase));
+      const waiting=countdown.wait(r.value);
+      if(phase==='timer'){
+        assert.equal(countdown.getState().phase,'waiting');
+        t.mock.timers.tick(500);
+      }
+      assert.equal(await waiting,action==='advance',phase+': '+action);
+      assert.equal(countdown.getState().phase,action==='destroy'?'disposed':'idle');
+      assert.equal(countdown.getState().next,null);
+      assert.equal(countdown.getState().remainingSeconds,0);
+      assert.deepEqual(states,phase==='timer'?['waiting',action==='destroy'?'disposed':'idle']:[action==='destroy'?'disposed':'idle']);
+      const before=reads;
+      t.mock.timers.tick(5000);
+      assert.equal(reads,before);
+      countdown.destroy();
+    }
+  }
+});
+
+test('a clock-triggered replacement keeps the new decision instead of publishing an obsolete tick',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const first=context(),second=context();second.value.next={id:'c',title:'Episode 3'};
+  let reads=0,replacement,countdown;
+  countdown=createNextItemCountdown({delayMs:2500,now(){
+    reads++;
+    if(reads===3){
+      assert.equal(countdown.cancel(),true);
+      replacement=countdown.wait(second.value);
+    }
+    return reads<=2?0:500;
+  }});
+  const original=countdown.wait(first.value);
+  t.mock.timers.tick(500);
+  assert.equal(await original,false);
+  assert.equal(countdown.getState().phase,'waiting');
+  assert.equal(countdown.getState().next.id,'c');
+  assert.equal(countdown.getState().remainingSeconds,3);
+  assert.equal(countdown.advance(),true);
+  assert.equal(await replacement,true);
+  countdown.destroy();
+});
