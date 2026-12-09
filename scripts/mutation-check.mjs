@@ -96,7 +96,7 @@ const mutants=[
   ],
   ["auto-advance waits for a settled end observation","src/plugins/auto-advance.js","if (state.ended !== true || state.seeking === true || !armed) return;","if (state.ended !== true || !armed) return;","test/auto-advance.test.js"],
   ["IMA defers terminal cleanup until manager acquisition returns","src/ads/ima.js","if(acquiringManager){pendingSettlement={outcome,error};return}","if(false){pendingSettlement={outcome,error};return}","test/ima-ads.test.js"],
-  ["IMA prevents duplicate acquisition during synchronous manager opening","src/ads/ima.js","if(event.getUserRequestContext()!==key||manager||acquiringManager)return;","if(event.getUserRequestContext()!==key||manager)return;","test/ima-ads.test.js"],
+  ["IMA prevents duplicate acquisition during synchronous manager opening","src/ads/ima.js","if(event.getUserRequestContext()!==key||settled||manager||acquiringManager)return;","if(event.getUserRequestContext()!==key||settled||manager)return;","test/ima-ads.test.js"],
   ["IMA does not continue after cancellation in cue point inspection","src/ads/ima.js","              const points=manager.getCuePoints();\n              if(settled)return;","              const points=manager.getCuePoints();","test/ima-ads.test.js"],
   ["IMA initializes with the validated slot snapshot","src/ads/ima.js","manager.init(width,height);","manager.init(size.width,size.height);","test/ima-size-ownership.test.js"],
   ["IMA stops reading slot dimensions after cancellation","src/ads/ima.js","const width=size?.width;\n              if(settled)return;","const width=size?.width;","test/ima-size-ownership.test.js"],
@@ -754,8 +754,8 @@ const mutants=[
   [
     "IMA correlation of manager response",
     "src/ads/ima.js",
-    "if(event.getUserRequestContext()!==key||manager||acquiringManager)return;",
-    "if(manager||acquiringManager)return;",
+    "if(event.getUserRequestContext()!==key||settled||manager||acquiringManager)return;",
+    "if(settled||manager||acquiringManager)return;",
     "test/ima-ads.test.js"
   ],
   ["linear ads discard cancelled resolver data before inspection","src/ads/linear.js","        aborted(context.signal);\n        const list=clips(resolved);","        const list=clips(resolved);","test/linear-resolution-ownership.test.js"],
