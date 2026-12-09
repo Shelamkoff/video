@@ -6,7 +6,7 @@ import {VideoSessionCleanupError} from '../src/session.js';
 
 async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
-const names=['LOADED','ERROR','AD_BREAK_STARTED','AD_BREAK_ENDED','AD_PERIOD_STARTED','AD_PERIOD_ENDED','AD_PROGRESS','SKIPPABLE_STATE_CHANGED'];
+const names=['CUEPOINTS_CHANGED','LOADED','ERROR','AD_BREAK_STARTED','AD_BREAK_ENDED','AD_PERIOD_STARTED','AD_PERIOD_ENDED','AD_PROGRESS','SKIPPABLE_STATE_CHANGED'];
 function target(){
   const listeners=new Map(),saved=[];
   return {
@@ -38,11 +38,14 @@ function fixture(options={}){
     reset(){calls.push('reset');if(options.resetFailure)throw Error('reset failed')}
     processMetadata(...args){calls.push(['metadata',...args])}
     contentTimeForStreamTime(time){return Math.max(0,time-2)}
+    streamTimeForContentTime(time){return time+2}
+    previousCuePointForStreamTime(time){return this.cuepoints?.filter(point=>point.start<=time).at(-1)??null}
+    setCuePoints(points){this.cuepoints=points;this.emit('CUEPOINTS_CHANGED',{cuepoints:points})}
     getAdSkippableState(){return this.skippable===true}
   }
   class Hls{
     static isSupported(){return !options.unsupported}
-    constructor(){this.boundary=target();this.levels=[];this.manualLevel=-1;this.currentLevel=-1;this.audioTracks=[{name:'English',lang:'en'}];this.audioTrack=0;this.subtitleTracks=[{name:'French',lang:'fr'}];this.subtitleTrack=0;this.subtitleDisplay=true;engines.push(this);calls.push('engine')}
+    constructor(){this.boundary=target();this.levels=[];this.manualLevel=-1;this.currentLevel=-1;this.latestLevelDetails={live:false};this.audioTracks=[{name:'English',lang:'en'}];this.audioTrack=0;this.subtitleTracks=[{name:'French',lang:'fr'}];this.subtitleTrack=0;this.subtitleDisplay=true;engines.push(this);calls.push('engine')}
     on(...args){this.boundary.add(...args)}
     off(...args){this.boundary.remove(...args)}
     attachMedia(element){assert.equal(element,video);calls.push('attach')}
@@ -251,4 +254,44 @@ test('a fatal attach error does not send a DAI stream request',async()=>{
   await assert.rejects(f.open(),/HLS DAI initialization failed/);
   assert.equal(f.calls.some(x=>Array.isArray(x)&&x[0]==='request'),false);
   assert.equal(f.engine().boundary.count(),0);
+});
+
+
+test('opt-in DAI seek binds SDK cuepoints to the actual media and completes only matching breaks',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true,factory:{enableVodSeeking:true}}),session=await f.open();
+  const player=session.player,handle=f.handles[0];
+  assert.equal(player.capabilities.seek,true);assert.equal(handle.getState().seek.ready,false);
+  await assert.rejects(player.seek(10),/not ready/);
+  const points=[{start:0,end:2,played:true},{start:5,end:7,played:false},{start:12,end:14,played:false}];
+  f.manager().setCuePoints(points);assert.equal(handle.getState().seek.ready,true);
+  f.video.currentTime=3;
+  assert.equal(handle.toStreamTime(14),16);
+  await player.seek(16);assert.equal(f.video.currentTime,5);assert.equal(handle.getState().seek.pending,true);
+  assert.equal(f.video.paused,true); // No implicit play.
+  f.manager().emit('AD_BREAK_STARTED');f.manager().emit('AD_PERIOD_STARTED');
+  await assert.rejects(player.seek(8),/already pending/);
+  points[1].played=true;f.video.currentTime=7;
+  f.manager().emit('AD_BREAK_ENDED');assert.equal(f.video.currentTime,7);
+  f.manager().emit('AD_PERIOD_ENDED');assert.equal(f.video.currentTime,12);
+  f.manager().emit('AD_BREAK_STARTED');f.manager().emit('AD_PERIOD_STARTED');
+  points[2].played=true;f.video.currentTime=14;
+  f.manager().emit('AD_PERIOD_ENDED');assert.equal(f.video.currentTime,14);
+  f.manager().emit('AD_BREAK_ENDED');assert.equal(f.video.currentTime,16);
+  assert.equal(handle.getState().seek.pending,false);
+  f.engine().latestLevelDetails.live=true;
+  await assert.rejects(player.seek(10),/not ready/);
+  await session.destroy();assert.equal(handle.getState().seek.ready,false);
+});
+
+test('default DAI disables VOD seeking, opt-in mode validates required SDK contracts',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true}),session=await f.open();
+  assert.equal(f.handles[0].getState().seek,null);
+  assert.equal(f.handles[0].cancelPendingSeek(),false);
+  assert.throws(()=>f.handles[0].toStreamTime(3),/not ready/);
+  await session.destroy();
+  assert.throws(()=>createImaDaiHlsSourceFactory(f.api,f.Hls,{adUiElement:f.adUiElement,createRequest:()=>({}),enableVodSeeking:1}),TypeError);
+  const missing=fixture({factory:{enableVodSeeking:true}});
+  missing.api.StreamManager.prototype.previousCuePointForStreamTime=undefined;
+  await assert.rejects(missing.open(),/does not expose VOD seeking methods/);
+  assert.ok(missing.calls.includes('engine-destroy'));
 });

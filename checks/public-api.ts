@@ -262,6 +262,6 @@ import type {HlsSourceEngine} from '@shelamkoff/video/browser';
 declare const daiApi:ImaDaiApi<{videoId:string}>;
 declare const daiHls:{new(config?:object):HlsSourceEngine;isSupported():boolean};
 const daiFactory=createImaDaiHlsSourceFactory(daiApi,daiHls,{
-  adUiElement:root,createRequest:()=>({videoId:'sample'}),
-  onSession(session:ImaDaiSession){const contentTime:number|null=session.toContentTime(2)}
+  adUiElement:root,createRequest:()=>({videoId:'sample'}),enableVodSeeking:true,
+  onSession(session:ImaDaiSession){const contentTime:number|null=session.toContentTime(2);const streamTime:number|null=session.toStreamTime(2);session.cancelPendingSeek()}
 });

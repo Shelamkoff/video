@@ -1,0 +1,122 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createDaiSeekPolicy,DaiSeekUnavailableError} from '../src/ads/dai-seek.js';
+
+function fixture(){
+  let duration=100,position=10,vod=true,ad=false,seeking=false,usable=true,ranges=[[0,100]];
+  let points=[{start:0,end:5,played:true},{start:20,end:25,played:false},{start:50,end:55,played:false}];
+  let query=time=>points.filter(point=>point.start<=time).at(-1)??null;
+  const calls=[],errors=[],states=[];
+  const policy=createDaiSeekPolicy({
+    getDuration:()=>duration,getPosition:()=>position,isVod:()=>vod,isAd:()=>ad,isUsable:()=>usable,isSeeking:()=>seeking,
+    isSeekable:time=>ranges.some(([start,end])=>time>=start&&time<=end),
+    previousCuePoint:time=>query(time),seek:time=>{calls.push(time);position=time},
+    onChange:()=>states.push(policy.getState()),onError:error=>errors.push(error)
+  });
+  const update=()=>policy.updateCuePoints(points);
+  return {policy,calls,errors,states,update,points:()=>points,
+    position:value=>{position=value},vod:value=>{vod=value},ad:value=>{ad=value},seeking:value=>{seeking=value},
+    duration:value=>{duration=value},usable:value=>{usable=value},ranges:value=>{ranges=value},
+    query:fn=>{query=fn},replace:value=>{points=value;update()},
+    begin(index){position=points[index].start+.1;ad=true;policy.breakStarted()},
+    end(index,played=true){points[index].played=played;position=points[index].end;ad=false;policy.breakEnded();policy.advance()}
+  };
+}
+
+test('direct VOD seek uses a verified SDK schedule; crossing two unplayed breaks plays each in order',()=>{
+  const f=fixture(),p=f.policy;assert.equal(p.getState().ready,false);
+  assert.throws(()=>p.request(12),DaiSeekUnavailableError);f.update();
+  assert.equal(p.getState().ready,true);
+  p.request(12);assert.deepEqual(f.calls,[12]);
+  p.request(70);assert.deepEqual(f.calls,[12,20]);
+  assert.equal(p.getState().target,70);assert.equal(p.getState().break.start,20);assert.equal(p.getState().pending,true);
+  assert.throws(()=>p.request(80),/already pending/);
+  f.begin(1);f.end(1);
+  assert.deepEqual(f.calls,[12,20,50]);assert.equal(p.getState().break.start,50);
+  f.begin(2);f.end(2);
+  assert.deepEqual(f.calls,[12,20,50,70]);assert.equal(p.getState().pending,false);
+  assert.ok(Object.isFrozen(p.getState()));assert.ok(Object.isFrozen(p.getState().cuePoints));
+  p.dispose();
+});
+
+test('a later or unrelated ad-ended event cannot authorize the deferred target',()=>{
+  const f=fixture(),p=f.policy;f.update();p.request(70);
+  f.position(25);p.breakEnded();p.advance();
+  assert.deepEqual(f.calls,[20]);assert.equal(p.getState().pending,true);
+  f.position(51);p.breakStarted();p.breakEnded();f.position(55);p.advance();
+  assert.deepEqual(f.calls,[20]);assert.equal(p.cancel(),true);assert.equal(p.cancel(),false);
+});
+
+test('both ad ownership and fresh SDK played status must clear before continuation',()=>{
+  const f=fixture(),p=f.policy;f.update();p.request(40);f.begin(1);
+  f.position(25);p.breakEnded();p.advance();assert.deepEqual(f.calls,[20]);
+  f.ad(false);p.advance();assert.deepEqual(f.calls,[20]);
+  f.points()[1].played=true;
+  f.position(24.99);p.advance();assert.deepEqual(f.calls,[20]);
+  f.position(25);f.seeking(true);p.advance();assert.deepEqual(f.calls,[20]);
+  f.seeking(false);p.advance();assert.deepEqual(f.calls,[20,40]);assert.equal(p.getState().pending,false);
+});
+
+test('seek to the interior of an unplayed cue does not snap backward after the ad completes',()=>{
+  const f=fixture(),p=f.policy;f.update();p.request(22);f.begin(1);f.end(1);
+  assert.deepEqual(f.calls,[20]);assert.equal(p.getState().pending,false);
+});
+
+test('unknown, live, blocked, invalid or nonseekable observations do not issue commands',()=>{
+  const f=fixture(),p=f.policy;f.update();
+  f.vod(false);assert.throws(()=>p.request(15),/not ready/);f.vod(true);
+  f.usable(false);assert.throws(()=>p.request(15),/not available/);f.usable(true);
+  f.duration(Infinity);assert.throws(()=>p.request(15),/not ready/);f.duration(100);
+  f.position(NaN);assert.throws(()=>p.request(15),/position is not available/);f.position(10);
+  f.ad(true);assert.throws(()=>p.request(15),/owns seeking/);f.ad(false);
+  f.seeking(true);assert.throws(()=>p.request(15),/already pending/);f.seeking(false);
+  f.position(21);assert.throws(()=>p.request(15),/inside a DAI ad break/);f.position(10);
+  for(const time of [-1,101,NaN])assert.throws(()=>p.request(time),RangeError);
+  f.ranges([[0,19],[26,100]]);
+  assert.throws(()=>p.request(40),/destination is not available/);
+  assert.deepEqual(f.calls,[]);
+  p.dispose();assert.throws(()=>p.request(10),DaiSeekUnavailableError);
+});
+
+test('malformed, changed and stale SDK cuepoint metadata fails closed',()=>{
+  const f=fixture(),p=f.policy;f.update();
+  const original=f.points()[1];assert.equal(p.getState().cuePoints[1].played,false);
+  original.played=true;assert.equal(p.getState().cuePoints[1].played,false);
+  p.request(40);assert.deepEqual(f.calls,[40]);
+  f.query(()=>({start:17,end:19,played:true}));
+  assert.throws(()=>p.request(42),/list changed/);
+  f.query(()=>null);
+  assert.throws(()=>p.request(42),/status could not be verified/);
+  for(const input of [null,[null],[{start:1,end:1,played:false}],[{start:1,end:2,played:1}],
+    [{start:1,end:4,played:false},{start:3,end:6,played:false}]]){
+    p.updateCuePoints(input);assert.equal(p.getState().ready,false);assert.throws(()=>p.request(12),DaiSeekUnavailableError);
+  }
+  assert.equal(f.errors.length,5);
+  f.replace([]);p.request(10);assert.deepEqual(f.calls,[40,10]);
+});
+
+test('cancelled or invalidated snapback cannot issue a late continuation',()=>{
+  for(const action of ['cancel','replace','dispose','unknown']){
+    const f=fixture(),p=f.policy;f.update();p.request(40);f.begin(1);
+    if(action==='cancel')p.cancel();
+    else if(action==='replace')p.updateCuePoints([f.points()[0],f.points()[2]]);
+    else if(action==='dispose')p.dispose();
+    else p.updateCuePoints(null);
+    f.end(1);
+    assert.deepEqual(f.calls,[20]);assert.equal(p.getState().pending,false);
+  }
+});
+
+test('continuation revalidates the target and reports a terminal seek decision without retry',()=>{
+  const f=fixture(),p=f.policy;f.update();p.request(40);f.begin(1);
+  f.ranges([[0,30]]);f.end(1);
+  assert.equal(f.errors[0].name,'DaiSeekUnavailableError');assert.equal(p.getState().pending,false);
+  f.ranges([[0,100]]);p.advance();assert.deepEqual(f.calls,[20]);
+});
+
+test('an SDK boundary that returns the previous point only after its end is supported',()=>{
+  const f=fixture(),p=f.policy;f.update();
+  f.query(time=>f.points().filter(point=>point.end<=time).at(-1)??null);
+  p.request(40);assert.deepEqual(f.calls,[20]);f.begin(1);f.end(1);
+  assert.deepEqual(f.calls,[20,40]);
+});

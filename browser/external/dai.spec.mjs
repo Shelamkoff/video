@@ -31,7 +31,7 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
       const data={controller,evidence,session:null,handle:null};
       window.daiTest=data;
       const factory=createImaDaiHlsSourceFactory(api,window.Hls,{
-        adUiElement:ui,timeoutMs:45000,hlsConfig:{enableWorker:false},
+        adUiElement:ui,timeoutMs:45000,hlsConfig:{enableWorker:false},enableVodSeeking:true,
         createRequest(){
           const request=new api.VODStreamRequest();
           request.contentSourceId='2548831';request.videoId='tears-of-steel';request.networkCode='21775744923';
@@ -57,7 +57,7 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
     await page.waitForFunction(()=>window.daiTest.evidence.playing||window.daiTest.evidence.error,null,{timeout:60000});
     expect(await page.evaluate(()=>window.daiTest.evidence.error)).toBeNull();
     await expect.poll(()=>page.locator('#media').evaluate(el=>el.currentTime),{timeout:30000}).toBeGreaterThan(.1);
-    expect(await page.evaluate(()=>window.daiTest.session.player.capabilities.seek)).toBe(false);
+    expect(await page.evaluate(()=>window.daiTest.session.player.capabilities.seek)).toBe(true);
     await page.waitForFunction(()=>window.daiTest.evidence.states.includes('ad')||window.daiTest.evidence.error,null,{timeout:75000});
     expect(await page.evaluate(()=>window.daiTest.evidence.error)).toBeNull();
     expect(await page.evaluate(()=>window.daiTest.evidence.states)).toContain('ad');
@@ -82,6 +82,21 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
       const t=window.daiTest;
       t.evidence.contentTime=t.handle.toContentTime(document.querySelector('#media').currentTime);
     });
+    // The sample contains SDK-owned cuepoints. Verify content mapping and
+    // an ordinary seek after the completed preroll, not a raw DOM seek.
+    await page.waitForFunction(()=>window.daiTest.handle.getState().seek?.ready,null,{timeout:10000});
+    const sought=await page.evaluate(async()=>{
+      const t=window.daiTest,video=document.querySelector('#media');
+      const cuePoints=t.handle.getState().seek.cuePoints;
+      t.evidence.cuePoints=cuePoints.map(point=>({start:point.start,end:point.end,played:point.played}));
+      await t.session.player.pause();
+      const target=t.handle.toStreamTime(2);
+      await t.session.player.seek(target);
+      return {target,pending:t.handle.getState().seek.pending};
+    });
+    expect(sought.pending).toBe(false);
+    await expect.poll(()=>page.locator('#media').evaluate(el=>el.currentTime),{timeout:10000}).toBeCloseTo(sought.target,0);
+    await expect.poll(()=>page.locator('#media').evaluate(el=>el.seeking),{timeout:10000}).toBe(false);
     await page.evaluate(()=>window.daiTest.session.destroy());
     expect(await page.evaluate(()=>window.daiTest.handle.getState().phase)).toBe('disposed');
   }finally{

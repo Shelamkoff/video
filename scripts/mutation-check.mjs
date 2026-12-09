@@ -1119,6 +1119,55 @@ const mutants=[
     "if(manager)cleanup(()=>manager.reset());",
     "",
     "test/dai.test.js"
+  ],
+  [
+    "DAI snapback earliest unplayed cue",
+    "src/ads/dai-seek.js",
+    "if(!value.played)return {target,point:value,started:false,ended:false};",
+    "if(false)return {target,point:value,started:false,ended:false};",
+    "test/dai-seek.test.js"
+  ],
+  [
+    "DAI snapback requires matching start",
+    "src/ads/dai-seek.js",
+    "if(pending?.started)pending.ended=true;",
+    "if(pending)pending.ended=true;",
+    "test/dai-seek.test.js"
+  ],
+  [
+    "DAI snapback requires fresh SDK completion",
+    "src/ads/dai-seek.js",
+    "if(!fresh(operation.point).played)return;",
+    "if(false)return;",
+    "test/dai-seek.test.js"
+  ],
+  [
+    "DAI snapback preserves ad ownership",
+    "src/ads/dai-seek.js",
+    "!operation?.ended||isAd()||isSeeking()",
+    "!operation?.ended||isSeeking()",
+    "test/dai-seek.test.js"
+  ],
+  [
+    "DAI seek requires confirmed VOD",
+    "src/ads/dai-seek.js",
+    "isUsable()&&isVod()&&points!==null",
+    "isUsable()&&points!==null",
+    "test/dai-seek.test.js"
+  ],
+  [
+    "DAI seek respects actual media ranges",
+    "src/ads/dai-seek.js",
+    "!ready()||!isSeekable(destination)",
+    "!ready()",
+    "test/dai-seek.test.js"
+  ],
+  [
+    "DAI snapback does not rewind after ad",
+    "src/ads/dai-seek.js",
+    "if(operation.target<=position){pending=null;notify();return}",
+    "if(false){pending=null;notify();return}",
+    "test/dai-seek.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
