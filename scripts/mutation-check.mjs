@@ -7,6 +7,13 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["source descriptor destruction blocks capability discovery","src/index.js","      const request=normalizeVideoSource(source);\n      assertActive();","      const request=normalizeVideoSource(source);","test/command-admission-ownership.test.js"],
+  ["dynamic source capability discovery rechecks destruction","src/index.js","      // Descriptor and dynamic capability access may reenter the controller.\n      assertActive();","      // Descriptor and dynamic capability access may reenter the controller.","test/command-admission-ownership.test.js"],
+  ["dynamic source capability discovery rechecks load reservation","src/index.js","      assertActive();\n      if(loadingSource)throw new SourceLoadInProgressError();\n      if(!supported)","      assertActive();\n      if(!supported)","test/command-admission-ownership.test.js"],
+  ["ordinary command resolves the provider method once","src/index.js","    return await Reflect.apply(method,provider,args);","    return await provider[name](...args);","test/command-admission-ownership.test.js"],
+  ["source command resolves the provider method once","src/index.js","    try{return await Reflect.apply(method,provider,args)}","    try{return await invoke(name,...args)}","test/command-admission-ownership.test.js"],
+  ["ordinary command rechecks destruction after method resolution","src/index.js","    const method=provider[name];\n    assertActive();\n    if(typeof method!==\"function\")throw new UnsupportedOperationError(name);\n    return await Reflect.apply","    const method=provider[name];\n    if(typeof method!==\"function\")throw new UnsupportedOperationError(name);\n    return await Reflect.apply","test/command-admission-ownership.test.js"],
+  ["source command rechecks destruction after method resolution","src/index.js","    const method=provider[name];\n    assertActive();\n    if(typeof method!==\"function\")throw new UnsupportedOperationError(name);\n    if(loadingSource)","    const method=provider[name];\n    if(typeof method!==\"function\")throw new UnsupportedOperationError(name);\n    if(loadingSource)","test/command-admission-ownership.test.js"],
   ["track language uses its validated snapshot","src/index.js","choice.language=language;","choice.language=value.language;","test/provider-observation-snapshots.test.js"],
   ["text track kind uses its validated snapshot","src/index.js","choice.kind=trackKind;","choice.kind=value.kind;","test/provider-observation-snapshots.test.js"],
   ["live inference uses normalized duration","src/index.js","live:observedBoolean(state.live)??(duration===Infinity?true:null)","live:observedBoolean(state.live)??(state.duration===Infinity?true:null)","test/provider-observation-snapshots.test.js"],
@@ -16,8 +23,8 @@ const mutants=[
   [
     "source load lock",
     "src/index.js",
-    "      if(loadingSource)throw new SourceLoadInProgressError();\n      if(!getCapabilities().source)",
-    "      if(loadingSource)return;\n      if(!getCapabilities().source)",
+    "      if(loadingSource)throw new SourceLoadInProgressError();\n      const supported=getCapabilities().source;",
+    "      if(loadingSource)return;\n      const supported=getCapabilities().source;",
     "test/source.test.js"
   ],
   [

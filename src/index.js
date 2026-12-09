@@ -162,15 +162,19 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
   const assertActive=()=>{if(destroyed)throw new Error("Video player has been destroyed")};
   const invoke=async(name,...args)=>{
     assertActive();
-    if(typeof provider[name]!=="function")throw new UnsupportedOperationError(name);
-    return await provider[name](...args);
+    const method=provider[name];
+    assertActive();
+    if(typeof method!=="function")throw new UnsupportedOperationError(name);
+    return await Reflect.apply(method,provider,args);
   };
   const invokeSourceCommand=async(name,...args)=>{
     assertActive();
-    if(typeof provider[name]!=="function")throw new UnsupportedOperationError(name);
+    const method=provider[name];
+    assertActive();
+    if(typeof method!=="function")throw new UnsupportedOperationError(name);
     if(loadingSource)throw new SourceLoadInProgressError();
     sourceCommands.set(name,(sourceCommands.get(name)??0)+1);
-    try{return await invoke(name,...args)}
+    try{return await Reflect.apply(method,provider,args)}
     finally{
       const remaining=sourceCommands.get(name)-1;
       if(remaining)sourceCommands.set(name,remaining);
@@ -245,8 +249,13 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
   async function loadAcceptedSource(source,reload){
       assertActive();
       const request=normalizeVideoSource(source);
+      assertActive();
       if(loadingSource)throw new SourceLoadInProgressError();
-      if(!getCapabilities().source)throw new UnsupportedOperationError("loadSource");
+      const supported=getCapabilities().source;
+      // Descriptor and dynamic capability access may reenter the controller.
+      assertActive();
+      if(loadingSource)throw new SourceLoadInProgressError();
+      if(!supported)throw new UnsupportedOperationError("loadSource");
       if(sourceCommands.size)throw new SourceCommandInProgressError([...sourceCommands.keys()]);
       loadingSource=true;
       sourceRevision++;
