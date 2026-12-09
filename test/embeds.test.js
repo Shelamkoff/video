@@ -203,3 +203,74 @@ test('embed construction and disposal failures preserve original errors and remo
     assert.equal(root.children.length,0);
   }
 });
+
+test('iframe factories roll back a partially attached wrapper without disturbing other nodes',async()=>{
+  for(const [kind,create,src] of [['youtube',createYouTubeSourceFactory,id],['vimeo',createVimeoSourceFactory,'123']]){
+    for(const failRemove of [false,true]){
+      const root=container(),unrelated=element(root.ownerDocument);
+      root.append(unrelated);
+      const append=root.append.bind(root),failure=Error('mount failed'),cleanup=Error('remove failed');
+      let wrapper,constructed=0;
+      root.append=child=>{
+        wrapper=child;append(child);
+        if(failRemove)child.remove=()=>{throw cleanup};
+        throw failure;
+      };
+      class Player{constructor(){constructed++}}
+      await assert.rejects(create(Player,{container:root})({source:{kind,src}}),error=>
+        failRemove?error instanceof AggregateError&&error.errors[0]===failure&&error.errors[1]===cleanup:error===failure);
+      assert.equal(constructed,0);
+      assert.deepEqual(root.children,failRemove?[unrelated,wrapper]:[unrelated]);
+    }
+  }
+});
+
+test('iframe factory cancellation during mounting prevents SDK allocation',async()=>{
+  for(const [kind,create,src] of [['youtube',createYouTubeSourceFactory,id],['vimeo',createVimeoSourceFactory,'123']]){
+    const root=container(),controller=new AbortController(),reason=Error('mount cancelled');
+    const unrelated=element(root.ownerDocument);root.append(unrelated);
+    const append=root.append.bind(root);let constructed=0;
+    root.append=child=>{append(child);controller.abort(reason)};
+    class Player{constructor(){constructed++;throw Error('must not construct')}}
+    await assert.rejects(create(Player,{container:root})({source:{kind,src},signal:controller.signal}),error=>error===reason);
+    assert.equal(constructed,0);assert.deepEqual(root.children,[unrelated]);
+  }
+});
+
+test('iframe factory resources share one terminal disposal including reentrant SDK destruction and failure',async()=>{
+  for(const [kind,create,src] of [['youtube',createYouTubeSourceFactory,id],['vimeo',createVimeoSourceFactory,'123']]){
+    for(const fail of [false,true]){
+      const root=container(),unrelated=element(root.ownerDocument),failure=Error('SDK cleanup failed');
+      root.append(unrelated);
+      let finish,owned,nested,destructions=0;
+      const gate=new Promise(resolve=>{finish=resolve});
+      class Player{
+        constructor(target,options){options.events?.onReady()}
+        async ready(){}
+        async destroy(){
+          destructions++;
+          if(destructions===1)nested=owned.dispose();
+          await gate;
+          if(fail)throw failure;
+        }
+      }
+      owned=await create(Player,{container:root})({source:{kind,src}});
+      const closing=owned.dispose(),outcome=closing.then(()=>({ok:true}),error=>({error}));
+      try{
+        assert.equal(nested,closing);
+        assert.equal(owned.dispose(),closing);
+        assert.equal(destructions,1);
+        assert.equal(root.children.length,2);
+      }finally{finish();await outcome}
+      const result=await outcome;
+      assert.deepEqual(root.children,[unrelated]);
+      assert.equal(owned.dispose(),closing);
+      assert.equal(destructions,1);
+      if(fail){
+        assert.ok(result.error instanceof AggregateError);
+        assert.deepEqual(result.error.errors,[failure]);
+        await assert.rejects(owned.dispose(),error=>error===result.error);
+      }else assert.equal(result.ok,true);
+    }
+  }
+});

@@ -514,6 +514,10 @@ const mutants=[
     "if(false)",
     "test/browser-source.test.js"
   ],
+  ["embed mount rollback removes partially attached wrapper","src/embeds.js","try{wrapper.remove()}catch(cleanup){throw new AggregateError([error,cleanup],'Embed mount initialization failed')}","if(false)wrapper.remove();","test/embeds.test.js"],
+  ["YouTube observes cancellation after mounting","src/embeds.js","    try{\n      checkAbort(signal);\n      const origin=","    try{\n      const origin=","test/embeds.test.js"],
+  ["Vimeo observes cancellation after mounting","src/embeds.js","    try{\n      checkAbort(signal);\n      engine=new Player(target,{...options","    try{\n      engine=new Player(target,{...options","test/embeds.test.js"],
+  ["embed disposal shares terminal result","src/embeds.js","if(closing)return closing;","if(closing)return Promise.resolve();","test/embeds.test.js"],
   [
     "YouTube readiness error race",
     "src/embeds.js",

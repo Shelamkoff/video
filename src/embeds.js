@@ -34,8 +34,14 @@ function createMount(container) {
   const wrapper=container.ownerDocument.createElement('div');
   wrapper.style.width='100%';
   const target=container.ownerDocument.createElement('div');
-  wrapper.append(target);
-  container.append(wrapper);
+  try{
+    wrapper.append(target);
+    container.append(wrapper);
+  }catch(error){
+    // A host can fail after inserting the wrapper. Roll back only our mount.
+    try{wrapper.remove()}catch(cleanup){throw new AggregateError([error,cleanup],'Embed mount initialization failed')}
+    throw error;
+  }
   return {wrapper,target};
 }
 
@@ -45,6 +51,18 @@ async function disposeEmbed(engine,wrapper,clear) {
   try{await engine?.destroy()}catch(error){failures.push(error)}
   try{wrapper.remove()}catch(error){failures.push(error)}
   if(failures.length)throw new AggregateError(failures,'Embed cleanup failed');
+}
+
+function createEmbedDisposer(engine,wrapper,clear){
+  let closing;
+  return ()=>{
+    if(closing)return closing;
+    // Publish before invoking SDK destruction, which may reenter dispose.
+    let resolve,reject;
+    closing=new Promise((a,b)=>{resolve=a;reject=b});
+    disposeEmbed(engine,wrapper,clear).then(resolve,reject);
+    return closing;
+  };
 }
 
 async function failOpening(error,engine,wrapper,clear) {
@@ -70,6 +88,7 @@ export function createYouTubeSourceFactory(Player,{container,width=640,height=36
     readiness.catch(()=>{});
     const clear=()=>{disposed=true;errors.clear()};
     try{
+      checkAbort(signal);
       const origin=container.ownerDocument.defaultView?.location.origin;
       engine=new Player(target,{
         width,height,videoId:id,
@@ -100,7 +119,7 @@ export function createYouTubeSourceFactory(Player,{container,width=640,height=36
             return()=>errors.delete(subscription);
           }
         },
-        dispose:()=>disposeEmbed(engine,wrapper,clear)
+        dispose:createEmbedDisposer(engine,wrapper,clear)
       };
     }catch(error){return failOpening(error,engine,wrapper,clear)}
   };
@@ -128,10 +147,11 @@ export function createVimeoSourceFactory(Player,{container,width=640,timeoutMs=1
     const {wrapper,target}=createMount(container);
     let engine;
     try{
+      checkAbort(signal);
       engine=new Player(target,{...options,width,autoplay:false,controls:true,responsive:true});
       await waitUntilReady(engine.ready(),signal,timeoutMs);
       checkAbort(signal);
-      return {initialSourceAccepted:true,provider:createVimeoProvider(engine),dispose:()=>disposeEmbed(engine,wrapper)};
+      return {initialSourceAccepted:true,provider:createVimeoProvider(engine),dispose:createEmbedDisposer(engine,wrapper)};
     }catch(error){return failOpening(error,engine,wrapper)}
   };
 }
