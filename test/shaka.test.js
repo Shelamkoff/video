@@ -267,3 +267,42 @@ test('Shaka direct provider does not change replacement-source text visibility',
   assert.deepEqual(writes,[]);
   assert.notEqual(provider.getTextTracks()[0].id,old);
 });
+
+
+for(const action of ['auto','manual','read-auto']){
+  test('Shaka superseded manual quality cannot override the latest command: '+action,async()=>{
+    const {video,engine,variants}=fixture();
+    variants[2].audioId=4;
+    const configure=engine.configure.bind(engine);
+    const select=engine.selectVariantTrack.bind(engine);
+    const read=engine.getVariantTracks.bind(engine);
+    const selected=[];
+    let nested,armed=true,emitOnRead=false;
+    engine.selectVariantTrack=track=>{selected.push(track.id);select(track)};
+    engine.configure=(path,value)=>{
+      const result=configure(path,value);
+      if(action==='read-auto')emitOnRead=true;
+      else engine.emit('abrstatuschanged');
+      return result;
+    };
+    engine.getVariantTracks=()=>{
+      if(emitOnRead){emitOnRead=false;engine.emit('trackschanged')}
+      return read();
+    };
+    const player=createVideoPlayer(createShakaProvider(video,engine));
+    try{
+      const choices=await player.getQualities();
+      player.subscribe(()=>{
+        if(!armed)return;
+        armed=false;
+        nested=player.setQuality(action==='manual'?choices[3].id:'auto');
+      });
+      await player.setQuality(choices[2].id);
+      await nested;
+      assert.ok(nested);
+      assert.deepEqual(selected,action==='manual'?[3]:[]);
+      assert.equal(engine.getConfiguration().abr.enabled,action!=='manual');
+      assert.equal(variants.find(track=>track.active).id,action==='manual'?3:1);
+    }finally{player.destroy()}
+  });
+}

@@ -10,6 +10,7 @@ export function createShakaProvider(video, engine, options) {
   let generation = 0;
   let nextId = 0;
   let textCommand = 0;
+  let qualityCommand = 0;
   const ids = new Map();
   function idFor(kind, id) {
     const key = JSON.stringify([kind, id]);
@@ -114,15 +115,19 @@ export function createShakaProvider(video, engine, options) {
     },
     setQuality(id) {
       if (id === 'auto') {
+        qualityCommand++;
         if (!engine.configure('abr.enabled', true)) throw new Error('Shaka rejected automatic quality configuration');
         return;
       }
       const track = variants().find(track => idFor('quality', track.id) === id);
       if (!track) throw new RangeError('Unknown Shaka quality');
+      const command = ++qualityCommand;
       if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');
+      if (command !== qualityCommand) return;
       // ABR configuration can synchronously publish a new track selection.
       // Never pass a stale descriptor or switch away from the current audio.
       const current = variants().find(candidate => idFor('quality', candidate.id) === id);
+      if (command !== qualityCommand) return;
       if (!current) throw new RangeError('Unknown Shaka quality');
       engine.selectVariantTrack(current);
     },
