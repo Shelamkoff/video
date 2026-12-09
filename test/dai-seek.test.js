@@ -41,7 +41,7 @@ test('direct VOD seek uses a verified SDK schedule; crossing two unplayed breaks
 
 test('a later or unrelated ad-ended event cannot authorize the deferred target',()=>{
   const f=fixture(),p=f.policy;f.update();p.request(70);
-  f.position(25);p.breakEnded();p.advance();
+  f.points()[1].played=true;f.position(25);p.breakEnded();p.advance();
   assert.deepEqual(f.calls,[20]);assert.equal(p.getState().pending,true);
   f.position(51);p.breakStarted();p.breakEnded();f.position(55);p.advance();
   assert.deepEqual(f.calls,[20]);assert.equal(p.cancel(),true);assert.equal(p.cancel(),false);
@@ -49,8 +49,8 @@ test('a later or unrelated ad-ended event cannot authorize the deferred target',
 
 test('both ad ownership and fresh SDK played status must clear before continuation',()=>{
   const f=fixture(),p=f.policy;f.update();p.request(40);f.begin(1);
-  f.position(25);p.breakEnded();p.advance();assert.deepEqual(f.calls,[20]);
-  f.ad(false);p.advance();assert.deepEqual(f.calls,[20]);
+  f.points()[1].played=true;f.position(25);p.breakEnded();p.advance();assert.deepEqual(f.calls,[20]);
+  f.points()[1].played=false;f.ad(false);p.advance();assert.deepEqual(f.calls,[20]);
   f.points()[1].played=true;
   f.position(24.99);p.advance();assert.deepEqual(f.calls,[20]);
   f.position(25);f.seeking(true);p.advance();assert.deepEqual(f.calls,[20]);

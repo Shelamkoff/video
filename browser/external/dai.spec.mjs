@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test';
 // Google's public test inventory (full-service HLS VOD).
 // https://developers.google.com/ad-manager/dynamic-ad-insertion/streams
 test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
-  test.setTimeout(180000);
+  test.setTimeout(240000);
   const failures=[];
   page.on('requestfailed',request=>{
     try{const host=new URL(request.url()).hostname;
@@ -97,6 +97,38 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
     expect(sought.pending).toBe(false);
     await expect.poll(()=>page.locator('#media').evaluate(el=>el.currentTime),{timeout:10000}).toBeCloseTo(sought.target,0);
     await expect.poll(()=>page.locator('#media').evaluate(el=>el.seeking),{timeout:10000}).toBe(false);
+    // The published VOD sample contains multiple unplayed mid-roll cues.
+    // Ask to move beyond the second; the policy must land on the first.
+    const redirected=await page.evaluate(async()=>{
+      const t=window.daiTest,video=document.querySelector('#media');
+      const points=t.handle.getState().seek.cuePoints.filter(point=>!point.played&&point.start>video.currentTime);
+      if(points.length<2)throw Error('Sample no longer has two upcoming ad breaks');
+      const [first,second]=points,target=second.end+2;
+      t.evidence.snapback={first:first.start,second:second.start,target,observed:[]};
+      t.observeSnapback=()=>{
+        const state=t.handle.getState(),seek=state.seek;
+        const entry={phase:state.phase,pending:seek.pending,break:seek.break?.start??null};
+        const observations=t.evidence.snapback.observed;
+        if(JSON.stringify(observations.at(-1))!==JSON.stringify(entry))observations.push(entry);
+      };
+      t.stopSnapback=t.session.player.subscribe(t.observeSnapback);
+      await t.session.player.seek(target);
+      return {first:first.start,second:second.start,target,break:t.handle.getState().seek.break?.start,paused:video.paused};
+    });
+    expect(redirected.break).toBe(redirected.first);
+    expect(redirected.paused).toBe(true);
+    await expect.poll(()=>page.locator('#media').evaluate(el=>el.currentTime),{timeout:10000}).toBeCloseTo(redirected.first,0);
+    await expect.poll(()=>page.locator('#media').evaluate(el=>el.seeking),{timeout:15000}).toBe(false);
+    await page.evaluate(()=>window.daiTest.session.player.play());
+    await page.waitForFunction(()=>window.daiTest.evidence.snapback.observed.some(entry=>entry.phase==='ad'&&entry.break===window.daiTest.evidence.snapback.first),null,{timeout:30000});
+    await page.waitForFunction(()=>window.daiTest.evidence.snapback.observed.some(entry=>entry.phase==='ad'&&entry.break===window.daiTest.evidence.snapback.second),null,{timeout:60000});
+    await page.waitForFunction(()=>{
+      const t=window.daiTest;
+      return !t.handle.getState().seek.pending&&t.handle.getState().phase==='stream'&&
+        document.querySelector('#media').currentTime>=t.evidence.snapback.target-.5;
+    },null,{timeout:60000});
+    expect(await page.evaluate(()=>window.daiTest.evidence.error)).toBeNull();
+    await page.evaluate(()=>window.daiTest.stopSnapback());
     await page.evaluate(()=>window.daiTest.session.destroy());
     expect(await page.evaluate(()=>window.daiTest.handle.getState().phase)).toBe('disposed');
   }finally{
