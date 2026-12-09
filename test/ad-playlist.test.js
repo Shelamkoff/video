@@ -305,3 +305,21 @@ test('completion abort observers cannot reenter an admitted replay or manual ad'
     f.player.destroy();f.series.destroy();
   }
 });
+
+test('ad completion independently guards source admission when its host signal has not been aborted',async()=>{
+  const f=fixture(),controller=new AbortController();
+  const complete=createAdPlaylistCompletion(f.player,f.series,()=>f.player.play());
+  let external;
+  f.series.subscribe(state=>{
+    if(state.pendingIndex===1&&!external)external=f.player.loadSource({kind:'custom',src:'external'});
+  });
+  f.end();
+  await complete({sourceRevision:0,signal:controller.signal});
+  await external;
+  assert.equal(controller.signal.aborted,false);
+  assert.deepEqual(f.calls,['load:external']);
+  assert.equal(f.series.getCurrentEpisode().id,'a');
+  assert.equal(f.series.getState().pendingIndex,null);
+  assert.equal(f.player.sourceRevision,1);
+  f.player.destroy();f.series.destroy();
+});
