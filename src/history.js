@@ -79,7 +79,9 @@ export function createVideoHistory(player,playlist,{
   async function save(){
     const binding=capture();
     if(!binding)return null;
-    const ticket=++sequence,state=projectContentState(await player.getState(),binding.mapping);
+    const ticket=++sequence,raw=await player.getState();
+    if(binding.mapping!==undefined&&(!current(binding)||ticket<=lastWrite))return null;
+    const state=projectContentState(raw,binding.mapping);
     return persist(binding,state,ticket);
   }
   async function restore(){
@@ -89,7 +91,10 @@ export function createVideoHistory(player,playlist,{
     const valid=()=>current(binding)&&ticket===restoreSequence&&write===lastWrite;
     const record=get(binding.itemId);
     if(!record||record.completed)return null;
-    const state=projectContentState(await player.getState(),binding.mapping);
+    if(binding.mapping!==undefined&&!valid())return null;
+    const raw=await player.getState();
+    if(binding.mapping!==undefined&&!valid())return null;
+    const state=projectContentState(raw,binding.mapping);
     if(!valid()||!usable(state)||state.paused!==true||state.ended===true||record.position>=state.duration)return null;
     if(binding.mapping!==undefined){
       const target=await planContentSeek(player,binding.mapping,record.position,valid,
@@ -126,10 +131,13 @@ export function createVideoHistory(player,playlist,{
     if(token)return;
     const read={};token=read;dirty=false;
     const ticket=++sequence;
-    const valid=()=>active&&token===read&&current(binding);
+    const alive=()=>active&&token===read;
+    const valid=()=>alive()&&current(binding)&&alive();
     void (async()=>{
       try{
-        const state=projectContentState(await player.getState(),binding.mapping);
+        const raw=await player.getState();
+        if(binding.mapping!==undefined&&!valid())return;
+        const state=projectContentState(raw,binding.mapping);
         if(!valid()||!usable(state))return;
         if(!previous)previous={armed:false,paused:null,position:null};
         if(state.ended===false&&state.paused===false)previous.armed=true;
@@ -143,7 +151,11 @@ export function createVideoHistory(player,playlist,{
           if(result&&valid())previous.position=result.position;
         }
         if(ended&&valid())previous.armed=false;
-      }catch(error){if(active&&token===read)report(error)}
+      }catch(error){
+        if(alive()){
+          try{if(binding.mapping===undefined||valid())report(error)}catch(mappingError){if(alive())report(mappingError)}
+        }
+      }
       finally{if(token===read){token=null;if(dirty&&active)observe()}}
     })();
   }
