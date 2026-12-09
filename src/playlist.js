@@ -113,6 +113,18 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
         pendingIndex = index;
         notify();
         if (destroyed) throw new PlaylistDestroyedError();
+        // Evaluate the host's source-admission policy after the pending
+        // notification: ownership can change while queued or in an observer.
+        // Recheck the existing cancellation/identity guards after host code.
+        if(job.canLoad!==undefined&&!job.signal?.aborted&&conditionalSourceMatches(job)){
+          const permitted=job.canLoad();
+          if(destroyed)throw new PlaylistDestroyedError();
+          if(typeof permitted!=='boolean')throw new TypeError('Source admission policy must return a boolean');
+          if(!permitted){
+            if(job.reload) throw new PlaylistReloadConflictError();
+            return snapshotAfterPendingCancellation();
+          }
+        }
         if(job.signal?.aborted){
           if(job.reload) throw new PlaylistReloadConflictError();
           return snapshotAfterPendingCancellation();
@@ -172,16 +184,17 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
 
   function enqueue(index, direction, options = {}, reload = false) {
     if (destroyed) return Promise.reject(new PlaylistDestroyedError());
-    const { play = false, expectedRevision = reload ? revision : undefined, expectedSourceRevision, signal } = options;
+    const { play = false, expectedRevision = reload ? revision : undefined, expectedSourceRevision, signal, canLoad } = options;
     if(reload&&(currentIndex===null||pendingIndex!==null||currentSourceRevision!==player.sourceRevision))return Promise.reject(new Error('No current committed playlist source to reload'));
     if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) return Promise.reject(new TypeError('Expected revision must be a nonnegative safe integer'));
     if (expectedSourceRevision !== undefined && (!Number.isSafeInteger(expectedSourceRevision) || expectedSourceRevision < 0)) return Promise.reject(new TypeError('Expected source revision must be a nonnegative safe integer'));
     if (typeof play !== 'boolean') return Promise.reject(new TypeError('Play must be boolean'));
     if(signal!==undefined&&(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function'||typeof signal.removeEventListener!=='function'))return Promise.reject(new TypeError('Expected an AbortSignal'));
+    if(canLoad!==undefined&&typeof canLoad!=='function')return Promise.reject(new TypeError('Expected a source admission policy'));
     if(signal?.aborted)return reload?Promise.reject(new PlaylistReloadConflictError()):Promise.resolve(snapshot());
     if (queue.length >= 32) return Promise.reject(new RangeError('Playlist navigation queue is full'));
     return new Promise((resolve, reject) => {
-      queue.push({ index, direction, play, expectedRevision, reload, expectedSourceRevision:reload?currentSourceRevision:undefined, guardSourceRevision:expectedSourceRevision, signal, resolve, reject });
+      queue.push({ index, direction, play, expectedRevision, reload, expectedSourceRevision:reload?currentSourceRevision:undefined, guardSourceRevision:expectedSourceRevision, signal, canLoad, resolve, reject });
       pump();
     });
   }

@@ -43,7 +43,7 @@ controller.destroy();
 import { createVideoPlaylist } from '@shelamkoff/video/playlist';
 declare const sourcePlayer: import('@shelamkoff/video').VideoPlayer;
 const playlist = createVideoPlaylist(sourcePlayer, [{ id: 'demo', source: { kind: 'native', src: '/demo.mp4' } }]);
-const selection = await playlist.select(0, {signal:new AbortController().signal});
+const selection = await playlist.select(0, {signal:new AbortController().signal,canLoad:()=>true});
 const stopPlaylist = playlist.subscribe(state => { const index: number | null = state.currentIndex; });
 stopPlaylist();
 playlist.destroy();

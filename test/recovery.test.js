@@ -657,3 +657,47 @@ test('cancellation while recovery reload is queued prevents source admission',as
   assert.deepEqual(calls,['load:a']);assert.equal(player.sourceRevision,checkpoint.sourceRevision);
   series.destroy();player.destroy();
 });
+
+test('a queued recovery rechecks host ownership before reloading the same source',async()=>{
+  const hold=deferred(),calls=[];
+  let blocked=false;
+  const player=createVideoPlayer({
+    getState:()=>({duration:100,currentTime:20,paused:true,ended:false}),subscribe:()=>()=>{},
+    play:()=>hold.promise,pause(){},loadSource(request){calls.push('load:'+request.src)},
+    seek(value){calls.push('seek:'+value)},getTimeline:()=>({buffered:[],seekable:[[0,100]]})
+  });
+  const series=createVideoSeries(player,{id:'show',seasons:[{id:'one',number:1,episodes:[{id:'a',number:1,source:source('a')}]}]});
+  await series.selectEpisode('a');
+  const checkpoint=await capturePlaybackCheckpoint(player);
+  const playing=series.selectEpisode('a',{play:true});
+  const recovery=recoverVideoPlayback(player,{checkpoint,playlist:series,blocked:()=>blocked,timeoutMs:1000});
+  blocked=true;hold.resolve();await playing;
+  assert.deepEqual(await recovery,{status:'cancelled',restoredPosition:null,resumed:false});
+  assert.deepEqual(calls,['load:a']);assert.equal(player.sourceRevision,checkpoint.sourceRevision);
+  assert.equal(series.getCurrentEpisode().id,'a');assert.equal(series.getState().pendingIndex,null);
+  blocked=false;
+  assert.equal((await recoverVideoPlayback(player,{checkpoint,playlist:series,blocked:()=>blocked,timeoutMs:1000})).status,'recovered');
+  assert.deepEqual(calls,['load:a','load:a','seek:20']);
+  series.destroy();player.destroy();
+});
+
+test('an ad admitted by a pending-reload subscriber prevents recovery from taking the source',async()=>{
+  const f=playbackFixture(),hold=deferred(),shown=[];
+  const ads=createAdController(f.player,{schedule:[{id:'manual',position:70}],providers:[
+    {id:'direct',async playBreak(ctx){shown.push(ctx.break.id);ctx.markStarted();await hold.promise;return 'completed'}}
+  ]});
+  f.player.use(ads.plugin);
+  await f.series.selectEpisode('a');f.update({currentTime:20});
+  const checkpoint=await capturePlaybackCheckpoint(f.player);
+  let manual;
+  const off=f.series.subscribe(state=>{if(state.pendingIndex===0&&!manual)manual=ads.runBreak('manual')});
+  try{
+    const result=await recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,blocked:()=>ads.getState().busy,timeoutMs:1000});
+    assert.deepEqual(result,{status:'cancelled',restoredPosition:null,resumed:false});
+    await flush();
+    assert.equal(ads.getState().busy,true);assert.deepEqual(shown,['manual']);
+    assert.deepEqual(f.calls,['load:a']);assert.equal(f.player.sourceRevision,checkpoint.sourceRevision);
+    assert.equal(f.series.getState().pendingIndex,null);
+    hold.resolve();assert.equal(await manual,'completed');
+  }finally{hold.resolve();off();f.player.destroy();f.series.destroy()}
+});

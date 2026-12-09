@@ -292,3 +292,43 @@ test('abort after source admission preserves the accepted selection but prevents
   assert.equal(played,0);assert.equal(list.getState().current.id,'b');
   list.destroy();player.destroy();
 });
+
+test('source admission policy runs after pending notification and refuses a load without changing adopted media',async()=>{
+  const {player,items,calls}=fixture();
+  const list=createVideoPlaylist(player,items,{initialIndex:0});
+  let permitted=true,checks=0;
+  const off=list.subscribe(state=>{if(state.pendingIndex===1)permitted=false});
+  const result=await list.next({canLoad(){checks++;return permitted}});
+  assert.equal(checks,1);
+  assert.equal(result.currentIndex,0);assert.equal(result.pendingIndex,null);
+  assert.equal(player.sourceRevision,0);assert.deepEqual(calls,[]);
+  off();permitted=true;
+  await list.next({canLoad:()=>permitted});
+  assert.deepEqual(calls,['b']);assert.equal(list.getState().currentIndex,1);
+  await list.select(1,{canLoad(){throw Error('reselection is not a source load')}});
+  assert.deepEqual(calls,['b']);
+  list.destroy();player.destroy();
+});
+
+test('source admission validates policy output and rechecks cancellation and source identity after the callback',async()=>{
+  const {player,items,calls}=fixture();
+  const list=createVideoPlaylist(player,items,{initialIndex:0});
+  for(const canLoad of [null,false,1,{}])await assert.rejects(list.next({canLoad}),TypeError);
+  for(const value of [undefined,1,'yes',null]){
+    await assert.rejects(list.next({canLoad:()=>value}),TypeError);
+    assert.equal(list.getState().pendingIndex,null);
+  }
+  assert.deepEqual(calls,[]);
+  const controller=new AbortController();
+  await list.next({signal:controller.signal,canLoad(){controller.abort();return true}});
+  assert.deepEqual(calls,[]);assert.equal(list.getState().currentIndex,0);
+  let external;
+  const prior=list.getState();
+  await list.next({expectedSourceRevision:prior.currentSourceRevision,canLoad(){
+    external=player.loadSource({kind:'custom',src:'external'});return true;
+  }});
+  await external;
+  assert.deepEqual(calls,['external']);assert.equal(list.getState().currentIndex,0);
+  assert.equal(list.getState().pendingIndex,null);
+  list.destroy();player.destroy();
+});

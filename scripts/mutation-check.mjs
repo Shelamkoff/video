@@ -52,7 +52,9 @@ const mutants=[
   ["playlist suppresses follow-up play after cancellation","src/playlist.js","      if(job.signal?.aborted)return snapshot();","      if(false)return snapshot();","test/playlist.test.js"],
   ["auto-advance cancels queued navigation on removal","src/plugins/auto-advance.js","dirty = false; lifetime.abort();","dirty = false;","test/auto-advance.test.js"],
   ["ad completion forwards cancellation to playlist","src/ads/playlist.js","play:false,signal});","play:false});","test/ad-playlist.test.js"],
-  ["recovery forwards cancellation to queued reload","src/recovery.js","expectedSourceRevision:sourceRevision,play:false,signal})","expectedSourceRevision:sourceRevision,play:false})","test/recovery.test.js"],
+  ["recovery forwards cancellation to queued reload","src/recovery.js","expectedSourceRevision:sourceRevision,play:false,signal,canLoad:()=>!blocked()})","expectedSourceRevision:sourceRevision,play:false,canLoad:()=>!blocked()})","test/recovery.test.js"],
+  ["playlist honors final source admission policy","src/playlist.js","if(!permitted){\n            if(job.reload) throw new PlaylistReloadConflictError();","if(false){\n            if(job.reload) throw new PlaylistReloadConflictError();","test/playlist.test.js"],
+  ["recovery forwards current host ownership to reload admission","src/recovery.js",",canLoad:()=>!blocked()","","test/recovery.test.js"],
   [
     "playlist repeat boundary",
     "src/playlist.js",

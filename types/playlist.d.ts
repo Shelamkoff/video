@@ -33,6 +33,8 @@ export interface PlaylistNavigationOptions {
   readonly expectedSourceRevision?: number;
   /** Cancel before source admission or suppress follow-up playback after admission. Does not roll back an accepted load. A queued command checks cancellation when processed; an aborted reload rejects a conflict. */
   readonly signal?: AbortSignal;
+  /** Synchronous source admission policy, evaluated after pending selection is published, immediately before loading. False suppresses the load (reload rejects a conflict); no-op/reselect playback does not invoke this policy. */
+  readonly canLoad?: () => boolean;
 }
 export interface VideoPlaylist {
   getState(): VideoPlaylistState;
