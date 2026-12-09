@@ -649,6 +649,19 @@ The optional transport owns a DAI StreamManager and HLS.js instance, forwards ti
 Set `enableVodSeeking: true` only for full-service VOD. After confirmed VOD metadata and SDK cue points, call `player.seek(streamTime)`. A request crossing an unplayed ad redirects to its start, and the original destination is resumed only after the SDK confirms completion and no other required break is skipped. Use the session handle's `toStreamTime(contentSeconds)` for a content-coordinate request and pass the result to the player. The mapping alone never authorizes seeking. Inspect `handle.getState().seek` for readiness/pending state and call `handle.cancelPendingSeek()` to cancel the deferred continuation. Native controls remain disabled; live/unknown streams cannot use this VOD command. No automatic play or ad impression reporting.
 
 
+#### DAI content-time plugins
+
+```js
+import { createImaDaiContentCoordinates } from '@shelamkoff/video/ads/dai';
+
+// handle is captured via onSession; bind only after the owning player has accepted this source.
+const mapping = createImaDaiContentCoordinates(player, handle);
+const coordinates = revision => revision === mapping.sourceRevision ? mapping : null;
+// Pass coordinates to history, resume, segment skip, chapter navigation or playlist preload.
+```
+
+With `enableVodSeeking: true`, confirmed VOD and SDK cue metadata, this mapping uses the SDK's own content time and duration. Ads, unresolved metadata, pending snapback, and failed or stale sessions yield no content observation. Mapped seeks go through the public DAI player's existing snapback policy; an accepted request does not guarantee immediate arrival. Bind the correct handle to the current source revision after each successful open or reload. Live and default non-seekable DAI do not expose this mapping.
+
 #### Full-service DASH VOD
 
 ```js

@@ -1268,6 +1268,10 @@ const mutants=[
     "value",
     "test/content-time.test.js"
   ],
+  ["DAI content mapping excludes pending snapback","src/ads/dai.js","!observed?.ready||observed.pending||!observed.cuePoints","!observed?.ready||!observed.cuePoints","test/dai.test.js"],
+  ["DAI content mapping excludes observed cue periods","src/ads/dai.js","insideCue(observed.cuePoints,raw.currentTime)||insideCue(observed.cuePoints,position)","false","test/dai.test.js"],
+  ["DAI content mapping excludes stale media duration","src/ads/dai.js","video.seeking===true||video.duration!==raw.duration||raw.ended===true","video.seeking===true||raw.ended===true","test/dai.test.js"],
+  ["DAI mapping respects SDK ad ownership","src/ads/dai.js","phase!=='stream'||adBreak||adPeriod||\n          video.seeking","false||\n          video.seeking","test/dai.test.js"],
   [
     "mapped seek validates raw seekable range",
     "src/content-time.js",

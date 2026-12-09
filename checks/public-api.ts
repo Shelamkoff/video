@@ -258,7 +258,7 @@ const offStitched=sourcePlayer.use(stitchedObserver.plugin);
 const logicalTime:number=stitchedTimeline.toContentTime(25);
 stitchedObserver.isContent();offStitched();
 
-import {createImaDaiHlsSourceFactory,type ImaDaiApi,type ImaDaiSession} from '@shelamkoff/video/ads/dai';
+import {createImaDaiHlsSourceFactory,createImaDaiContentCoordinates,type ImaDaiApi,type ImaDaiSession} from '@shelamkoff/video/ads/dai';
 import type {HlsSourceEngine} from '@shelamkoff/video/browser';
 declare const daiApi:ImaDaiApi<{videoId:string}>;
 declare const daiHls:{new(config?:object):HlsSourceEngine;isSupported():boolean};
@@ -276,6 +276,11 @@ import type {VideoContentCoordinates,VideoContentCoordinatesResolver} from '@she
 const stitchedCoordinates:VideoContentCoordinates=createStitchedContentCoordinates(sourcePlayer,stitchedTimeline,{
   authorizeSeek:({crossedBreaks})=>crossedBreaks.length===0
 });
+declare const acceptedDaiHandle:ImaDaiSession;
+const daiCoordinates:VideoContentCoordinates=createImaDaiContentCoordinates(sourcePlayer,acceptedDaiHandle);
+const resolveDaiCoordinates:VideoContentCoordinatesResolver=revision=>revision===daiCoordinates.sourceRevision?daiCoordinates:null;
+const daiChapterNavigation=createChapterNavigation(sourcePlayer,chapterIndex,{coordinates:resolveDaiCoordinates});
+daiChapterNavigation.destroy();
 const resolveStitchedCoordinates:VideoContentCoordinatesResolver=revision=>revision===stitchedCoordinates.sourceRevision?stitchedCoordinates:null;
 const mappedHistory=createVideoHistory(sourcePlayer,serial,{key:'content:series',storage:localStorage,coordinates:resolveStitchedCoordinates});
 const mappedResume=createVideoResume(sourcePlayer,{key:'content:movie',storage:localStorage,coordinates:resolveStitchedCoordinates});

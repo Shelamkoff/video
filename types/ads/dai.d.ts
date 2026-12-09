@@ -1,4 +1,4 @@
-import type {VideoSource} from '../index.js';
+import type {VideoSource,VideoPlayer,VideoContentCoordinates} from '../index.js';
 import type {VideoSourceContext,VideoSourceFactory,HlsSourceEngine} from '../browser.js';
 import type {ShakaEngine,ShakaVariant,ShakaTextTrack,ShakaAudioTrack} from '../shaka.js';
 
@@ -56,6 +56,11 @@ export interface ImaDaiSession {
   /** Cancel only the deferred continuation, not a playing advertisement. */
   cancelPendingSeek():boolean;
 }
+/** Bind the accepted handle to the owning public player's current media revision.
+ * Requires confirmed VOD and opt-in seek metadata. Unknown/ad/pending observations return null.
+ * Mapped seeks must be executed through that player's DAI snapback policy.
+ */
+export function createImaDaiContentCoordinates(player:VideoPlayer,session:ImaDaiSession):VideoContentCoordinates;
 export interface ImaDaiHlsOptions<Request extends object,Config> {
   readonly createRequest:(context:VideoSourceContext)=>Request|Promise<Request>;
   /** Dedicated visible SDK UI, in the same document. Host owns layout. */

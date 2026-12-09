@@ -1,8 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createImaDaiHlsSourceFactory,createImaDaiShakaSourceFactory,ImaDaiStreamError} from '../src/ads/dai.js';
+import {createImaDaiHlsSourceFactory,createImaDaiShakaSourceFactory,createImaDaiContentCoordinates,ImaDaiStreamError} from '../src/ads/dai.js';
 import {openVideoSource} from '../src/browser.js';
-import {VideoSessionCleanupError} from '../src/session.js';
+import {VideoSessionCleanupError,createVideoSessionManager} from '../src/session.js';
+import {createVideoChapters,createChapterNavigation} from '../src/chapters.js';
+import {createVideoResume} from '../src/resume.js';
 
 async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
@@ -572,4 +574,125 @@ test('HLS controls discover tracks only after manifest acceptance, while error o
   await player.setTextTrack(null);
   assert.equal(f.engine().subtitleTrack,-1);
   await session.destroy();assert.equal(f.engine().boundary.count(),0);assert.equal(f.media.count(),0);
+});
+
+function configureMappedSample(f){
+  const points=[{start:0,end:2,played:true},{start:5,end:7,played:false},{start:18,end:20,played:false}];
+  const manager=f.manager();
+  // SDK-shaped mapping for a sample with a preroll, midroll and postroll.
+  manager.contentTimeForStreamTime=time=>time-points.reduce((sum,p)=>sum+Math.max(0,Math.min(time,p.end)-p.start),0);
+  manager.streamTimeForContentTime=time=>{let stream=time;for(const p of points)if(stream>=p.start)stream+=p.end-p.start;return stream};
+  manager.setCuePoints(points);
+  return points;
+}
+
+for(const dash of [false,true])test('DAI '+(dash?'DASH':'HLS')+' coordinates project only confirmed content and preserve actual stream completion',async()=>{
+  const f=fixture({dash,syncLoad:true,syncManifest:true,factory:{enableVodSeeking:true}}),session=await f.open();
+  const player=session.player,handle=f.handles[0],mapping=createImaDaiContentCoordinates(player,handle);
+  assert.throws(()=>createImaDaiContentCoordinates(player,{}),TypeError);
+  f.video.currentTime=3;
+  assert.equal(mapping.project(await player.getState()),null);
+  configureMappedSample(f);
+  const state=await player.getState(),content=mapping.project(state);
+  assert.equal(content.currentTime,1);assert.equal(content.duration,14);
+  assert.equal(content.paused,true);assert.equal(content.ended,false);assert.equal(Object.isFrozen(content),true);
+  assert.equal(mapping.resolveSeek(10,state),14);
+  assert.equal(mapping.resolveSeek(15,state),null);
+  // A raw observation cannot be projected if the current playhead has
+  // entered an announced ad before SDK events arrive.
+  f.video.currentTime=5;
+  assert.equal(mapping.project(state),null);
+  assert.equal(mapping.project(await player.getState()),null);
+  f.video.currentTime=8;
+  const inCue={...await player.getState(),currentTime:6};
+  assert.equal(mapping.project(inCue),null);
+  f.manager().emit('AD_PERIOD_STARTED');
+  assert.equal(mapping.project(await player.getState()),null);
+  f.manager().emit('AD_PERIOD_ENDED');
+  assert.equal(mapping.project(await player.getState()).currentTime,4);
+  f.video.seeking=true;assert.equal(mapping.project(await player.getState()),null);
+  f.video.seeking=false;
+  assert.equal(mapping.project({...await player.getState(),duration:19}),null);
+  assert.equal(mapping.project({...await player.getState(),ended:true}),null);
+  f.video.currentTime=19;assert.equal(mapping.project(await player.getState()),null);
+  f.video.currentTime=20;f.video.ended=true;
+  const ended=mapping.project(await player.getState());
+  assert.equal(ended.ended,true);assert.equal(ended.currentTime,14);assert.equal(ended.duration,14);
+  assert.equal(mapping.resolveSeek(0,await player.getState()),null);
+  f.video.ended=false;f.video.currentTime=8;
+  const manager=f.manager(),convert=manager.contentTimeForStreamTime;
+  manager.contentTimeForStreamTime=()=>NaN;
+  assert.equal(mapping.project(await player.getState()),null);
+  manager.contentTimeForStreamTime=convert;
+  f.manager().emit('ERROR',{errorMessage:'session failed'});
+  assert.equal(mapping.project(await player.getState()),null);
+  await session.destroy();assert.equal(mapping.project(state),null);
+});
+
+test('mapped DAI chapter navigation uses the public snapback policy rather than completing a raw seek',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true,factory:{enableVodSeeking:true}}),session=await f.open();
+  const player=session.player,points=configureMappedSample(f),handle=f.handles[0];
+  const mapping=createImaDaiContentCoordinates(player,handle);
+  const chapters=createChapterNavigation(player,createVideoChapters([{start:0,title:'Start'},{start:10,title:'Later'}]),{coordinates:()=>mapping});
+  f.video.currentTime=3;
+  assert.equal((await chapters.getCurrent()).title,'Start');
+  assert.equal(await chapters.seek(10),true);
+  assert.equal(f.video.currentTime,5);
+  assert.equal(handle.getState().seek.pending,true);
+  assert.equal(mapping.project(await player.getState()),null);
+  assert.equal(await chapters.seek(0),false);
+  f.video.currentTime=8; // A late playhead update alone cannot complete the pending operation.
+  assert.equal(mapping.project(await player.getState()),null);
+  f.video.currentTime=5;
+  f.manager().emit('AD_BREAK_STARTED');f.manager().emit('AD_PERIOD_STARTED');
+  points[1].played=true;f.video.currentTime=7;
+  f.manager().emit('AD_BREAK_ENDED');f.manager().emit('AD_PERIOD_ENDED');
+  assert.equal(f.video.currentTime,14);assert.equal(handle.getState().seek.pending,false);
+  assert.equal((await chapters.getCurrent()).title,'Later');
+  assert.equal(f.video.paused,true);
+  chapters.destroy();await session.destroy();
+});
+
+test('DAI coordinates are unavailable for default, live, and stale session revisions',async()=>{
+  for(const options of [{},{live:true,factory:{streamMode:'live'}}]){
+    const f=fixture({syncLoad:true,syncManifest:true,...options}),session=await f.open();
+    const mapping=createImaDaiContentCoordinates(session.player,f.handles[0]);f.video.currentTime=3;
+    assert.equal(mapping.project(await session.player.getState()),null);
+    assert.equal(mapping.resolveSeek(1,await session.player.getState()),null);
+    await session.destroy();
+  }
+  const f=fixture({syncLoad:true,syncManifest:true,factory:{enableVodSeeking:true}}),g=fixture({syncLoad:true,syncManifest:true,factory:{enableVodSeeking:true}});
+  const manager=createVideoSessionManager({openSource:(source,signal)=>openVideoSource(source,{
+    video:source.src==='a'?f.video:g.video,factories:{dai:source.src==='a'?f.factory:g.factory},signal
+  })});
+  const player=manager.player;
+  await manager.open({kind:'dai',src:'a'});configureMappedSample(f);f.video.currentTime=8;
+  const old=createImaDaiContentCoordinates(player,f.handles[0]),state=await player.getState();
+  assert.equal(old.project(state).currentTime,4);
+  await manager.open({kind:'dai',src:'b'});configureMappedSample(g);g.video.currentTime=8;
+  assert.equal(old.project(await player.getState()),null);
+  const fresh=createImaDaiContentCoordinates(player,g.handles[0]);
+  assert.equal(fresh.project(await player.getState()).currentTime,4);
+  await manager.destroy();assert.equal(fresh.project(state),null);
+});
+
+test('mapped DAI resume persists content time and restores through required advertising',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true,factory:{enableVodSeeking:true}}),session=await f.open();
+  const player=session.player,handle=f.handles[0],points=configureMappedSample(f);
+  const mapping=createImaDaiContentCoordinates(player,handle),values=new Map();
+  const storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};
+  const resume=createVideoResume(player,{key:'dai',storage,minPosition:1,endThreshold:0,coordinates:()=>mapping});
+  f.video.currentTime=14;
+  assert.equal(await resume.save(),10);
+  f.video.currentTime=3;
+  assert.equal(await resume.restore(),10);
+  assert.equal(f.video.currentTime,5);
+  assert.equal(handle.getState().seek.pending,true);
+  assert.equal(await resume.save(),null);
+  f.manager().emit('AD_BREAK_STARTED');f.manager().emit('AD_PERIOD_STARTED');
+  points[1].played=true;f.video.currentTime=7;
+  f.manager().emit('AD_BREAK_ENDED');f.manager().emit('AD_PERIOD_ENDED');
+  assert.equal(f.video.currentTime,14);
+  assert.equal(handle.getState().seek.pending,false);
+  await session.destroy();
 });

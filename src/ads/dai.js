@@ -7,6 +7,7 @@ import {createDaiSeekPolicy,DaiSeekUnavailableError} from './dai-seek.js';
 export {DaiSeekUnavailableError} from './dai-seek.js';
 
 const reservedUi=new WeakSet();
+const coordinateReaders=new WeakMap();
 const names=['LOADED','ERROR','AD_BREAK_STARTED','AD_BREAK_ENDED','AD_PERIOD_STARTED','AD_PERIOD_ENDED','AD_PROGRESS','SKIPPABLE_STATE_CHANGED'];
 const finite=value=>Number.isFinite(value)&&value>=0?value:null;
 const aborted=signal=>signal?.reason??Object.assign(new Error('DAI opening cancelled'),{name:'AbortError'});
@@ -18,6 +19,52 @@ function streamUrl(data,format){
 }
 export class ImaDaiStreamError extends Error {
   constructor(message){super(message);this.name='ImaDaiStreamError'}
+}
+
+// The announced cue list is validated and sorted by the seek policy.
+function insideCue(points,time){
+  let low=0,high=points.length;
+  while(low<high){
+    const mid=low+Math.floor((high-low)/2);
+    if(points[mid].start<=time)low=mid+1;else high=mid;
+  }
+  return low>0&&time<points[low-1].end;
+}
+
+/**
+ * Bind an accepted DAI VOD handle to the public player's current media revision.
+ * Conversion is read-only. The public DAI player still owns every seek.
+ */
+export function createImaDaiContentCoordinates(player,session){
+  const read=coordinateReaders.get(session);
+  if(!player||typeof player.getState!=='function'||!Number.isSafeInteger(player.sourceRevision)||!read)
+    throw new TypeError('Expected a video player and owned DAI session handle');
+  const revision=player.sourceRevision;
+  const current=()=>!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision;
+  function usable(raw){
+    if(!current()||!raw||raw.live!==false||raw.loading===true||raw.seeking===true||
+      finite(raw.currentTime)===null||finite(raw.duration)===null||raw.duration<=0||raw.currentTime>raw.duration)return null;
+    return read(raw);
+  }
+  function project(raw){
+    const points=usable(raw);
+    if(!points)return null;
+    const duration=session.toContentTime(raw.duration),position=session.toContentTime(raw.currentTime);
+    if(finite(duration)===null||duration<=0||duration>raw.duration||
+      finite(position)===null||position>duration||position>raw.currentTime||
+      usable(raw)!==points)return null;
+    return Object.freeze({...raw,duration,currentTime:position,live:false});
+  }
+  function resolveSeek(seconds,raw){
+    const points=usable(raw);
+    if(!points||raw.ended===true||!player.capabilities.seek||finite(seconds)===null)return null;
+    const content=project(raw);
+    if(!content||seconds>content.duration||usable(raw)!==points)return null;
+    const target=session.toStreamTime(seconds);
+    if(finite(target)===null||target>raw.duration||usable(raw)!==points)return null;
+    return target;
+  }
+  return Object.freeze({player,sourceRevision:revision,project,resolveSeek});
 }
 
 /** Full-service DAI, with owned HLS.js and StreamManager instances. */
@@ -321,6 +368,17 @@ function createDaiFactory(api,transport,{
           if(!Number.isFinite(time)||time<0)throw new RangeError('Invalid DAI stream time');
           return finite(manager.contentTimeForStreamTime(time));
         }
+      });
+      coordinateReaders.set(handle,raw=>{
+        if(!opened||closed||failed||phase!=='stream'||adBreak||adPeriod||
+          video.seeking===true||video.duration!==raw.duration||raw.ended===true&&video.ended!==true)return null;
+        const observed=seekPolicy?.getState();
+        if(!observed?.ready||observed.pending||!observed.cuePoints)return null;
+        // The SDK ad event may arrive after the raw playhead enters a cue.
+        const position=video.currentTime;
+        if(finite(position)===null||position>raw.duration||
+          insideCue(observed.cuePoints,raw.currentTime)||insideCue(observed.cuePoints,position))return null;
+        return observed.cuePoints;
       });
       call(onSession,handle,source);publish();checkAbort(signal);
       return {provider,initialSourceAccepted:true,dispose};

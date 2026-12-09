@@ -18,7 +18,7 @@ for(const format of ['hls','dash'])test('real DAI SDK opens, plays and seeks thr
     await page.waitForFunction(()=>typeof window.google?.ima?.dai?.api?.StreamManager==='function',null,{timeout:20000});
     await page.evaluate(async format=>{
       const {openVideoSource}=await import('/src/browser.js');
-      const {createImaDaiHlsSourceFactory,createImaDaiShakaSourceFactory}=await import('/src/ads/dai.js');
+      const {createImaDaiHlsSourceFactory,createImaDaiShakaSourceFactory,createImaDaiContentCoordinates}=await import('/src/ads/dai.js');
       if(format==='dash')window.shaka.polyfill.installAll();
       const wrapper=document.createElement('div'),ui=document.createElement('div'),button=document.createElement('button');
       const video=document.querySelector('#media');
@@ -55,6 +55,7 @@ for(const format of ['hls','dash'])test('real DAI SDK opens, plays and seeks thr
         try{
           data.session=await openVideoSource({kind:'dai',src:'official-test-vod'},{video,factories:{dai:factory},signal:controller.signal});
           data.session.player.subscribeErrors(error=>{if(error.fatal===true)evidence.error={name:error.provider,message:error.message.slice(0,500)}});
+          data.coordinates=createImaDaiContentCoordinates(data.session.player,data.handle);
           await data.session.player.play();evidence.playing=true;
         }catch(error){evidence.error={name:error?.name,message:String(error?.message??error).slice(0,500)}}
       },{once:true});
@@ -91,12 +92,21 @@ for(const format of ['hls','dash'])test('real DAI SDK opens, plays and seeks thr
     // The sample contains SDK-owned cuepoints. Verify content mapping and
     // an ordinary seek after the completed preroll, not a raw DOM seek.
     await page.waitForFunction(()=>window.daiTest.handle.getState().seek?.ready,null,{timeout:10000});
+    // The projected state comes from the real SDK, not a local ad-duration estimate.
+    await expect.poll(()=>page.evaluate(async()=>{
+      const t=window.daiTest,raw=await t.session.player.getState();
+      const content=t.coordinates.project(raw);
+      if(!content)return false;
+      t.evidence.projected={streamDuration:raw.duration,duration:content.duration,position:content.currentTime};
+      return content.duration>0&&content.duration<=raw.duration&&content.currentTime===t.handle.toContentTime(raw.currentTime);
+    }),{timeout:15000}).toBe(true);
     const sought=await page.evaluate(async()=>{
       const t=window.daiTest,video=document.querySelector('#media');
       const cuePoints=t.handle.getState().seek.cuePoints;
       t.evidence.cuePoints=cuePoints.map(point=>({start:point.start,end:point.end,played:point.played}));
       await t.session.player.pause();
-      const target=t.handle.toStreamTime(2);
+      const target=t.coordinates.resolveSeek(2,await t.session.player.getState());
+      if(target===null)throw Error('Confirmed content seek unavailable');
       await t.session.player.seek(target);
       return {target,pending:t.handle.getState().seek.pending};
     });
