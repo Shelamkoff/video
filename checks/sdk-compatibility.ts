@@ -42,3 +42,8 @@ const daiDashFactory=createImaDaiShakaSourceFactory(dashDaiSdk,shaka.Player,{
   adUiElement:container,createRequest:()=>({videoId:'sample',format:'dash'}),enableVodSeeking:true,
   configure(engine){engine.configure('streaming.bufferingGoal',6)}
 });
+
+declare const liveDaiSdk:ImaDaiDashApi<{assetKey:string;format:'dash'}>;
+const daiLiveDashFactory=createImaDaiShakaSourceFactory(liveDaiSdk,shaka.Player,{
+  adUiElement:container,streamMode:'live',createRequest:()=>({assetKey:'sample',format:'dash'})
+});

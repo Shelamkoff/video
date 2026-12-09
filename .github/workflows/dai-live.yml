@@ -1,0 +1,35 @@
+name: Real live DAI SDK smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/dai-live.yml'
+      - 'playwright.dai-live.config.mjs'
+      - 'browser/external/dai-live.spec.mjs'
+      - 'src/ads/dai.js'
+      - 'src/ads/dai-seek.js'
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [hls, dash]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config=playwright.dai-live.config.mjs --grep "official live ${{ matrix.format }} stream"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dai-live-${{ matrix.format }}-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: ignore
