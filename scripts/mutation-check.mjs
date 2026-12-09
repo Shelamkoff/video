@@ -375,6 +375,9 @@ const mutants=[
     "write===lastWrite",
     "test/resume.test.js"
   ],
+  ["resume autosave detaches obsolete coordinate observations","src/resume.js","if(observedMapping!==mapping){\n          readToken=null;observedMapping=mapping;","if(observedMapping!==mapping){\n          observedMapping=mapping;","test/content-time.test.js"],
+  ["resume autosave suppresses obsolete read failures","src/resume.js","if(alive()){\n              try{if(valid())report(error)}catch(mappingError){if(alive())report(mappingError)}\n            }","report(error);","test/content-time.test.js"],
+  ["resume autosave resets throttling on mapping replacement","src/resume.js","previousTime=null;previousPaused=null;previousEnded=false;\n        }","previousPaused=null;previousEnded=false;\n        }","test/content-time.test.js"],
   [
     "resume loading exclusion",
     "src/resume.js",

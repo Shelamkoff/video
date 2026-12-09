@@ -27,10 +27,10 @@ export function createVideoResume(player, {
   const validPosition = (seconds,duration) => Number.isFinite(seconds) && seconds >= minPosition && seconds > 0 && seconds < duration && duration-seconds > endThreshold;
 
   const capture=()=>resolveContentCoordinates(player,coordinates);
-  const validMapping=mapping=>current()&&capture()===mapping;
+  const validMapping=mapping=>current()&&capture()===mapping&&current();
 
-  function persist(state, sequence,mapping) {
-    if (!validMapping(mapping) || sequence<=lastWrite || !validDuration(state)) return null;
+  function persist(state, sequence,mapping,valid=()=>validMapping(mapping)) {
+    if (!valid() || sequence<=lastWrite || !validDuration(state)) return null;
     if (state.ended === true || (Number.isFinite(state.currentTime) && state.duration-state.currentTime <= endThreshold)) {
       storage.removeItem(storageKey);
       lastWrite=sequence;
@@ -81,26 +81,42 @@ export function createVideoResume(player, {
     setup({player: owner,onCleanup}){
       if (owner!==player) throw new TypeError('Resume plugin belongs to a different player');
       if (!current()) throw new Error('Resume session source has changed');
-      let active=true, running=false, dirty=false;
+      let active=true,readToken=null,dirty=false,sampling=false,observedMapping;
       let previousTime=null, previousPaused=null, previousEnded=false;
       const report=error=>{
         if(active&&current()){
-          try{onError(error)}catch{/* Error observers must not break playback. */}
+          try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Error observers must not break playback. */}
         }
       };
-      async function refresh(){
-        if(!active||!current())return;
+      function sampleMapping(){
+        sampling=true;
+        try{return capture()}finally{sampling=false}
+      }
+      function refresh(){
+        if(!active||!current()){readToken=null;return}
         dirty=true;
-        if(running)return;
-        running=true;
-        try{
-          while(active&&current()&&dirty){
-            dirty=false;
-            const mapping=capture();if(mapping===null)continue;
-            const sequence=++observationSequence;
-            const state=projectContentState(await player.getState(),mapping);
-            if(!active||!current())break;
-            if(!validMapping(mapping)||!validDuration(state))continue;
+        if(sampling||readToken&&coordinates===undefined)return;
+        let mapping;
+        try{mapping=sampleMapping()}catch(error){report(error);return}
+        if(!active||!current())return;
+        if(observedMapping!==mapping){
+          readToken=null;observedMapping=mapping;
+          // Previous positions are relative to the old mapping; compare
+          // throttling thresholds only within one authoritative instance.
+          previousTime=null;previousPaused=null;previousEnded=false;
+        }
+        if(mapping===null){dirty=false;return}
+        if(readToken)return;
+        const token={mapping};readToken=token;dirty=false;
+        const alive=()=>active&&readToken===token&&current();
+        const valid=()=>alive()&&sampleMapping()===mapping&&alive();
+        const sequence=++observationSequence;
+        void (async()=>{
+          try{
+            const raw=await player.getState();
+            if(!valid())return;
+            const state=projectContentState(raw,mapping);
+            if(!valid()||!validDuration(state))return;
             const ended=state.ended===true;
             const paused=state.paused===true;
             const time=state.currentTime;
@@ -108,15 +124,20 @@ export function createVideoResume(player, {
               Number.isFinite(time)&&(previousTime===null||Math.abs(time-previousTime)>=intervalSeconds);
             previousPaused=paused;previousEnded=ended;
             if(shouldSave){
-              persist(state,sequence,mapping);
-              if(Number.isFinite(time))previousTime=time;
+              persist(state,sequence,mapping,valid);
+              if(alive()&&Number.isFinite(time))previousTime=time;
             }
+          }catch(error){
+            if(alive()){
+              try{if(valid())report(error)}catch(mappingError){if(alive())report(mappingError)}
+            }
+          }finally{
+            if(readToken===token){readToken=null;if(active&&current()&&dirty)refresh()}
           }
-        }catch(error){report(error)}
-        finally{running=false;if(active&&current()&&dirty)void refresh()}
+        })();
       }
-      onCleanup(player.subscribe(()=>{void refresh()}));
-      onCleanup(()=>{active=false;dirty=false});
+      onCleanup(()=>{active=false;readToken=null;dirty=false});
+      onCleanup(player.subscribe(refresh));
     }
   });
   return Object.freeze({save,restore,clear(){

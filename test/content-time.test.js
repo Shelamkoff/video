@@ -270,3 +270,54 @@ test('chapter navigation without a mapping retains ordinary media coordinates an
   nav.destroy();assert.equal(await nav.getCurrent(),null);assert.equal(await nav.seek(0),false);
   f.destroy();
 });
+
+test('mapped resume autosave detaches a stalled observation when metadata is removed or replaced',async()=>{
+  for(const unavailable of [false,true]){
+    const f=fixture(),old=deferred();
+    const off=f.player.use(f.resume.plugin);
+    f.update({currentTime:8,paused:false});await flush();
+    assert.equal(f.values.get('video.resume.v1:content'),'3');
+    let reads=0;
+    f.reader(()=>{reads++;return old.promise});await flush();
+    f.emit();f.emit();await flush();assert.equal(reads,1);
+    if(unavailable){f.replaceMapping(null);await flush()}
+    f.remap();f.reader(null);f.update({currentTime:22});await flush();
+    // The new content observation is committed before the old read settles.
+    assert.equal(f.values.get('video.resume.v1:content'),'12');
+    const before=f.writes.slice();
+    old.resolve({...f.state(),currentTime:29});await flush();
+    assert.deepEqual(f.writes,before);
+    assert.equal(f.values.get('video.resume.v1:content'),'12');
+    off();f.destroy();
+  }
+});
+
+test('mapped resume reports current read errors but suppresses obsolete failures and releases subscriptions',async()=>{
+  const f=fixture(),old=deferred(),fresh=deferred(),errors=[];
+  const resume=createVideoResume(f.player,{key:'errors',storage:f.storage,minPosition:1,endThreshold:0,
+    coordinates:f.coordinates,onError:error=>errors.push(error)});
+  const off=f.player.use(resume.plugin);
+  f.reader(()=>old.promise);await flush();
+  f.remap();f.reader(()=>fresh.promise);await flush();
+  old.reject(Error('obsolete state'));await flush();assert.deepEqual(errors,[]);
+  const failure=Error('current state');
+  fresh.reject(failure);await flush();assert.deepEqual(errors,[failure]);
+  f.reader(null);f.update({currentTime:22});await flush();
+  assert.equal(f.values.get('video.resume.v1:errors'),'12');
+  const held=deferred();f.reader(()=>held.promise);await flush();off();
+  const before=f.writes.slice();
+  held.resolve({...f.state(),currentTime:29});await flush();
+  assert.deepEqual(f.writes,before);f.destroy();
+});
+
+test('mapping replacement resets resume autosave throttling for the new content timeline',async()=>{
+  const f=fixture();
+  f.player.use(f.resume.plugin);f.update({currentTime:22,paused:false});await flush();
+  assert.equal(f.values.get('video.resume.v1:content'),'12');
+  const replacement=createStitchedContentCoordinates(f.player,createStitchedTimeline(40,[
+    {id:'pre',start:0,end:5},{id:'mid',start:15,end:18},{id:'post',start:30,end:40}
+  ]));
+  f.replaceMapping(replacement);await flush();
+  assert.equal(f.values.get('video.resume.v1:content'),'14');
+  f.destroy();
+});
