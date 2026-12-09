@@ -8,7 +8,7 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
   const remote=video.remote;
   const mode=typeof remote?.prompt==='function'?'remote':typeof video.webkitShowPlaybackTargetPicker==='function'?'airplay':null;
   const listeners=new Set();
-  let destroyed=false, availability=null, monitor=null;
+  let destroyed=false, availability=null, monitor=null,publication=0;
   const report=error=>{try{onError(error)}catch{/* Observers cannot prevent cleanup. */}};
   const assertActive=()=>{if(destroyed)throw new Error('Remote playback has been destroyed')};
   function snapshot(){
@@ -19,8 +19,9 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
   }
   function notify(){
     if(destroyed)return;
-    const state=snapshot();
+    const state=snapshot(),ticket=++publication;
     for(const listener of [...listeners]){
+      if(destroyed||ticket!==publication)break;
       if(!listeners.has(listener))continue;
       try{listener(state)}catch(error){report(error)}
     }
@@ -29,10 +30,9 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
     if(id===undefined)return;
     try{Promise.resolve(remote.cancelWatchAvailability(id)).catch(report)}catch(error){report(error)}
   }
-  function stop(){
-    const current=monitor;
-    if(!current)return;
-    monitor=null;
+  function stop(current=monitor){
+    if(!current||monitor!==current)return;
+    monitor=null;publication++;
     availability=null;
     current.active=false;
     for(const remove of current.removers.splice(0)){
@@ -42,26 +42,35 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
   }
   function start(){
     if(!mode||video.disableRemotePlayback===true)return;
-    const current={active:true,id:undefined,removers:[]};
+    const current={active:true,watching:false,id:undefined,removers:[]};
     monitor=current;
     const listen=(target,name,fn)=>{
-      target.addEventListener(name,fn);
+      if(!current.active)return;
       current.removers.push(()=>target.removeEventListener(name,fn));
+      target.addEventListener(name,fn);
     };
     try{
       if(mode==='remote'){
         for(const name of ['connecting','connect','disconnect'])listen(remote,name,()=>{if(current.active)notify()});
-        if(typeof remote.watchAvailability==='function'&&typeof remote.cancelWatchAvailability==='function'){
+        if(current.active&&typeof remote.watchAvailability==='function'&&typeof remote.cancelWatchAvailability==='function'){
+          current.watching=true;
+          const failed=()=>{
+            current.watching=false;
+            if(current.active&&availability!==null){
+              availability=null;
+              notify();
+            }
+          };
           try{
             const registration=remote.watchAvailability(value=>{
-              if(!current.active)return;
+              if(!current.active||!current.watching)return;
               availability=typeof value==='boolean'?value:null;
               notify();
             });
             Promise.resolve(registration).then(id=>{
               if(current.active)current.id=id;else cancelWatch(id);
-            },()=>{ /* Monitoring may be unavailable; the prompt can still work. */ });
-          }catch{/* Leave availability unknown. */}
+            },failed);
+          }catch{failed()}
         }
       }else{
         listen(video,'webkitplaybacktargetavailabilitychanged',event=>{
@@ -71,7 +80,7 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
         });
         listen(video,'webkitcurrentplaybacktargetiswirelesschanged',()=>{if(current.active)notify()});
       }
-    }catch(error){stop();throw error}
+    }catch(error){stop(current);throw error}
   }
   return Object.freeze({
     getState(){assertActive();return snapshot()},

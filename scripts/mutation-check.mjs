@@ -108,6 +108,12 @@ const mutants=[
     "await playlist.next({ play, signal: lifetime.signal });",
     "test/auto-advance.test.js"
   ],
+  ["remote partial registration rollback","src/remote-playback.js","      current.removers.push(()=>target.removeEventListener(name,fn));\n      target.addEventListener(name,fn);","      target.addEventListener(name,fn);\n      current.removers.push(()=>target.removeEventListener(name,fn));","test/remote-playback.test.js"],
+  ["failed remote watch disables obsolete availability callbacks","src/remote-playback.js","if(!current.active||!current.watching)return;","if(!current.active)return;","test/remote-playback.test.js"],
+  ["failed remote watch resets availability","src/remote-playback.js","              availability=null;\n              notify();","              notify();","test/remote-playback.test.js"],
+  ["remote route publication excludes obsolete nested snapshots","src/remote-playback.js","if(destroyed||ticket!==publication)break;","if(destroyed)break;","test/remote-playback.test.js"],
+  ["remote registration stops after synchronous destruction","src/remote-playback.js","      if(!current.active)return;\n      current.removers.push","      current.removers.push","test/remote-playback.test.js"],
+  ["remote watch is not started after destruction","src/remote-playback.js","if(current.active&&typeof remote.watchAvailability==='function'","if(typeof remote.watchAvailability==='function'","test/remote-playback.test.js"],
   [
     "late remote watch cancellation",
     "src/remote-playback.js",

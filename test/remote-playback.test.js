@@ -187,3 +187,77 @@ test('remote route button reports non-cancellation errors and reflects connectio
   assert.equal(children.length,0);
   player.destroy();
 });
+
+test('remote and AirPlay listener registration failures roll back partially installed handlers',async()=>{
+  for(const mode of ['remote','airplay']){
+    const failure=Error('partial registration failed'),installed=[],removed=[],handlers=new Map();
+    let fail=true;
+    const target={
+      addEventListener(name,fn){
+        installed.push(name);handlers.set(name,fn);
+        if(fail&&installed.length===2)throw failure;
+      },
+      removeEventListener(name,fn){removed.push(name);if(handlers.get(name)===fn)handlers.delete(name)}
+    };
+    const remote={...target,state:'disconnected',prompt(){}};
+    const video=mode==='remote'?{...boundary(),remote}:{...target,webkitShowPlaybackTargetPicker(){}};
+    const controller=createRemotePlayback(video),states=[];
+    assert.throws(()=>controller.subscribe(state=>states.push(state)),error=>error===failure);
+    assert.deepEqual(removed,installed);assert.equal(handlers.size,0);
+    fail=false;
+    const off=controller.subscribe(state=>states.push(state));
+    assert.equal(handlers.size,mode==='remote'?3:2);
+    off();assert.equal(handlers.size,0);
+    assert.deepEqual(states,[]);
+    controller.destroy();
+  }
+});
+
+test('a failed availability watch invalidates its provisional observations but preserves route selection',async()=>{
+  for(const asynchronous of [false,true]){
+    const hold=deferred(),states=[],cancels=[];
+    let callback,prompts=0;
+    const remote={...boundary(),state:'disconnected',prompt(){prompts++},
+      watchAvailability(fn){
+        callback=fn;fn(true);
+        if(!asynchronous)throw Error('registration failed');
+        return hold.promise;
+      },cancelWatchAvailability(id){cancels.push(id)}};
+    const controller=createRemotePlayback({...boundary(),remote});
+    const off=controller.subscribe(state=>states.push(state));
+    if(asynchronous){assert.equal(controller.getState().available,true);hold.reject(Error('registration failed'))}
+    await flush();
+    assert.equal(controller.getState().available,null);
+    assert.deepEqual(states.map(value=>value.available),[true,null]);
+    callback(false);callback(true);
+    assert.equal(states.length,2);
+    remote.state='connected';remote.emit('connect');
+    assert.equal(states.at(-1).state,'connected');assert.equal(states.at(-1).available,null);
+    await controller.prompt();assert.equal(prompts,1);
+    off();assert.deepEqual(cancels,[]);controller.destroy();
+  }
+});
+
+test('nested route updates never deliver the obsolete snapshot after the new state',async()=>{
+  let callback;
+  const remote={...boundary(),state:'disconnected',prompt(){},watchAvailability(fn){callback=fn;return Promise.resolve(7)},cancelWatchAvailability(){}};
+  const controller=createRemotePlayback({...boundary(),remote}),seen=[];
+  controller.subscribe(state=>{if(state.available===true)callback(false)});
+  controller.subscribe(state=>seen.push(state.available));
+  await flush();callback(true);
+  assert.deepEqual(seen,[false]);assert.equal(controller.getState().available,false);
+  controller.destroy();
+});
+
+test('destruction during remote event registration prevents further registrations or availability watches',()=>{
+  let controller,watchCalls=0,notices=0;
+  const handlers=new Map(),installed=[],removed=[];
+  const remote={state:'connecting',prompt(){},watchAvailability(){watchCalls++;return Promise.resolve(4)},cancelWatchAvailability(){},
+    addEventListener(name,fn){handlers.set(name,fn);installed.push(name);fn()},
+    removeEventListener(name,fn){if(handlers.get(name)===fn)handlers.delete(name);removed.push(name)}};
+  controller=createRemotePlayback({...boundary(),remote});
+  const off=controller.subscribe(()=>{notices++;controller.destroy()});
+  assert.equal(notices,1);assert.deepEqual(installed,['connecting']);assert.deepEqual(removed,installed);
+  assert.equal(handlers.size,0);assert.equal(watchCalls,0);
+  off();
+});
