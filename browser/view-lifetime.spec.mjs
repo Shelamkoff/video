@@ -238,3 +238,95 @@ test('view updates dynamic controls and shortcuts and isolates obsolete settings
     hostKeys:'X',finalKeys:'X',calls:[['mute',true],['fullscreen'],['seek',13]],subscriptions:0
   });
 });
+
+
+test('view switches dynamic error channels without duplicate or obsolete delivery',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.append(video);document.body.append(root);
+    const states=new Set(),handlers=new Set(),saved=[];
+    let registrations=0,removals=0;
+    const provider={
+      getState:()=>({paused:true,ended:false,currentTime:0,duration:20,playbackRate:1}),
+      subscribe(fn){states.add(fn);return()=>states.delete(fn)},play(){},pause(){}
+    };
+    const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+    const view=mountVideoView(root,player,{video,autoChapters:false});
+    const status=root.querySelector('[data-vp=status]');
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame();await frame()};
+    const emit=()=>{for(const fn of [...states])fn()};
+    const nativeError=()=>video.dispatchEvent(new Event('error'));
+    const clear=()=>video.dispatchEvent(new Event('playing'));
+    const sdkError=(fn,message,fatal=true)=>fn({provider:'custom',code:'failure',message,fatal});
+    const message=()=>status.hidden?null:status.textContent;
+    const register=fn=>{
+      registrations++;handlers.add(fn);saved.push(fn);
+      return()=>{removals++;handlers.delete(fn)};
+    };
+    await settle();nativeError();const initial=message();clear();
+    provider.subscribeErrors=register;
+    for(let i=0;i<1000;i++)emit();
+    await settle();
+    const firstCounts=[registrations,removals,handlers.size];
+    nativeError();const duplicate=message();
+    sdkError(saved[0],'Recoverable',false);const recoverable=message();
+    sdkError(saved[0],'Current SDK error');const current=message();clear();
+    delete provider.subscribeErrors;emit();await settle();
+    const droppedCounts=[registrations,removals,handlers.size];
+    sdkError(saved[0],'Obsolete SDK error');const obsolete=message();
+    nativeError();const fallback=message();clear();
+    provider.subscribeErrors=register;emit();await settle();
+    sdkError(saved[0],'Obsolete SDK error');const stale=message();
+    sdkError(saved[1],'Replacement SDK error');const replacement=message();
+    view.destroy();player.destroy();root.remove();
+    sdkError(saved[1],'Late SDK error');
+    return {initial,firstCounts,duplicate,recoverable,current,droppedCounts,obsolete,fallback,stale,replacement,
+      final:[registrations,removals,handlers.size,states.size],afterDestroy:message()};
+  });
+  expect(result).toEqual({
+    initial:'Video could not be loaded',firstCounts:[1,0,1],duplicate:null,recoverable:null,
+    current:'Current SDK error',droppedCounts:[1,1,0],obsolete:null,fallback:'Video could not be loaded',
+    stale:null,replacement:'Replacement SDK error',final:[2,2,0,0],afterDestroy:'Replacement SDK error'
+  });
+});
+
+test('a failed dynamic error subscription leaves native fallback and is not retried on each notification',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.append(video);document.body.append(root);
+    let listener,oldError,attempts=0,removals=0;
+    const provider={getState:()=>({paused:true,ended:false,currentTime:0,duration:20}),
+      subscribe(fn){listener=fn;return()=>{listener=null}},play(){},pause(){}};
+    const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+    const view=mountVideoView(root,player,{video,autoChapters:false});
+    const status=root.querySelector('[data-vp=status]');
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame();await frame()};
+    const clear=()=>video.dispatchEvent(new Event('playing'));
+    await settle();
+    provider.subscribeErrors=fn=>{attempts++;oldError=fn;throw Error('Error channel registration failed')};
+    listener();await settle();
+    const failed=status.textContent;
+    clear();oldError({provider:'custom',code:'old',message:'Obsolete error',fatal:true});
+    const inactive=status.hidden;
+    for(let i=0;i<5;i++){listener();await settle()}
+    const failedAttempts=attempts;
+    video.dispatchEvent(new Event('error'));
+    const fallback=status.textContent;
+    clear();delete provider.subscribeErrors;listener();await settle();
+    let fresh;
+    provider.subscribeErrors=fn=>{attempts++;fresh=fn;return()=>{removals++}};
+    listener();await settle();
+    fresh({provider:'custom',code:'new',message:'New SDK error',fatal:true});
+    const replacement=status.textContent;
+    view.destroy();player.destroy();root.remove();
+    return {failed,inactive,failedAttempts,fallback,replacement,attempts,removals,released:listener===null};
+  });
+  expect(result).toEqual({
+    failed:'Error channel registration failed',inactive:true,failedAttempts:1,
+    fallback:'Video could not be loaded',replacement:'New SDK error',attempts:2,removals:1,released:true
+  });
+});

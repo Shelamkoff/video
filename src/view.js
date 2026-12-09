@@ -154,7 +154,7 @@ export function mountVideoView(root, player, options) {
   const listen = (target, type, listener) => target.addEventListener(type, listener, { signal: events.signal });
   let active = true;
   let unsubscribe = () => {};
-  let unsubscribeErrors = () => {};
+  let errorSubscription = null, errorSupport = null;
   let state = null;
   let display = null;
   let bounds = null;
@@ -636,6 +636,36 @@ export function mountVideoView(root, player, options) {
     showControls();
   }
 
+  function detachErrors() {
+    const previous=errorSubscription;
+    errorSubscription=null;
+    previous?.remove?.();
+  }
+
+  function syncErrors(c,initial=false) {
+    if(errorSupport===c.errors)return;
+    errorSupport=c.errors;
+    try{detachErrors()}catch(error){report(error)}
+    if(!active||!c.errors)return;
+    const token={remove:null};
+    errorSubscription=token;
+    try{
+      const remove=player.subscribeErrors(error=>{
+        if(active&&errorSubscription===token&&player.capabilities.errors&&error.fatal!==false)
+          report(error.message,error.fatal===true);
+      });
+      // Registration may synchronously invalidate the view or its binding.
+      if(!active||errorSubscription!==token){remove();return}
+      token.remove=remove;
+    }catch(error){
+      if(errorSubscription===token)errorSubscription=null;
+      if(initial)throw error;
+      // Do not repeatedly attempt a failed registration on every frame.
+      // Keep native error observation until a new capability transition.
+      report(error);
+    }
+  }
+
   function syncOptionalReaders(c) {
     for(const [key,capability,read] of optionalReaders){
       if(c[capability]){
@@ -692,6 +722,8 @@ export function mountVideoView(root, player, options) {
     const c=player.capabilities;
     syncOptionalReaders(c);
     syncControls(c);
+    syncErrors(c);
+    if(!active)return;
     const revision=player.sourceRevision,epoch=mediaEpoch;
     for(const [key,read] of readers){
       if(!dirtyReads.has(key)||pendingReads.has(key))continue;
@@ -841,7 +873,7 @@ export function mountVideoView(root, player, options) {
     const cleanup=fn=>{try{fn()}catch(error){failures.push(error)}};
     try {
       cleanup(unsubscribe);
-      cleanup(unsubscribeErrors);
+      cleanup(detachErrors);
       cleanup(()=>stopChapters?.());
       stopChapters = null;
       cleanup(()=>events.abort());
@@ -945,7 +977,10 @@ export function mountVideoView(root, player, options) {
     listen(previewVideo, 'loadeddata', updatePreviewFrame);
     listen(previewVideo, 'seeked', updatePreviewFrame);
     listen(previewVideo, 'error', () => { previewVideo.hidden = true; });
-    if (!player.capabilities.errors) listen(video, 'error', () => report(new Error(video.error?.message || 'Video could not be loaded'),true));
+    listen(video, 'error', () => {
+      if(!errorSubscription||!player.capabilities.errors)
+        report(new Error(video.error?.message || 'Video could not be loaded'),true);
+    });
     listen(video,'playing',()=>{if(fatalPlaybackError)clearStatus(true);requestRefresh()});
     listen(video,'loadstart',()=>{invalidateMedia();requestRefresh()});
     listen(video,'emptied',()=>{invalidateMedia();requestRefresh()});
@@ -985,7 +1020,7 @@ export function mountVideoView(root, player, options) {
     video.controls = false;
     setMetadata(options);
     unsubscribe = player.subscribe(requestRefresh);
-    if (player.capabilities.errors) unsubscribeErrors = player.subscribeErrors(error => { if (error.fatal !== false) report(error.message,error.fatal===true); });
+    syncErrors(player.capabilities,true);
     if (video.error) report(video.error.message || 'Video could not be loaded',true);
     for(const key of readers.keys())dirtyReads.add(key);
     refresh();
