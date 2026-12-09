@@ -23,7 +23,7 @@ export function createAdPlaylistCompletion(player,playlist,play,{beforeNext}={})
       const state=await player.getState();
       if(!valid()||state.ended!==true||state.loading===true||state.live===true||state.seeking===true)return;
     }
-    const accepted=await playlist.next({expectedRevision:before.revision,play:false});
+    const accepted=await playlist.next({expectedRevision:before.revision,expectedSourceRevision:sourceRevision,play:false});
     // A source change performed by this command invalidates the old end signal.
     // Revalidate the accepted selection instead of relying on that signal.
     if(player.destroyed||player.sourceLoading||player.sourceRevision!==sourceRevision+1)return;

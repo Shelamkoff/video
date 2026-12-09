@@ -233,3 +233,22 @@ test('playlist observer error reporting cannot block other listeners or a commit
   assert.equal(list.getState().currentIndex,0);
   list.destroy();player.destroy();
 });
+
+test('conditional source navigation becomes a no-op after an unrelated external load',async()=>{
+  const {player,items,calls}=fixture();
+  const list=createVideoPlaylist(player,items,{initialIndex:0});
+  const old=list.getState();
+  await player.loadSource({kind:'custom',src:'external'});
+  const result=await list.next({expectedRevision:old.revision,expectedSourceRevision:old.currentSourceRevision,play:true});
+  assert.equal(result.currentIndex,0);
+  assert.equal(result.revision,old.revision);
+  assert.equal(result.pendingIndex,null);
+  assert.deepEqual(calls,['external']);
+  for(const value of [-1,NaN,Infinity,1.5,Number.MAX_SAFE_INTEGER+1]){
+    await assert.rejects(list.next({expectedSourceRevision:value}),TypeError);
+  }
+  await list.next(); // Manual navigation does not require the old source to remain adopted.
+  assert.deepEqual(calls,['external','b']);
+  assert.equal(list.getState().currentSourceRevision,player.sourceRevision);
+  list.destroy();player.destroy();
+});

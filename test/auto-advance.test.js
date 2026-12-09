@@ -215,3 +215,53 @@ test('auto-advance remains inert without an adopted playlist selection',async()=
   assert.equal(f.plays(),0);
   f.player.destroy();list.destroy();
 });
+
+test('unmanaged media never arms automatic navigation, and a later adopted item still advances',async()=>{
+  const f=fixture();
+  f.player.use(createAutoAdvancePlugin(f.playlist));await flush();
+  await f.player.loadSource({kind:'custom',src:'external'});await flush();
+  let reads=0;
+  f.reader(()=>{reads++;return {ended:false,paused:false}});await flush();
+  f.reader(()=>{reads++;return {ended:true,paused:true}});await flush();
+  assert.equal(reads,0);
+  assert.deepEqual(f.calls,['external']);
+  assert.equal(f.playlist.getState().currentIndex,0);
+  assert.equal(f.plays(),0);
+  f.reader(null);
+  await f.playlist.select(1);await flush();
+  f.setEnded(true);await flush();
+  assert.deepEqual(f.calls,['external','b','c']);
+  assert.equal(f.plays(),1);
+  f.playlist.destroy();f.player.destroy();
+});
+
+test('external load during pending automatic selection supersedes the transition',async()=>{
+  const f=fixture(),errors=[];
+  let external;
+  f.player.use(createAutoAdvancePlugin(f.playlist,{onError:error=>errors.push(error)}));
+  f.playlist.subscribe(state=>{
+    if(state.pendingIndex===1&&!external)external=f.player.loadSource({kind:'custom',src:'external'});
+  });
+  await flush();f.setEnded(true);await flush();await external;await flush();
+  assert.deepEqual(f.calls,['external']);
+  assert.equal(f.plays(),0);
+  assert.equal(f.playlist.getState().pendingIndex,null);
+  assert.equal(f.playlist.getState().currentIndex,0);
+  assert.deepEqual(errors,[]);
+  f.playlist.destroy();f.player.destroy();
+});
+
+test('external load from an accepted automatic selection observer is not played by that selection',async()=>{
+  const f=fixture(),errors=[];
+  let external;
+  f.player.use(createAutoAdvancePlugin(f.playlist,{onError:error=>errors.push(error)}));
+  f.playlist.subscribe(state=>{
+    if(state.currentIndex===1&&state.pendingIndex===null&&!external)external=f.player.loadSource({kind:'custom',src:'external'});
+  });
+  await flush();f.setEnded(true);await flush();await external;await flush();
+  assert.deepEqual(f.calls,['b','external']);
+  assert.equal(f.plays(),0);
+  assert.deepEqual(errors,[]);
+  assert.notEqual(f.playlist.getState().currentSourceRevision,f.player.sourceRevision);
+  f.playlist.destroy();f.player.destroy();
+});

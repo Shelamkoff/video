@@ -29,6 +29,8 @@ export interface PlaylistNavigationOptions {
   readonly play?: boolean;
   /** No-op if selection changed before this queued command begins. */
   readonly expectedRevision?: number;
+  /** No-op if the adopted media revision is no longer current when navigation is admitted. Reload rejects a conflict. */
+  readonly expectedSourceRevision?: number;
 }
 export interface VideoPlaylist {
   getState(): VideoPlaylistState;

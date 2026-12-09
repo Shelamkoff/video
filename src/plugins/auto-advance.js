@@ -23,7 +23,9 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
       onCleanup(() => { active = false; readToken = null; dirty = false; });
 
       function eligible() {
-        return active && selection.currentIndex !== null && selection.pendingIndex === null;
+        return active && !player.destroyed && !player.sourceLoading &&
+          selection.currentIndex !== null && selection.pendingIndex === null &&
+          selection.currentSourceRevision === player.sourceRevision;
       }
 
       function invalidateObservation() {
@@ -64,7 +66,7 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
           armed = false;
           if (!selection.canNext) return;
           advancing = true;
-          try { await playlist.next({ play, expectedRevision: selection.revision }); }
+          try { await playlist.next({ play, expectedRevision: selection.revision, expectedSourceRevision: observedSource }); }
           catch (error) { report(error); }
           finally {
             advancing = false;

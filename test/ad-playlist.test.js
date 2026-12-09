@@ -205,3 +205,18 @@ test('unmanaged source identity cannot trigger automatic playlist completion',as
   assert.deepEqual(f.calls,['load:external','play']);assert.deepEqual(decisions,[]);
   f.player.destroy();f.series.destroy();
 });
+
+test('external source selected by a pending episode observer supersedes ad-driven navigation',async()=>{
+  const f=fixture(),errors=[];
+  const {ads}=setup(f,()=> 'no-fill',{schedule:[],onError:error=>errors.push(error)});
+  let external;
+  f.series.subscribe(state=>{
+    if(state.pendingIndex===1&&!external)external=f.player.loadSource({kind:'custom',src:'external'});
+  });
+  await ads.play();await flush();f.end();await flush();await external;await flush();
+  assert.deepEqual(f.calls,['play','load:external']);
+  assert.equal(f.series.getState().pendingIndex,null);
+  assert.equal(f.series.getCurrentEpisode().id,'a');
+  assert.deepEqual(errors,[]);
+  f.player.destroy();f.series.destroy();
+});

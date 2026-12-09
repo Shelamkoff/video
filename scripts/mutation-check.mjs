@@ -42,6 +42,11 @@ const mutants=[
     "if (false && job.expectedRevision !== undefined && job.expectedRevision !== revision) {",
     "test/playlist.test.js"
   ],
+  ["auto-advance source ownership","src/plugins/auto-advance.js","selection.currentIndex !== null && selection.pendingIndex === null &&\n          selection.currentSourceRevision === player.sourceRevision","selection.currentIndex !== null && selection.pendingIndex === null","test/auto-advance.test.js"],
+  ["playlist conditional media revision","src/playlist.js","      if (!conditionalSourceMatches(job)) {\n        if (job.reload) throw new PlaylistReloadConflictError();","      if (false && !conditionalSourceMatches(job)) {\n        if (job.reload) throw new PlaylistReloadConflictError();","test/playlist.test.js"],
+  ["playlist reentrant pending source guard","src/playlist.js","        if (!conditionalSourceMatches(job)) {\n          if (job.reload)","        if (false && !conditionalSourceMatches(job)) {\n          if (job.reload)","test/auto-advance.test.js"],
+  ["playlist conditional play ownership","src/playlist.js","if (job.play && (job.guardSourceRevision === undefined ||\n        (!player.sourceLoading && currentSourceRevision === player.sourceRevision)))","if (job.play)","test/auto-advance.test.js"],
+  ["ad completion conditional source ownership","src/ads/playlist.js","expectedRevision:before.revision,expectedSourceRevision:sourceRevision,play:false","expectedRevision:before.revision,play:false","test/ad-playlist.test.js"],
   [
     "playlist repeat boundary",
     "src/playlist.js",
@@ -85,9 +90,9 @@ const mutants=[
     "test/thumbnails.test.js"
   ],
   [
-    "automatic navigation revision",
+    "automatic navigation revision guards",
     "src/plugins/auto-advance.js",
-    "await playlist.next({ play, expectedRevision: selection.revision });",
+    "await playlist.next({ play, expectedRevision: selection.revision, expectedSourceRevision: observedSource });",
     "await playlist.next({ play });",
     "test/auto-advance.test.js"
   ],
