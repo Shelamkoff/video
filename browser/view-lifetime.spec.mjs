@@ -5,11 +5,13 @@ test.beforeEach(async({page})=>{
 });
 
 test('view restores native controls, DOM and subscriptions even when preview cleanup fails',async({page})=>{
-  const result=await page.evaluate(async()=>{
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async()=>{
     const {createVideoPlayer}=await import('/src/index.js');
     const {mountVideoView}=await import('/src/view.js');
     const root=document.createElement('div'),video=document.createElement('video');
-    root.className='host-class';root.append(video);document.body.append(root);
+    root.id='preview-cleanup-failure';root.className='host-class';root.style.width='640px';
+    root.append(video);document.body.append(root);
     video.controls=true;
     const listeners=new Set(),errors=new Set();
     let plays=0;
@@ -19,22 +21,38 @@ test('view restores native controls, DOM and subscriptions even when preview cle
       subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)},
       play(){plays++},pause(){},seek(){},setPlaybackRate(){}
     });
-    const view=mountVideoView(root,player,{video,autoChapters:false});
-    const oldPlay=root.querySelector('[data-vp=play]'),preview=root.querySelector('[data-vp=preview-video]');
-    const failure=Error('preview cleanup failed');
-    preview.load=()=>{throw failure};
-    let caught=false;
-    try{view.destroy()}catch(error){caught=error instanceof AggregateError&&error.errors.includes(failure)}
-    view.destroy();oldPlay.click();video.click();
-    const restored=video.controls&&root.className==='host-class'&&root.children.length===1&&
-      !root.hasAttribute('tabindex')&&!root.hasAttribute('role')&&!root.hasAttribute('aria-label')&&!root.hasAttribute('aria-keyshortcuts');
-    const released=listeners.size===0&&errors.size===0;
-    const next=mountVideoView(root,player,{video,autoChapters:false});
-    const remounted=root.querySelectorAll('.vp-layer').length===1&&!video.controls;
-    next.destroy();player.destroy();root.remove();
-    return {caught,restored,released,remounted,plays};
+    const view=mountVideoView(root,player,{video,autoChapters:false,previewSource:'/test-media/sintel/trailer.mp4'});
+    window.previewCleanupFailure={root,video,player,view,mountVideoView,listeners,errors,get plays(){return plays}};
   });
-  expect(result).toEqual({caught:true,restored:true,released:true,remounted:true,plays:0});
+  const root=page.locator('#preview-cleanup-failure'),seek=root.getByRole('slider',{name:'Seek'});
+  try{
+    await expect(seek).toBeEnabled();
+    await seek.hover();
+    await expect(root.locator('[data-vp=preview-video]')).toHaveAttribute('src','/test-media/sintel/trailer.mp4');
+    const result=await page.evaluate(()=>{
+      const fixture=window.previewCleanupFailure;
+      const {root,video,player,view,mountVideoView,listeners,errors}=fixture;
+      const oldPlay=root.querySelector('[data-vp=play]'),preview=root.querySelector('[data-vp=preview-video]');
+      const failure=Error('preview cleanup failed');
+      preview.load=()=>{throw failure};
+      let caught=false;
+      try{view.destroy()}catch(error){caught=error instanceof AggregateError&&error.errors.includes(failure)}
+      view.destroy();oldPlay.click();video.click();
+      const restored=video.controls&&root.className==='host-class'&&root.children.length===1&&
+        !root.hasAttribute('tabindex')&&!root.hasAttribute('role')&&!root.hasAttribute('aria-label')&&!root.hasAttribute('aria-keyshortcuts');
+      const released=listeners.size===0&&errors.size===0;
+      const next=mountVideoView(root,player,{video,autoChapters:false});
+      const remounted=root.querySelectorAll('.vp-layer').length===1&&!video.controls;
+      next.destroy();
+      return {caught,restored,released,remounted,plays:fixture.plays,previewSource:preview.getAttribute('src')};
+    });
+    expect(result).toEqual({caught:true,restored:true,released:true,remounted:true,plays:0,previewSource:null});
+  }finally{
+    await page.evaluate(()=>{
+      const {view,player,root}=window.previewCleanupFailure;
+      try{view.destroy()}finally{try{player.destroy()}finally{root.remove()}}
+    });
+  }
 });
 
 test('view rollback removes partially installed DOM event listeners after registration fails',async({page})=>{
@@ -359,14 +377,17 @@ test('unused preview metadata changes do not start native media load cycles',asy
       view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4'});
       view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4',thumbnails:{at:()=>null}});
       view.setMetadata({previewSource:'/test-media/sintel/trailer.mp4'});
-      return {loads:[...calls],src:preview.getAttribute('src'),preload:preview.preload};
+      const before={src:preview.getAttribute('src'),preload:preview.preload};
+      view.destroy();
+      view.destroy();
+      return {loads:[...calls],...before,connected:preview.isConnected};
     }finally{
       try{view?.destroy()}finally{
         HTMLMediaElement.prototype.load=nativeLoad;player.destroy();root.remove();
       }
     }
   });
-  expect(result).toEqual({loads:[],src:null,preload:'none'});
+  expect(result).toEqual({loads:[],src:null,preload:'none',connected:false});
 });
 
 test('changing preview metadata releases assigned media once and preserves lazy replacement',async({page})=>{
@@ -414,5 +435,61 @@ test('changing preview metadata releases assigned media once and preserves lazy 
     await page.mouse.move(1,1);
     await seek.hover();
     await expect(root.locator('[data-vp=preview-video]')).toHaveAttribute('src','/test-media/bunny/trailer.mp4');
+    const destroyed=await page.evaluate(()=>{
+      const {view,preview,calls}=window.previewOwnership;
+      view.destroy();view.destroy();
+      return {src:preview.getAttribute('src'),loads:calls.length,connected:preview.isConnected};
+    });
+    expect(destroyed).toEqual({src:null,loads:2,connected:false});
   }finally{await page.evaluate(()=>window.previewOwnership.destroy())}
 });
+
+
+for(const action of ['released','failed-reset']){
+  test('preview cleanup retains resource ownership through '+action,async({page})=>{
+    await page.addStyleTag({url:'/src/styles.css'});
+    await page.evaluate(async()=>{
+      const {createVideoPlayer}=await import('/src/index.js');
+      const {mountVideoView}=await import('/src/view.js');
+      const root=document.createElement('div'),video=document.createElement('video');
+      root.id='preview-reset-ownership';root.style.width='640px';root.append(video);document.body.append(root);
+      const player=createVideoPlayer({
+        getState:()=>({paused:true,ended:false,currentTime:0,duration:12}),
+        subscribe:()=>()=>{},play(){},pause(){},seek(){}
+      });
+      const view=mountVideoView(root,player,{video,autoChapters:false,previewSource:'/test-media/sintel/trailer.mp4'});
+      window.previewResetOwnership={root,player,view,preview:root.querySelector('[data-vp=preview-video]')};
+    });
+    const root=page.locator('#preview-reset-ownership'),seek=root.getByRole('slider',{name:'Seek'});
+    try{
+      await expect(seek).toBeEnabled();
+      await seek.hover();
+      await expect(root.locator('[data-vp=preview-video]')).toHaveAttribute('src','/test-media/sintel/trailer.mp4');
+      const result=await page.evaluate(action=>{
+        const {view,preview}=window.previewResetOwnership;
+        const nativeLoad=preview.load,failure=Error('preview reset failed'),calls=[];
+        preview.load=function(){
+          calls.push(this.getAttribute('src'));
+          if(action==='failed-reset'&&calls.length===1)throw failure;
+          return nativeLoad.call(this);
+        };
+        let caught=false;
+        try{view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4'})}
+        catch(error){if(error!==failure)throw error;caught=true}
+        const before={src:preview.getAttribute('src'),loads:calls.length};
+        view.destroy();view.destroy();
+        return {caught,before,after:{src:preview.getAttribute('src'),loads:calls.length,connected:preview.isConnected}};
+      },action);
+      expect(result).toEqual({
+        caught:action==='failed-reset',
+        before:{src:null,loads:1},
+        after:{src:null,loads:action==='failed-reset'?2:1,connected:false}
+      });
+    }finally{
+      await page.evaluate(()=>{
+        const {view,player,root}=window.previewResetOwnership;
+        try{view.destroy()}finally{try{player.destroy()}finally{root.remove()}}
+      });
+    }
+  });
+}

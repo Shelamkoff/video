@@ -781,10 +781,11 @@ export function mountVideoView(root, player, options) {
       previewSource = source;
       // Metadata alone must not start a resource-selection cycle for an
       // unused preview. Reset only a video source we actually assigned.
-      if (loadedPreviewSource !== null) {
-        loadedPreviewSource = null;
+      if (loadedPreviewSource !== null || previewVideo.hasAttribute('src')) {
         previewVideo.removeAttribute('src');
         previewVideo.load();
+        // Keep ownership if reset throws so destruction can still release it.
+        loadedPreviewSource = null;
       }
     }
     if (automatic && !stopChapters) {
@@ -889,8 +890,10 @@ export function mountVideoView(root, player, options) {
       cleanup(resetGesture);
       cleanup(hidePreview);
       cleanup(()=>previewImg.removeAttribute('src'));
-      cleanup(()=>previewVideo.removeAttribute('src'));
-      cleanup(()=>previewVideo.load());
+      if (loadedPreviewSource !== null || previewVideo.hasAttribute('src')) {
+        cleanup(()=>previewVideo.removeAttribute('src'));
+        cleanup(()=>previewVideo.load());
+      }
       cleanup(()=>layer.remove());
       cleanup(()=>{video.controls = originalControls});
       if (!originalClass) cleanup(()=>root.classList.remove('vp-player'));
