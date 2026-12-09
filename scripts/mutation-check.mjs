@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["preparation admission rechecks source ownership after descriptor resolution","src/session.js","    const source=resolveVideoSource(input,{baseURL});\n    requirePreparationAdmission();","    const source=resolveVideoSource(input,{baseURL});","test/preparation-admission-ownership.test.js"],
   ["error delivery rechecks subscription ownership after normalization","src/index.js","          args=[normalize(args[0])];\n          if(!active||destroyed)return;","          args=[normalize(args[0])];","test/error-subscription-ownership.test.js"],
   ["source descriptor destruction blocks capability discovery","src/index.js","      const request=normalizeVideoSource(source);\n      assertActive();","      const request=normalizeVideoSource(source);","test/command-admission-ownership.test.js"],
   ["dynamic source capability discovery rechecks destruction","src/index.js","      // Descriptor and dynamic capability access may reenter the controller.\n      assertActive();","      // Descriptor and dynamic capability access may reenter the controller.","test/command-admission-ownership.test.js"],

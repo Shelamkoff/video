@@ -61,12 +61,16 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
       typeof session.player.subscribe!=='function'||typeof session.player.getState!=='function'||
       (prepared&&typeof session.activate!=='function'))throw new TypeError('Invalid owned video source session');
   }
-  async function prepare(input){
+  function requirePreparationAdmission(){
     if(closed)throw aborted();
     if(poisoned)throw new Error('Video session manager requires replacement after failed disposal',{cause:poisoned});
     if(!prepareSource)throw new UnsupportedOperationError('prepare');
     if(opening||player.sourceLoading)throw new Error('Cannot prepare during source switching');
+  }
+  async function prepare(input){
+    requirePreparationAdmission();
     const source=resolveVideoSource(input,{baseURL});
+    requirePreparationAdmission();
     if(active&&sameSource(active.session.source,source))return false;
     if(preparation)throw new Error('A source preparation is already reserved');
     const controller=new AbortController();
