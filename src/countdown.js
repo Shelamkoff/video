@@ -21,12 +21,12 @@ export function createNextItemCountdown({
     }
   }
   function idle(){return {phase:disposed?'disposed':'idle',sourceRevision:null,next:null,remainingSeconds:0}}
-  function finish(decision,result,error){
+  function finish(decision,result,failed=false){
     if(active!==decision)return false;
     active=null;
     clearTimeout(decision.timer);
     decision.signal.removeEventListener('abort',decision.abort);
-    if(error!==undefined)decision.reject(error);else decision.resolve(result);
+    if(failed)decision.reject(result);else decision.resolve(result);
     publish(idle());
     return true;
   }
@@ -47,7 +47,7 @@ export function createNextItemCountdown({
       if(state.phase!=='waiting'||state.remainingSeconds!==seconds)publish({
         phase:'waiting',sourceRevision:decision.sourceRevision,next:decision.next,remainingSeconds:seconds
       });
-    }catch(error){finish(decision,false,error)}
+    }catch(error){finish(decision,error,true)}
   }
   return Object.freeze({
     getState:()=>state,
@@ -82,7 +82,7 @@ export function createNextItemCountdown({
           if(!Number.isFinite(started)||!Number.isFinite(deadline))throw new RangeError('Countdown clock must be finite');
           decision.previous=started;decision.deadline=deadline;
           tick(decision);
-        }catch(error){finish(decision,false,error)}
+        }catch(error){finish(decision,error,true)}
       });
     },
     cancel(){return active?finish(active,false):false},
