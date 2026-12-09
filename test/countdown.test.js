@@ -107,12 +107,18 @@ test('clock initialization owns the decision before invoking application code',a
     return 0;
   }});
   const waiting=countdown.wait(context().value);
-  await assert.rejects(nested,/already pending/);
-  assert.equal(countdown.getState().phase,'waiting');
-  assert.equal(reads,2);
-  assert.equal(countdown.advance(),true);
-  assert.equal(await waiting,true);
-  countdown.destroy();
+  try{
+    // Observe rejection before awaiting a possibly abandoned nested decision.
+    // The test must also terminate when the admission guard is absent.
+    let outcome;
+    nested.then(value=>{outcome=value},error=>{outcome=error});
+    await Promise.resolve();
+    assert.match(outcome?.message??'',/already pending/);
+    assert.equal(countdown.getState().phase,'waiting');
+    assert.equal(reads,2);
+    assert.equal(countdown.advance(),true);
+    assert.equal(await waiting,true);
+  }finally{countdown.destroy()}
 });
 
 test('settling from the clock during initialization or a tick cannot revive a countdown',async t=>{
@@ -132,19 +138,25 @@ test('settling from the clock during initialization or a tick cannot revive a co
       }});
       countdown.subscribe(value=>states.push(value.phase));
       const waiting=countdown.wait(r.value);
-      if(phase==='timer'){
-        assert.equal(countdown.getState().phase,'waiting');
-        t.mock.timers.tick(500);
-      }
-      assert.equal(await waiting,action==='advance',phase+': '+action);
-      assert.equal(countdown.getState().phase,action==='destroy'?'disposed':'idle');
-      assert.equal(countdown.getState().next,null);
-      assert.equal(countdown.getState().remainingSeconds,0);
-      assert.deepEqual(states,phase==='timer'?['waiting',action==='destroy'?'disposed':'idle']:[action==='destroy'?'disposed':'idle']);
-      const before=reads;
-      t.mock.timers.tick(5000);
-      assert.equal(reads,before);
-      countdown.destroy();
+      try{
+        if(phase==='timer'){
+          assert.equal(countdown.getState().phase,'waiting');
+          t.mock.timers.tick(500);
+        }
+        // A leaked decision must fail the visible-state contract immediately,
+        // rather than leave the test waiting for a promise that cannot settle.
+        assert.equal(countdown.getState().phase,action==='destroy'?'disposed':'idle',phase+': '+action);
+        assert.equal(countdown.getState().next,null);
+        assert.equal(countdown.getState().remainingSeconds,0);
+        let outcome;
+        waiting.then(value=>{outcome=value},error=>{outcome=error});
+        for(let i=0;i<8;i++)await Promise.resolve();
+        assert.equal(outcome,action==='advance',phase+': '+action);
+        assert.deepEqual(states,phase==='timer'?['waiting',action==='destroy'?'disposed':'idle']:[action==='destroy'?'disposed':'idle']);
+        const before=reads;
+        t.mock.timers.tick(5000);
+        assert.equal(reads,before);
+      }finally{countdown.destroy()}
     }
   }
 });
