@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["auto-advance isolates rejected error callbacks","src/plugins/auto-advance.js","            if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});","","test/auto-advance-observer-errors.test.js"],
   ["playlist forwards rejected subscriber promises","src/playlist.js","        if (result && typeof result.then === 'function') Promise.resolve(result).catch(report);","","test/playlist-observer-errors.test.js"],
   ["playlist isolates rejected listener error callbacks","src/playlist.js","      if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});","","test/playlist-observer-errors.test.js"],
   ["analytics forwards rejected async snapshot promises","src/plugins/analytics.js","      if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);","","test/analytics-observer-errors.test.js"],

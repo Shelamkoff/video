@@ -18,7 +18,10 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
       let sourceRevision = player.sourceRevision;
       const report = error => {
         if (active) {
-          try { onError(error); } catch { /* Error observers do not own playback. */ }
+          try {
+            const result = onError(error);
+            if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
+          } catch { /* Error observers do not own playback. */ }
         }
       };
       onCleanup(() => { active = false; readToken = null; dirty = false; lifetime.abort(); });
