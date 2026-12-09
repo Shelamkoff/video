@@ -10,6 +10,7 @@ on:
       - 'browser/native-chapter-baseline.*'
       - 'playwright.config.mjs'
       - 'scripts/browser-fixture.mjs'
+      - 'scripts/browser-server.mjs'
 permissions:
   contents: read
 jobs:

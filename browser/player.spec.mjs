@@ -284,26 +284,56 @@ test('native concurrent HTTP video and WebVTT expose positive duration without t
   }
 });
 
-test('native WebVTT chapter track loads automatically and explicit metadata overrides it',async({page})=>{
-  await page.evaluate(async()=>{
-    const {createVideoPlayer}=await import('/src/index.js');
-    const {createNativeProvider}=await import('/src/native.js');
-    const {mountVideoView}=await import('/src/view.js');
-    const root=document.createElement('div'),video=document.createElement('video');root.id='native-chapters-test';
-    const track=document.createElement('track'),observations=[];
-    const record=event=>observations.push({event:event.type,duration:String(video.duration),readyState:video.readyState,
-      networkState:video.networkState,trackReady:track.readyState});
-    for(const name of ['loadstart','emptied','durationchange','loadedmetadata','loadeddata','canplay','error','suspend'])video.addEventListener(name,record);
-    for(const name of ['load','error'])track.addEventListener(name,record);
-    video.src=document.querySelector('#media').src;
-    track.kind='chapters';track.srclang='en';track.src='/.test-media/native-chapters.vtt';
-    video.append(track);root.append(video);document.querySelector('.demo').append(root);
-    const player=createVideoPlayer(createNativeProvider(video));
-    const view=mountVideoView(root,player,{video,chapterLanguage:'en'});
-    window.nativeChapterTest={view,player,track,video,root,observations};
-  });
-  const root=page.locator('#native-chapters-test');
+function observeChapterNetwork(page){
+  const events=[],ids=new WeakMap();
+  let nextId=0;
+  const relevant=request=>/^\/(?:test-media\/(?:sintel|bunny)\/trailer\.mp4|\.test-media\/native-chapters\.vtt)$/.test(new URL(request.url()).pathname);
+  function record(request,details){
+    if(!relevant(request))return;
+    if(!ids.has(request))ids.set(request,++nextId);
+    events.push({id:ids.get(request),url:request.url(),...details});
+  }
+  const onRequest=request=>record(request,{event:'request',method:request.method(),range:request.headers()['range']??null});
+  const onResponse=response=>{
+    const headers=response.headers();
+    record(response.request(),{event:'response',status:response.status(),contentRange:headers['content-range']??null,contentLength:headers['content-length']??null});
+  };
+  const onFinished=request=>record(request,{event:'finished',timing:request.timing()});
+  const onFailed=request=>record(request,{event:'failed',error:request.failure()?.errorText??null});
+  page.on('request',onRequest);page.on('response',onResponse);
+  page.on('requestfinished',onFinished);page.on('requestfailed',onFailed);
+  return {events,stop(){
+    page.off('request',onRequest);page.off('response',onResponse);
+    page.off('requestfinished',onFinished);page.off('requestfailed',onFailed);
+  }};
+}
+
+for(const distinctURL of [false,true])test('native WebVTT chapter track loads automatically and explicit metadata overrides it'+(distinctURL?' with a distinct URL serving identical media bytes':''),async({page})=>{
+  const network=observeChapterNetwork(page);
   try{
+    await page.evaluate(async distinctURL=>{
+      const {createVideoPlayer}=await import('/src/index.js');
+      const {createNativeProvider}=await import('/src/native.js');
+      const {mountVideoView}=await import('/src/view.js');
+      const root=document.createElement('div'),video=document.createElement('video');root.id='native-chapters-test';
+      const track=document.createElement('track'),observations=[];
+      const record=event=>observations.push({event:event.type,duration:String(video.duration),readyState:video.readyState,
+        networkState:video.networkState,trackReady:track.readyState});
+      for(const name of ['loadstart','emptied','durationchange','loadedmetadata','loadeddata','canplay','error','suspend'])video.addEventListener(name,record);
+      for(const name of ['load','error'])track.addEventListener(name,record);
+      const source=document.querySelector('#media').src;
+      // The test HTTP server resolves the pathname, so a distinct query
+      // identifies the same fixture bytes without sharing the exact URL.
+      const distinct=new URL(source);
+      distinct.searchParams.set('chapter-comparison','distinct');
+      video.src=distinctURL?distinct.href:source;
+      track.kind='chapters';track.srclang='en';track.src='/.test-media/native-chapters.vtt';
+      video.append(track);root.append(video);document.querySelector('.demo').append(root);
+      const player=createVideoPlayer(createNativeProvider(video));
+      const view=mountVideoView(root,player,{video,chapterLanguage:'en'});
+      window.nativeChapterTest={view,player,track,video,root,observations};
+    },distinctURL);
+    const root=page.locator('#native-chapters-test');
     // Keep the actual HTTP media and native WebVTT fetch separate from
     // assertions about the library's chapter rendering.
     await expect.poll(()=>page.evaluate(()=>window.nativeChapterTest.video.duration),{timeout:15000}).toBeGreaterThan(6);
@@ -327,11 +357,18 @@ test('native WebVTT chapter track loads automatically and explicit metadata over
         cues:Array.from(track.track.cues??[],cue=>({start:cue.startTime,end:cue.endTime,text:cue.text})),
         markers:root.querySelectorAll('.vp-markers span').length,seekDisabled:root.querySelector('[data-vp=seek]')?.disabled??null};
     }).catch(()=>null);
-    console.log('Native chapter evidence',JSON.stringify(evidence));throw error;
+    console.log('Native chapter evidence',JSON.stringify(evidence));
+    console.log('Native chapter HTTP evidence',JSON.stringify({distinctURL,events:network.events}));
+    throw error;
   }finally{
+    network.stop();
     await page.evaluate(()=>{
-      const {view,player,video,root}=window.nativeChapterTest;
-      view.destroy();player.destroy();video.pause();video.removeAttribute('src');video.load();root.remove();
+      const fixture=window.nativeChapterTest;
+      if(!fixture)return;
+      const {view,player,video,root}=fixture;
+      try{view.destroy()}finally{
+        try{player.destroy()}finally{video.pause();video.removeAttribute('src');video.load();root.remove()}
+      }
     });
   }
 });
