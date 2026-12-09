@@ -344,12 +344,19 @@ function createDaiFactory(api,transport,{
       const {loadSource:_load,seek:_seek,goLive:_live,setPlaybackRate:_rate,
         requestPictureInPicture:_pip,exitPictureInPicture:_exitPip,requestFullscreen:_fullscreen,exitFullscreen:_exitFullscreen,
         ...controls}=native;
-      function requireUsable(){if(closed||failed)throw new ImaDaiStreamError('DAI stream is not available')}
+      function requireOpen(){if(closed)throw new ImaDaiStreamError('DAI stream is not available')}
+      function requireUsable(){requireOpen();if(failed)throw new ImaDaiStreamError('DAI stream is not available')}
       function requireContent(){requireUsable();if(adBreak||adPeriod)throw new ImaDaiStreamError('DAI ad period owns playback settings')}
       const provider={
         ...controls,
         ...(seekPolicy?{seek:time=>seekPolicy.request(time)}:{}),
         play(){requireUsable();return controls.play()},
+        // Allow pause and local audio adjustments on a failed but still
+        // owned session. Once disposal starts these commands belong to
+        // neither the old transport nor any replacement media owner.
+        pause(){requireOpen();return controls.pause()},
+        setVolume(value){requireOpen();return controls.setVolume(value)},
+        setMuted(value){requireOpen();return controls.setMuted(value)},
         subscribe(listener){
           if(closed)throw new ImaDaiStreamError('DAI stream is not available');
           if(typeof listener!=='function')throw new TypeError('Expected a state listener');

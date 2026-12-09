@@ -1207,6 +1207,9 @@ const mutants=[
   ["DAI factory disposes owned transport subscriptions","src/ads/dai.js","        for(const remove of [...stateRemovers])cleanup(remove);\n","","test/dai.test.js"],
   ["DAI independent direct state subscription identity","src/ads/dai.js","const notify=()=>{if(active&&!closed)listener()};","const notify=listener;","test/dai.test.js"],
   ["DAI independent direct error subscription identity","src/ads/dai.js","const notify=error=>listener(error);","const notify=listener;","test/dai.test.js"],
+  ["DAI refuses stale direct pause commands","src/ads/dai.js","pause(){requireOpen();return controls.pause()}","pause(){return controls.pause()}","test/dai.test.js"],
+  ["DAI refuses stale direct volume commands","src/ads/dai.js","setVolume(value){requireOpen();return controls.setVolume(value)}","setVolume(value){return controls.setVolume(value)}","test/dai.test.js"],
+  ["DAI refuses stale direct mute commands","src/ads/dai.js","setMuted(value){requireOpen();return controls.setMuted(value)}","setMuted(value){return controls.setMuted(value)}","test/dai.test.js"],
   [
     "DAI cleanup resets SDK polling",
     "src/ads/dai.js",

@@ -799,3 +799,38 @@ test('direct DAI disposal attempts remaining observer cleanup after a failed tra
   assert.equal(notices,0);
   await assert.rejects(f.factory({source:f.source,video:f.video,signal:f.controller.signal}),/already owns/);
 });
+
+
+test('a disposed direct DAI provider cannot mutate media adopted by a replacement session',async()=>{
+  for(const dash of [false,true]){
+    const f=fixture({dash,syncLoad:true,syncManifest:true});
+    const context={source:f.source,video:f.video,signal:f.controller.signal};
+    const old=await f.factory(context);
+    const closing=old.dispose();
+    // Reject even during an asynchronous transport teardown.
+    for(const action of [()=>old.provider.pause(),()=>old.provider.setVolume(.1),()=>old.provider.setMuted(true)]){
+      assert.throws(action,ImaDaiStreamError);
+    }
+    await closing;
+    const next=await f.factory(context);
+    try{
+      next.provider.setVolume(.7);next.provider.setMuted(false);
+      await next.provider.play();
+      const before=f.calls.slice();
+      for(const action of [()=>old.provider.play(),()=>old.provider.pause(),()=>old.provider.setVolume(.1),()=>old.provider.setMuted(true)]){
+        assert.throws(action,ImaDaiStreamError);
+      }
+      assert.equal(f.video.paused,false);
+      assert.equal(f.video.volume,.7);
+      assert.equal(f.video.muted,false);
+      assert.deepEqual(f.calls,before);
+      // A failure is not disposal: local audio and pause remain available
+      // while this replacement session still owns the dedicated element.
+      f.manager().emit('ERROR',{errorMessage:'stream failed'});
+      next.provider.setVolume(.4);next.provider.setMuted(true);
+      next.provider.pause();
+      assert.equal(f.video.volume,.4);assert.equal(f.video.muted,true);assert.equal(f.video.paused,true);
+      assert.throws(()=>next.provider.play(),ImaDaiStreamError);
+    }finally{await next.dispose()}
+  }
+});
