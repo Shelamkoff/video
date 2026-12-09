@@ -1123,8 +1123,8 @@ const mutants=[
   [
     "DAI snapback earliest unplayed cue",
     "src/ads/dai-seek.js",
-    "if(!value.played)return {target,point:value,started:false,ended:false};",
-    "if(false)return {target,point:value,started:false,ended:false};",
+    "if(!value.played)return {target,point:value,breakActive:false,started:false,ended:false};",
+    "if(false)return {target,point:value,breakActive:false,started:false,ended:false};",
     "test/dai-seek.test.js"
   ],
   [
@@ -1144,8 +1144,8 @@ const mutants=[
   [
     "DAI snapback preserves ad ownership",
     "src/ads/dai-seek.js",
-    "!operation?.ended||isAd()||isSeeking()",
-    "!operation?.ended||isSeeking()",
+    "!operation.ended||isAd()||isSeeking()",
+    "!operation.ended||isSeeking()",
     "test/dai-seek.test.js"
   ],
   [

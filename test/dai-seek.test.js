@@ -120,3 +120,24 @@ test('an SDK boundary that returns the previous point only after its end is supp
   p.request(40);assert.deepEqual(f.calls,[20]);f.begin(1);f.end(1);
   assert.deepEqual(f.calls,[20,40]);
 });
+
+
+test('SDK start may precede the cue boundary; only an observation within that active break arms snapback',()=>{
+  const f=fixture(),p=f.policy;f.update();p.request(40);
+  f.position(19.99);f.ad(true);p.breakStarted();
+  f.position(20.01);p.advance();assert.deepEqual(f.calls,[20]);
+  f.end(1);assert.deepEqual(f.calls,[20,40]);assert.equal(p.getState().pending,false);
+  const wrong=fixture(),other=wrong.policy;wrong.update();other.request(40);
+  wrong.position(10);wrong.ad(true);other.breakStarted();
+  wrong.ad(false);other.breakEnded();
+  wrong.position(20.01);other.advance();
+  wrong.points()[1].played=true;wrong.position(25);other.advance();
+  assert.deepEqual(wrong.calls,[20]);assert.equal(other.getState().pending,true);
+});
+
+test('loss of confirmed VOD metadata cancels pending continuation before ad completion',()=>{
+  const f=fixture(),p=f.policy;f.update();p.request(40);
+  f.vod(false);p.advance();assert.equal(p.getState().pending,false);
+  f.vod(true);f.begin(1);f.end(1);
+  assert.deepEqual(f.calls,[20]);
+});

@@ -66,7 +66,7 @@ export function createDaiSeekPolicy({
     for(const point of points){
       if(point.start>=target)break;
       const value=fresh(point);
-      if(!value.played)return {target,point:value,started:false,ended:false};
+      if(!value.played)return {target,point:value,breakActive:false,started:false,ended:false};
     }
     return null;
   }
@@ -94,21 +94,30 @@ export function createDaiSeekPolicy({
     if(!pending)return false;
     pending=null;notify();return true;
   }
+  function observeBreakPosition(operation){
+    if(!operation.breakActive||operation.ended||!isAd())return;
+    const position=getPosition();
+    // An SDK start event may slightly precede the media clock boundary.
+    // Require actual position in the selected cue while the SDK break
+    // remains active, not a tolerance or an unrelated completion event.
+    if(time(position)&&position>=operation.point.start&&position<operation.point.end)operation.started=true;
+  }
   function breakStarted(){
     const operation=pending;
     if(!operation)return;
-    const position=getPosition();
-    // Require a start observation for the selected cue, not any unrelated
-    // later AD_BREAK_ENDED. A seek landing at the start is permissible.
-    if(time(position)&&position>=operation.point.start&&position<operation.point.end)operation.started=true;
+    operation.breakActive=true;
+    observeBreakPosition(operation);
   }
   function breakEnded(){
+    if(pending)pending.breakActive=false;
     if(pending?.started)pending.ended=true;
   }
   function advance(){
     const operation=pending;
-    if(closed||writing||!operation?.ended||isAd()||isSeeking())return;
+    if(closed||writing||!operation)return;
     if(!ready()){cancel();return}
+    observeBreakPosition(operation);
+    if(!operation.ended||isAd()||isSeeking())return;
     const position=getPosition();
     if(!time(position)||position<operation.point.end)return;
     try{
