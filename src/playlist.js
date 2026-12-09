@@ -159,8 +159,10 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
       // An accepted load cannot be rolled back, but its follow-up play can
       // still be suppressed by cancellation.
       if(job.signal?.aborted)return snapshot();
-      if (job.play && (job.guardSourceRevision === undefined ||
-        (!player.sourceLoading && currentSourceRevision === player.sourceRevision))) await player.play();
+      // Playback belongs to the accepted selection, even for an
+      // unconditional manual navigation request. A commit observer may
+      // already have replaced the source before this follow-up command.
+      if (job.play && !player.sourceLoading && currentSourceRevision === player.sourceRevision) await player.play();
       if (destroyed) throw new PlaylistDestroyedError();
       return snapshot();
     } finally {
