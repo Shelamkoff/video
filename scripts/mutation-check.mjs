@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["preload rejects obsolete mapping failures before consuming the current attempt","src/plugins/preload.js","              if(coordinates!==undefined&&resolveContentCoordinates(player,coordinates)!==mapping)return;","              if(false)return;","test/preload-observation-errors.test.js"],
   ["native position preserves its finite sample","src/native.js","currentTime:Number.isFinite(currentTime)?currentTime:null,","currentTime:Number.isFinite(currentTime)?video.currentTime:null,","test/native-state-snapshots.test.js"],
   ["native duration preserves its validated sample","src/native.js","duration:Number.isNaN(duration)?null:duration,","duration:Number.isNaN(duration)?null:video.duration,","test/native-state-snapshots.test.js"],
   ["native live classification uses the observed duration","src/native.js","live:duration===Infinity?true:Number.isFinite(duration)&&duration>0?false:null,","live:video.duration===Infinity?true:Number.isFinite(video.duration)&&video.duration>0?false:null,","test/native-state-snapshots.test.js"],

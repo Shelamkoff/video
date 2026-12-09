@@ -137,7 +137,20 @@ export function createPlaylistPreload(manager,playlist,{
           }finally{
             if(job===operation){job=null;if(active)refresh()}
           }
-        }catch(error){if(active&&readToken===token){attemptedRevision=token.revision;phase='failed';report(error)}}
+        }catch(error){
+          // A failed observation is owned by its selection and coordinate
+          // mapping, just like a successful one. Never consume a new
+          // mapping's attempt budget because an obsolete read rejected.
+          if(canAdmit()&&same()){
+            let failure=error;
+            try{
+              if(coordinates!==undefined&&resolveContentCoordinates(player,coordinates)!==mapping)return;
+            }catch(mappingError){failure=mappingError}
+            if(canAdmit()&&same()){
+              attemptedRevision=token.revision;phase='failed';report(failure);
+            }
+          }
+        }
         finally{if(readToken===token){readToken=null;if(dirty&&active)refresh()}}
       })();
     }catch(error){report(error)}
