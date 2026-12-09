@@ -1086,6 +1086,9 @@ const mutants=[
   ],
   ["VMAP repeats use exact clock milliseconds before conversion","src/ads/vmap.js","const next=Number.isSafeInteger(combined)?combined/1000:time+n*repeatAfter;","const next=time+n*repeatAfter;","test/vmap.test.js"],
   ["VMAP rejects repeated offsets that coincide with the previous occurrence","src/ads/vmap.js","if(next<=previous)fail('Unrepresentable repeated VMAP offset');","if(next<=time)fail('Unrepresentable repeated VMAP offset');","test/vmap.test.js"],
+  ["VMAP stops after cancelled plan resolution","src/ads/vmap.js","    const plan=getPlan(context);\n    if(context.signal.aborted)throw context.signal.reason;","    const plan=getPlan(context);","test/vmap.test.js"],
+  ["VMAP stops after cancelled break resolution","src/ads/vmap.js","    if(context.signal.aborted)throw context.signal.reason;\n    if(!entry||entry.position!==context.break.position)","    if(!entry||entry.position!==context.break.position)","test/vmap.test.js"],
+  ["VMAP rejects a request prepared after cancellation","src/ads/vmap.js","    const request=await createRequest(context,entry);\n    if(context.signal.aborted)throw context.signal.reason;","    const request=await createRequest(context,entry);","test/vmap.test.js"],
   [
     "VMAP requires namespace",
     "src/ads/vmap.js",

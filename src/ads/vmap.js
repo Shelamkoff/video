@@ -197,7 +197,11 @@ export function createVmapImaRequestFactory({getPlan,createRequest}={}){
   return async context=>{
     if(context.signal.aborted)throw context.signal.reason;
     const plan=getPlan(context);
+    if(context.signal.aborted)throw context.signal.reason;
     const entry=plan?.getBreak(context.break.id);
+    // Resolving a plan and its break may execute application code. Do not
+    // allocate an IMA request, or return no-fill, after it cancels playback.
+    if(context.signal.aborted)throw context.signal.reason;
     if(!entry||entry.position!==context.break.position)throw new VmapFormatError('Ad break does not belong to the current VMAP plan');
     if(plan.extensions.length||entry.extensions.length||entry.tracking.length)unsupported('VMAP extensions/tracking require a host-aware provider');
     const source=entry.source;

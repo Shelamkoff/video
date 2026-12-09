@@ -147,3 +147,46 @@ test('repeating schedules reject a later unrepresentable occurrence instead of d
   // the public seconds representation cannot distinguish all increments.
   assert.throws(()=>compile([ad('2501999792:58:59.000',[],{repeatAfter:'00:00:00.001'})],{duration:9007199254740,maxBreaks:20}),VmapFormatError);
 });
+
+
+test('VMAP request mapping stops after cancellation in the plan or break resolver',async()=>{
+  for(const withSource of [false,true]){
+    const plan=compile([ad('start',withSource?[tag()]:[])]);
+    const entry=plan.breaks[0];
+    for(const phase of ['plan','break']){
+      const controller=new AbortController(),reason=Error('cancelled '+phase);
+      let breakReads=0,requests=0;
+      const wrapped={...plan,getBreak(id){
+        breakReads++;
+        if(phase==='break')controller.abort(reason);
+        return plan.getBreak(id);
+      }};
+      const create=createVmapImaRequestFactory({
+        getPlan(){
+          if(phase==='plan')controller.abort(reason);
+          return wrapped;
+        },
+        createRequest(){requests++;return {}}
+      });
+      await assert.rejects(create(context(entry,controller.signal)),error=>error===reason);
+      assert.equal(breakReads,phase==='plan'?0:1);
+      assert.equal(requests,0);
+    }
+  }
+});
+
+test('VMAP does not populate a request that resolves after cancellation',async()=>{
+  const plan=compile([ad('start')]),controller=new AbortController();
+  const reason=Error('cancelled request preparation');
+  let finish,created=false;
+  const deferred=new Promise(resolve=>{finish=resolve});
+  const create=createVmapImaRequestFactory({getPlan:()=>plan,createRequest(){created=true;return deferred}});
+  const pending=create(context(plan.breaks[0],controller.signal));
+  const rejected=assert.rejects(pending,error=>error===reason);
+  assert.equal(created,true);
+  controller.abort(reason);
+  const request={linearAdSlotWidth:640};
+  finish(request);
+  await rejected;
+  assert.deepEqual(request,{linearAdSlotWidth:640});
+});
