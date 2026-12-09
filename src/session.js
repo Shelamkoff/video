@@ -306,15 +306,21 @@ export function createBrowserSessionOpener(container,{
       remove?.();
     }
     function checkPrepared(){
+      if(session?.player.destroyed)throw new PreparedVideoSourceUnavailableError('Prepared player has been destroyed');
       if(preparedFailure)throw new PreparedVideoSourceUnavailableError('Prepared source reported a fatal playback error',{cause:preparedFailure});
       if(video?.error)throw new PreparedVideoSourceUnavailableError('Prepared media element reported an error',{cause:video.error});
       if(video?.paused===false)throw new PreparedVideoSourceUnavailableError('Prepared media unexpectedly started playing');
     }
-    async function release(){
+    async function release(disposal=session?.destroy()){
+      // A refused controller close is not permission to detach its surface.
+      if(session&&!session.player.destroyed){
+        await disposal;
+        throw new Error('Browser session controller is still active');
+      }
       const failures=[];
       try{detachPreparedErrors()}catch(error){failures.push(error)}
       if(video){try{video.pause()}catch(error){failures.push(error)}}
-      try{await session?.destroy()}catch(error){failures.push(error)}
+      try{await disposal}catch(error){failures.push(error)}
       if(video){
         for(const clear of [()=>{video.srcObject=null},()=>video.removeAttribute('src'),()=>video.load()]){
           try{clear()}catch(error){failures.push(error)}
@@ -358,8 +364,17 @@ export function createBrowserSessionOpener(container,{
         destroy(){
           if(!closing){
             let resolve,reject;
-            closing=new Promise((a,b)=>{resolve=a;reject=b});
-            void release().then(resolve,reject);
+            const attempt=new Promise((a,b)=>{resolve=a;reject=b});
+            closing=attempt;
+            // Publish the wrapper close before the inner player can reenter
+            // via plugin cleanup, but only touch DOM after accepted destruction.
+            const disposal=session.destroy();
+            if(!session.player.destroyed){
+              closing=undefined;
+              void disposal.then(resolve,reject);
+              return attempt;
+            }
+            void release(disposal).then(resolve,reject);
           }
           return closing;
         }

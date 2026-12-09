@@ -680,3 +680,70 @@ test('a host disposing the manager from a speculative failure observer prevents 
   await closing;
   assert.deepEqual(log,['close:next']);
 });
+
+test('browser close refused during plugin setup preserves the entire owned surface and can be retried',async()=>{
+  for(const prepared of [false,true]){
+    const {container,log}=fakeDom(),unrelated={};container.append(unrelated);
+    const errors=new Set();let disposals=0,commands=0,blocked;
+    const opener=createBrowserSessionOpener(container,{createFactories:()=>({
+      native:()=>({
+        provider:{getState:()=>({paused:false}),subscribe:()=>()=>{},
+          subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)},
+          play(){commands++},pause(){},loadSource(){},destroy(){log.push('destroy:player')}},
+        dispose(){disposals++}
+      })
+    })});
+    const staged=await (prepared?opener.prepare:opener)(source('native','a'),new AbortController().signal);
+    staged.video.src='movie.mp4';
+    if(!prepared)staged.video.paused=false;
+    const before=log.slice(),initialObserverCount=errors.size;
+    staged.player.use({id:'invalid-close',setup(){blocked=staged.destroy()}});
+    await assert.rejects(blocked,/during plugin setup/);
+    assert.equal(staged.player.destroyed,false);
+    assert.deepEqual(container.children,[unrelated,staged.surface]);
+    assert.deepEqual(staged.surface.children,[staged.video]);
+    assert.equal(staged.video.src,'movie.mp4');
+    assert.equal(staged.video.paused,prepared);
+    assert.equal(staged.surface.hidden,prepared);
+    assert.equal(staged.surface.inert,prepared);
+    assert.equal(errors.size,initialObserverCount);
+    assert.equal(disposals,0);
+    assert.deepEqual(log,before);
+    if(prepared)staged.activate();
+    await staged.player.play();assert.equal(commands,1);
+    let nested;
+    staged.player.use({id:'reenter-close',setup({onCleanup}){onCleanup(()=>{nested=staged.destroy()})}});
+    const closing=staged.destroy();
+    assert.notEqual(closing,blocked);assert.equal(nested,closing);
+    assert.equal(staged.player.destroyed,true);assert.equal(staged.destroy(),closing);
+    await closing;
+    assert.equal(disposals,1);assert.equal(errors.size,0);
+    assert.equal(staged.video.src,'');assert.equal(staged.video.paused,true);
+    assert.deepEqual(container.children,[unrelated]);
+  }
+});
+
+test('destroyed speculative players cannot be accepted by verification or activated later',async()=>{
+  for(const phase of ['verification','activation']){
+    const {container}=fakeDom(),log=[];
+    const opener=createBrowserSessionOpener(container,{
+      createFactories:()=>({native:()=>({
+        provider:{getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){}},
+        dispose(){log.push('dispose')}
+      })}),
+      verifyPrepared(session){if(phase==='verification')session.player.destroy()}
+    });
+    if(phase==='verification'){
+      await assert.rejects(opener.prepare(source('native','a'),new AbortController().signal),PreparedVideoSourceUnavailableError);
+    }else{
+      const prepared=await opener.prepare(source('native','a'),new AbortController().signal);
+      prepared.player.destroy();
+      assert.throws(()=>prepared.activate(),PreparedVideoSourceUnavailableError);
+      assert.equal(prepared.surface.hidden,true);
+      assert.equal(prepared.surface.inert,true);
+      await prepared.destroy();
+    }
+    assert.deepEqual(container.children,[]);
+    assert.deepEqual(log,['dispose']);
+  }
+});

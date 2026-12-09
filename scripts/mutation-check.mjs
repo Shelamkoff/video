@@ -936,6 +936,8 @@ const mutants=[
     "hls.levels?.[hls.manualLevel]",
     "test/diagnostics.test.js"
   ],
+  ["browser surface preserves refused controller close","src/session.js","            if(!session.player.destroyed){\n              closing=undefined;","            if(false){\n              closing=undefined;","test/session.test.js"],
+  ["browser preparation rejects destroyed controller","src/session.js","if(session?.player.destroyed)throw new PreparedVideoSourceUnavailableError('Prepared player has been destroyed');","if(false)throw new PreparedVideoSourceUnavailableError('Prepared player has been destroyed');","test/session.test.js"],
   [
     "session streaming preparation is opt-in",
     "src/session.js",
