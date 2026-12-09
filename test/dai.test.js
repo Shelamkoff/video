@@ -834,3 +834,47 @@ test('a disposed direct DAI provider cannot mutate media adopted by a replacemen
     }finally{await next.dispose()}
   }
 });
+
+
+// A fatal transport event during synchronous host notification is still an
+// opening failure: the factory has not returned the accepted session yet.
+for(const dash of [false,true]){
+  for(const point of ['session','state']){
+    test('DAI '+(dash?'DASH':'HLS')+' rejects fatal transport failure during '+point+' publication',async()=>{
+      const states=[],handles=[];
+      let fired=false;
+      const fail=()=>{
+        if(fired)return;
+        fired=true;
+        f.engine().fail();
+      };
+      const f=fixture({dash,syncLoad:true,syncManifest:true,factory:{
+        onSession(handle){handles.push(handle);if(point==='session')fail()},
+        onState(value){states.push(value.phase);if(point==='state'&&value.phase==='stream')fail()}
+      }});
+      let accepted;
+      try{
+        const result=await f.open().then(session=>{accepted=session;return {status:'fulfilled'}},
+          error=>({status:'rejected',error}));
+        assert.equal(result.status,'rejected');
+        assert.ok(result.error instanceof ImaDaiStreamError);
+        assert.equal(result.error,f.errors[0]);
+        assert.equal(f.errors.length,1);
+        assert.deepEqual(states,point==='session'?['failed','disposed']:['stream','failed','disposed']);
+        assert.equal(handles.length,1);
+        assert.equal(handles[0].getState().phase,'disposed');
+        assert.equal(f.manager().boundary.count(),0);
+        assert.equal(f.engine().boundary.count(),0);
+        assert.equal(f.media.count(),0);
+        assert.equal(f.calls.filter(call=>call==='reset').length,1);
+        assert.equal(f.calls.filter(call=>call==='engine-destroy').length,1);
+        assert.equal(f.video.controls,true);
+        assert.equal(f.video.autoplay,true);
+        assert.equal(f.video.playbackRate,1.5);
+        // A failed acceptance released ownership; the factory remains reusable.
+        const next=await f.open();
+        await next.destroy();
+      }finally{await accepted?.destroy()}
+    });
+  }
+}

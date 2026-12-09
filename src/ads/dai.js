@@ -106,6 +106,7 @@ function createDaiFactory(api,transport,{
     occupied=true;reservedUi.add(adUiElement);
     const removers=[],errorListeners=new Set(),stateListeners=new Set(),stateRemovers=new Set();
     let manager,engine,closed=false,settled=false,opened=false,failed=false,issued=false,requested=false;
+    let terminalError=null;
     let adBreak=false,adPeriod=false,streamId=null,progress=null,skippable=false;
     let phase='requesting',timer=null,resolveOpening,rejectOpening,seekPolicy=null,lastSeekReady=null;
     let observedMode='unknown',manifestParsed=false;
@@ -146,7 +147,7 @@ function createDaiFactory(api,transport,{
     function cancelOpening(){failed=true;finishOpening(aborted(signal))}
     function fail(error,transportError){
       if(closed||failed)return;
-      failed=true;phase='failed';progress=null;skippable=false;seekPolicy?.dispose();
+      terminalError=error;failed=true;phase='failed';progress=null;skippable=false;seekPolicy?.dispose();
       if(!opened){finishOpening(error);return}
       try{video.pause()}catch(pauseError){report(pauseError)}
       publish();
@@ -338,7 +339,11 @@ function createDaiFactory(api,transport,{
         if(!settled){issued=true;engine.attachMedia(video);checkAbort(signal);if(!settled)manager.requestStream(request)}
       }
       await opening;checkAbort(signal);
-      if(failed)throw new ImaDaiStreamError('DAI stream failed before acceptance');
+      function requireAcceptance(){
+        checkAbort(signal);
+        if(failed)throw terminalError??new ImaDaiStreamError('DAI stream failed before acceptance');
+      }
+      requireAcceptance();
       opened=true;if(phase==='requesting')phase='stream';
       const native=dash?createShakaProvider(video,engine,{fullscreenTarget}):createHlsProvider(video,engine,{fullscreenTarget});
       const {loadSource:_load,seek:_seek,goLive:_live,setPlaybackRate:_rate,
@@ -414,7 +419,11 @@ function createDaiFactory(api,transport,{
           insideCue(observed.cuePoints,raw.currentTime)||insideCue(observed.cuePoints,position))return null;
         return observed.cuePoints;
       });
-      call(onSession,handle,source);publish();checkAbort(signal);
+      requireAcceptance();
+      call(onSession,handle,source);
+      requireAcceptance();
+      publish();
+      requireAcceptance();
       return {provider,initialSourceAccepted:true,dispose};
     }catch(error){
       try{await dispose()}catch(cleanup){throw new VideoSessionCleanupError([error,cleanup],'DAI initialization and cleanup failed')}

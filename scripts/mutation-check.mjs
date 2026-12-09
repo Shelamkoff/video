@@ -1225,6 +1225,8 @@ const mutants=[
     "void sample;",
     "test/dai.test.js"
   ],
+  ["DAI refuses fatal session observer failures","src/ads/dai.js","      call(onSession,handle,source);\n      requireAcceptance();","      call(onSession,handle,source);","test/dai.test.js"],
+  ["DAI refuses fatal initial state observer failures","src/ads/dai.js","      publish();\n      requireAcceptance();\n      return {provider,initialSourceAccepted:true,dispose};","      publish();\n      return {provider,initialSourceAccepted:true,dispose};","test/dai.test.js"],
   ["DAI shares terminal disposal including reentrant callers","src/ads/dai.js","if(disposal)return disposal;","if(disposal)return Promise.resolve();","test/dai.test.js"],
   ["DAI factory disposes owned transport subscriptions","src/ads/dai.js","        for(const remove of [...stateRemovers])cleanup(remove);\n","","test/dai.test.js"],
   ["DAI independent direct state subscription identity","src/ads/dai.js","const notify=()=>{if(active&&!closed)listener()};","const notify=listener;","test/dai.test.js"],
