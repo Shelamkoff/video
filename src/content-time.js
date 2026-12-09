@@ -21,6 +21,8 @@ export async function planContentSeek(player,coordinates,seconds,valid,accept,al
   if(!valid())return null;
   const state=projectContentState(raw,coordinates);
   if(!state||!accept(state))return null;
+  // Projection can synchronously revoke ownership before seek authorization.
+  if(coordinates!==undefined&&!valid())return null;
   const target=coordinates===undefined?seconds:coordinates?.resolveSeek(seconds,raw)??null;
   if(!valid()||target===null)return null;
   if(!Number.isFinite(target)||target<0||!Number.isFinite(raw.duration)||target>raw.duration||(!allowEnd&&target===raw.duration))return null;
