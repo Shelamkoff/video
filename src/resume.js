@@ -45,21 +45,25 @@ export function createVideoResume(player, {
 
   async function save() {
     if (!current()) return null;
-    const mapping=capture();if(mapping===null)return null;
-    const sequence=++observationSequence;
-    const state=projectContentState(await player.getState(),mapping);
+    const mapping=capture();if(mapping===null||!current())return null;
+    const sequence=++observationSequence,raw=await player.getState();
+    if(mapping!==undefined&&(!validMapping(mapping)||sequence<=lastWrite))return null;
+    const state=projectContentState(raw,mapping);
     return persist(state,sequence,mapping);
   }
 
   async function restore() {
     if (!current()) return null;
-    const mapping=capture();if(mapping===null)return null;
+    const mapping=capture();if(mapping===null||!current())return null;
     const ticket=++restoreSequence,write=lastWrite;
     const restorable=()=>validMapping(mapping)&&ticket===restoreSequence&&write===lastWrite;
     const raw=storage.getItem(storageKey);
     if (typeof raw !== 'string' || !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(raw)) return null;
     const time=Number(raw);
-    const state=projectContentState(await player.getState(),mapping);
+    if(mapping!==undefined&&!restorable())return null;
+    const observed=await player.getState();
+    if(mapping!==undefined&&!restorable())return null;
+    const state=projectContentState(observed,mapping);
     if (!restorable() || !validDuration(state) || !validPosition(time,state.duration)) return null;
     if(mapping!==undefined){
       if(state.paused!==true||state.ended===true)return null;
