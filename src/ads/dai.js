@@ -281,8 +281,11 @@ function createDaiFactory(api,transport,{
       for(const name of subscribedNames)listen(manager,types[name],guard(event=>{
         if(name==='LOADED'){
           if(requested||settled)return;
-          const data=event.getStreamData(),url=streamUrl(data,transport.format);
+          const data=event.getStreamData();
+          if(closed||failed||settled||signal?.aborted)return;
+          const url=streamUrl(data,transport.format);
           streamId=typeof data.streamId==='string'&&data.streamId?data.streamId:null;
+          if(closed||failed||settled||signal?.aborted)return;
           requested=true;
           if(dash){
             // Shaka's load promise, rather than a manifest event, is the

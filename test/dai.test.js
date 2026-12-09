@@ -878,3 +878,40 @@ for(const dash of [false,true]){
     });
   }
 }
+
+
+for(const dash of [false,true]){
+  for(const point of ['event','metadata']){
+    for(const action of ['abort','fatal']){
+      test('DAI '+(dash?'DASH':'HLS')+' refuses transport load after '+action+' during '+point+' observation',async()=>{
+        const f=fixture({dash}),reason=Error('opening cancelled during stream observation');
+        const pending=f.open();
+        const rejected=assert.rejects(pending,error=>action==='abort'?error===reason:
+          error instanceof ImaDaiStreamError&&/DAI initialization failed/.test(error.message));
+        await flush();
+        const data={url:dash?'https://example.test/stream.mpd':'https://example.test/stream.m3u8',
+          manifestFormat:dash?'dash':'hls'};
+        let reads=0,invalidated=false;
+        function invalidate(){
+          if(invalidated)return;
+          invalidated=true;
+          if(action==='abort')f.controller.abort(reason);else f.engine().fail();
+        }
+        Object.defineProperty(data,'streamId',{get(){reads++;if(point==='metadata')invalidate();return 'sample'}});
+        f.manager().boundary.emit('LOADED',{getStreamData(){if(point==='event')invalidate();return data}});
+        await rejected;
+        assert.equal(invalidated,true);
+        if(point==='event')assert.equal(reads,0);
+        assert.equal(f.calls.some(call=>Array.isArray(call)&&['load','dash-load'].includes(call[0])),false);
+        assert.equal(f.manager().boundary.count(),0);
+        assert.equal(f.engine().boundary.count(),0);
+        assert.equal(f.media.count(),0);
+        assert.equal(f.calls.filter(call=>call==='reset').length,1);
+        assert.equal(f.calls.filter(call=>call==='engine-destroy').length,1);
+        assert.equal(f.video.controls,true);
+        assert.equal(f.video.autoplay,true);
+        assert.equal(f.video.playbackRate,1.5);
+      });
+    }
+  }
+}
