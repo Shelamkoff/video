@@ -243,6 +243,47 @@ test.describe('touch gestures',()=>{
   });
 });
 
+test('native concurrent HTTP video and WebVTT expose positive duration without the library',async({page})=>{
+  // A standalone document, with no imported player, view or chapter adapter.
+  await page.goto('/browser/streaming.html');
+  await page.evaluate(()=>{
+    const first=document.querySelector('#media');
+    first.preload='auto';first.src='/test-media/sintel/trailer.mp4';
+  });
+  const primary=page.locator('#media');
+  await expect.poll(()=>primary.evaluate(video=>video.duration),{timeout:10000}).toBeGreaterThan(6);
+  await page.evaluate(()=>{
+    const first=document.querySelector('#media'),video=document.createElement('video');
+    video.id='native-concurrent-media';video.src=first.src;
+    const track=document.createElement('track');
+    track.kind='chapters';track.srclang='en';track.src='/.test-media/native-chapters.vtt';
+    video.append(track);document.body.append(video);track.track.mode='hidden';
+  });
+  const second=page.locator('#native-concurrent-media');
+  try{
+    await expect.poll(()=>second.evaluate(video=>video.duration),{timeout:15000}).toBeGreaterThan(6);
+    await expect.poll(()=>second.evaluate(video=>video.querySelector('track').readyState)).toBe(2);
+    expect(await second.evaluate(video=>Array.from(video.textTracks[0].cues??[],cue=>({start:cue.startTime,end:cue.endTime,text:cue.text})))).toEqual([
+      {start:0,end:6,text:'Opening'},{start:6,end:12,text:'Finale'}
+    ]);
+    await expect.poll(()=>primary.evaluate(video=>video.duration)).toBeGreaterThan(6);
+  }catch(error){
+    const evidence=await page.evaluate(()=>Array.from(document.querySelectorAll('video'),video=>({
+      id:video.id,duration:String(video.duration),readyState:video.readyState,networkState:video.networkState,
+      error:video.error?.code??null,trackReady:video.querySelector('track')?.readyState??null,
+      cues:Array.from(video.textTracks[0]?.cues??[],cue=>cue.text)
+    }))).catch(()=>null);
+    console.log('Concurrent native chapter baseline evidence',JSON.stringify(evidence));throw error;
+  }finally{
+    await page.evaluate(()=>{
+      for(const video of document.querySelectorAll('video')){
+        video.pause();video.removeAttribute('src');video.load();
+      }
+      document.querySelector('#native-concurrent-media')?.remove();
+    });
+  }
+});
+
 test('native WebVTT chapter track loads automatically and explicit metadata overrides it',async({page})=>{
   await page.evaluate(async()=>{
     const {createVideoPlayer}=await import('/src/index.js');

@@ -27,7 +27,7 @@ jobs:
         run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native HTTP clips expose positive metadata duration|native provider changes progressive sources repeatedly'
       - name: Repeat actual HTTP WebVTT chapter loading and rendering
         if: always()
-        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native WebVTT chapter track loads automatically'
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native concurrent HTTP video and WebVTT expose positive duration|native WebVTT chapter track loads automatically'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
