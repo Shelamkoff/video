@@ -411,3 +411,36 @@ test('raw chapter and segment reads do not touch media after a host gate destroy
     f.destroy();
   }
 });
+
+
+test('stitched coordinate projection cannot outlive a synchronous source change inside the timeline',async()=>{
+  const f=fixture(),state=await f.player.getState();
+  let replacement;
+  const timeline={...f.timeline,project(time){
+    const value=f.timeline.project(time);
+    replacement=f.player.loadSource({kind:'custom',src:'replacement'});
+    return value;
+  }};
+  const mapping=createStitchedContentCoordinates(f.player,timeline);
+  assert.equal(mapping.project(state),null);
+  await replacement;
+  f.destroy();
+});
+
+test('stitched coordinate seek stops before policy dispatch after synchronous source replacement',async()=>{
+  for(const authorize of [false,true]){
+    const f=fixture(),state=await f.player.getState();
+    let replacement,decisions=0;
+    const timeline={...f.timeline,toStreamTime(time){
+      const value=f.timeline.toStreamTime(time);
+      replacement=f.player.loadSource({kind:'custom',src:'replacement'});
+      return value;
+    }};
+    const mapping=createStitchedContentCoordinates(f.player,timeline,authorize?{authorizeSeek(){decisions++;return true}}:{});
+    assert.equal(mapping.resolveSeek(4,state),null);
+    assert.equal(decisions,0);
+    await replacement;
+    assert.deepEqual(f.calls,[]);
+    f.destroy();
+  }
+});

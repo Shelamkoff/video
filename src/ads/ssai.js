@@ -123,7 +123,11 @@ export function createStitchedAdObserver(player,timeline,{
           !Number.isFinite(value.currentTime)||value.currentTime<0||value.currentTime>timeline.streamDuration){
           publish(unknown());return;
         }
-        publish(Object.freeze({sourceRevision:revision,...timeline.project(value.currentTime)}));
+        const projected=Object.freeze({...timeline.project(value.currentTime),sourceRevision:revision});
+        // A structural timeline may invoke application code. Do not publish
+        // a projection after its read or source ownership was invalidated.
+        if(token!==read||!current())return;
+        publish(projected);
       }catch(error){if(token===read&&current()){publish(unknown());report(error)}}
       finally{if(token===read){token=null;if(dirty&&active)refresh()}}
     })();
@@ -167,7 +171,8 @@ export function createStitchedContentCoordinates(player,timeline,{authorizeSeek}
       state.currentTime>timeline.streamDuration||timeline.contentDuration<=0)return null;
     const value=timeline.project(state.currentTime);
     if(value.phase!=='content')return null;
-    return Object.freeze({...state,currentTime:value.contentTime,duration:timeline.contentDuration,live:false});
+    const projected=Object.freeze({...state,currentTime:value.contentTime,duration:timeline.contentDuration,live:false});
+    return current()?projected:null;
   }
   function resolveSeek(seconds,state){
     const value=project(state);
@@ -175,6 +180,7 @@ export function createStitchedContentCoordinates(player,timeline,{authorizeSeek}
     const target=timeline.toStreamTime(seconds);
     if(!Number.isFinite(target)||target<0||target>timeline.streamDuration)return null;
     const crossed=Object.freeze(target>state.currentTime?timeline.breaks.filter(entry=>entry.start<target&&entry.end>state.currentTime):[]);
+    if(!current())return null;
     // Without a host policy only seeks that do not skip a forward ad
     // interval are allowed. A target at an ad's start remains permissible.
     if(authorizeSeek===undefined)return crossed.length?null:target;

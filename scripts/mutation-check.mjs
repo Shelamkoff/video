@@ -1124,6 +1124,9 @@ const mutants=[
     "false",
     "test/vmap.test.js"
   ],
+  ["SSAI checks observation ownership after timeline projection","src/ads/ssai.js","        if(token!==read||!current())return;\n        publish(projected);","        publish(projected);","test/ssai.test.js"],
+  ["stitched coordinates recheck source after projection","src/ads/ssai.js","return current()?projected:null;","return projected;","test/content-time.test.js"],
+  ["stitched coordinates recheck source before host seek decision","src/ads/ssai.js","    if(!current())return null;\n    // Without a host policy","    // Without a host policy","test/content-time.test.js"],
   [
     "SSAI reject overlapping intervals",
     "src/ads/ssai.js",

@@ -121,3 +121,36 @@ test('observer errors and malformed configuration do not change playback ownersh
   assert.equal(f.observer.getState().phase,'unknown');assert.equal(f.errors[0].message,'observation failed');
   f.player.destroy();
 });
+
+
+test('a stitched observer cannot publish an obsolete projection after synchronous source replacement or removal',async()=>{
+  for(const action of ['source','remove']){
+    const f=fixture(),changes=[];
+    const base=f.timeline;
+    let armed=false,triggered=false,off,replacement;
+    const timeline={...base,project(time){
+      const value=base.project(time);
+      if(armed&&!triggered){
+        triggered=true;
+        if(action==='source')replacement=f.player.loadSource({kind:'native',src:'replacement'});
+        else off();
+      }
+      return value;
+    }};
+    const observer=createStitchedAdObserver(f.player,timeline,{onChange:value=>changes.push(value)});
+    off=f.player.use(observer.plugin);
+    await flush();
+    assert.equal(observer.getState().phase,'ad');
+    const before=changes.length;
+    armed=true;
+    f.update({currentTime:8});await flush();
+    if(replacement)await replacement;
+    await flush();
+    assert.equal(triggered,true);
+    assert.deepEqual(changes.slice(before).map(value=>value.phase),action==='source'?['unknown']:[]);
+    assert.equal(observer.isContent(),false);
+    assert.equal(observer.getState().phase,'unknown');
+    if(action==='remove')assert.equal(f.listeners.size,0);
+    f.player.destroy();
+  }
+});
