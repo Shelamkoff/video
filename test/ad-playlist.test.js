@@ -14,7 +14,7 @@ function fixture(load){
   const emit=()=>{for(const fn of [...listeners])fn()};
   const player=createVideoPlayer({
     getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
-    play(){calls.push('play');state={...state,paused:false,ended:false};emit()},
+    play(){calls.push('play');state={...state,currentTime:state.ended?0:state.currentTime,paused:false,ended:false};emit()},
     pause(){calls.push('pause');state={...state,paused:true};emit()},
     async loadSource(source){calls.push('load:'+source.src);await load?.(source);state={currentTime:0,duration:100,paused:true,ended:false};emit()}
   });
