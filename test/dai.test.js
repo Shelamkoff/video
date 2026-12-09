@@ -45,12 +45,12 @@ function fixture(options={}){
   }
   class Hls{
     static isSupported(){return !options.unsupported}
-    constructor(){this.boundary=target();this.levels=[];this.manualLevel=-1;this.currentLevel=-1;this.latestLevelDetails=options.unknownLive?null:{live:options.live??false};this.audioTracks=[{name:'English',lang:'en'}];this.audioTrack=0;this.subtitleTracks=[{name:'French',lang:'fr'}];this.subtitleTrack=0;this.subtitleDisplay=true;engines.push(this);calls.push('engine')}
+    constructor(){this.boundary=target();this.levels=[];this.manualLevel=-1;this.currentLevel=-1;this.latestLevelDetails=options.unknownLive?null:{live:options.live??false};this.audioTracks=[{name:'English',lang:'en'}];this.audioTrack=0;this.subtitleTracks=[{name:'French',lang:'fr'}];this.subtitleTrack=0;this.subtitleDisplay=true;if(options.lateTracks){delete this.audioTracks;delete this.audioTrack;delete this.subtitleTracks;delete this.subtitleTrack}engines.push(this);calls.push('engine')}
     on(...args){this.boundary.add(...args)}
     off(...args){this.boundary.remove(...args)}
     attachMedia(element){assert.equal(element,video);calls.push('attach')}
     loadSource(url){calls.push(['load',url]);if(options.syncManifest)this.manifest()}
-    manifest(){this.boundary.emit('hlsManifestParsed','hlsManifestParsed',{})}
+    manifest(){if(options.lateTracks){this.audioTracks=[{name:'English',lang:'en'}];this.audioTrack=0;this.subtitleTracks=[{name:'French',lang:'fr'}];this.subtitleTrack=0}this.boundary.emit('hlsManifestParsed','hlsManifestParsed',{})}
     metadata(samples){this.boundary.emit('hlsFragParsingMetadata','hlsFragParsingMetadata',{samples})}
     fail(fatal=true){this.boundary.emit('hlsError','hlsError',{fatal})}
     destroy(){calls.push('engine-destroy');if(options.destroyFailure)throw Error('engine destroy failed')}
@@ -554,4 +554,22 @@ test('a native media failure during opening is terminal and does not issue anoth
   await failure;
   assert.equal(f.handles.length,0);assert.equal(f.media.count(),0);
   assert.ok(f.calls.includes('engine-destroy'));
+});
+
+
+test('HLS controls discover tracks only after manifest acceptance, while error ownership starts earlier',async()=>{
+  const f=fixture({syncLoad:true,lateTracks:true});
+  const opening=f.open();
+  await flush();
+  assert.equal(f.engine().audioTracks,undefined);assert.equal(f.handles.length,0);
+  assert.ok(f.engine().boundary.count()>0);
+  f.engine().manifest();
+  const session=await opening,player=session.player;
+  assert.equal(player.capabilities.audioTracks,true);assert.equal(player.capabilities.textTracks,true);
+  assert.equal((await player.getAudioTracks())[0].language,'en');
+  assert.equal((await player.getTextTracks())[0].language,'fr');
+  await player.setAudioTrack((await player.getAudioTracks())[0].id);
+  await player.setTextTrack(null);
+  assert.equal(f.engine().subtitleTrack,-1);
+  await session.destroy();assert.equal(f.engine().boundary.count(),0);assert.equal(f.media.count(),0);
 });

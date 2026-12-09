@@ -1,6 +1,7 @@
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { createNativeProvider } from './native.js';
 import { subscribeEvents } from './media-events.js';
+import { subscribeHlsPlaybackErrors } from './media-errors.js';
 
 const hlsEvents = ["hlsManifestParsed","hlsLevelLoaded","hlsLevelUpdated","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsAudioTracksUpdated","hlsAudioTrackSwitching","hlsAudioTrackSwitched","hlsSubtitleTracksUpdated","hlsSubtitleTracksCleared","hlsSubtitleTrackSwitch","hlsError"];
 
@@ -94,21 +95,7 @@ export function createHlsProvider(video,hls,options){
         if(typeof hls.subtitleDisplay==="boolean")hls.subtitleDisplay=index>=0;
       }
     }:{}),
-    subscribeErrors(listener){
-      const removeNative=native.subscribeErrors(listener);
-      const onError=(_event,data)=>listener({provider:"hls",code:String(data?.details??data?.type??"error"),message:String(data?.error?.message??data?.details??"HLS playback error"),fatal:typeof data?.fatal==="boolean"?data.fatal:null});
-      try{hls.on("hlsError",onError)}
-      catch(error){
-        try{removeNative()}catch(cleanup){throw new AggregateError([error,cleanup],"HLS error subscription failed")}
-        throw error;
-      }
-      return()=>{
-        const failures=[];
-        try{hls.off("hlsError",onError)}catch(error){failures.push(error)}
-        try{removeNative()}catch(error){failures.push(error)}
-        if(failures.length)throw new AggregateError(failures,"HLS error subscription cleanup failed");
-      };
-    },
+    subscribeErrors(listener){return subscribeHlsPlaybackErrors(video,hls,listener)},
     getQualities(){
       const levels=hls.levels??[];
       return [

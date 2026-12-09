@@ -1,6 +1,7 @@
 import { createNativeProvider } from './native.js';
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { subscribeEvents } from './media-events.js';
+import { subscribeShakaPlaybackErrors } from './media-errors.js';
 
 const engineEvents = ['loaded','unloading','trackschanged','adaptation','variantchanged','abrstatuschanged','textchanged','texttrackvisibility','audiotrackschanged','audiotrackchanged','buffering','manifestupdated','error'];
 
@@ -81,25 +82,7 @@ export function createShakaProvider(video, engine, options) {
       if(typeof engine.isLive==='function')throw new RangeError('Not a live stream');
       return native.goLive();
     },
-    subscribeErrors(listener) {
-      const removeNative = native.subscribeErrors(listener);
-      const onError = event => {
-        const error = event?.detail;
-        listener({provider:'shaka',code:String(error?.code??'error'),message:String(error?.message??'Shaka playback error'),fatal:error?.severity===2?true:error?.severity===1?false:null});
-      };
-      try { engine.addEventListener('error', onError); }
-      catch (error) {
-        try { removeNative(); }
-        catch (cleanup) { throw new AggregateError([error,cleanup], 'Shaka error subscription failed'); }
-        throw error;
-      }
-      return () => {
-        const failures = [];
-        try { engine.removeEventListener('error',onError); } catch (error) { failures.push(error); }
-        try { removeNative(); } catch (error) { failures.push(error); }
-        if (failures.length) throw new AggregateError(failures, 'Shaka error subscription cleanup failed');
-      };
-    },
+    subscribeErrors(listener){return subscribeShakaPlaybackErrors(video,engine,listener)},
     async loadSource(source) {
       const url = requireMediaUrl(requireSourceKind(source, 'shaka'), false);
       generation++;

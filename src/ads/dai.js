@@ -1,5 +1,6 @@
 import {createHlsProvider} from '../hls.js';
 import {createShakaProvider} from '../shaka.js';
+import {subscribeHlsPlaybackErrors,subscribeShakaPlaybackErrors} from '../media-errors.js';
 import {requireMediaUrl} from '../source.js';
 import {VideoSessionCleanupError} from '../session.js';
 import {createDaiSeekPolicy,DaiSeekUnavailableError} from './dai-seek.js';
@@ -205,19 +206,16 @@ function createDaiFactory(api,transport,{
       // Own a single error subscription for the entire session, including
       // initialization. Fatal transport errors cannot be ignored when a host
       // has not yet subscribed. Keep the original provider/code for observers.
-      const native=dash?createShakaProvider(video,engine,{fullscreenTarget}):createHlsProvider(video,engine,{fullscreenTarget});
-      const {loadSource:_load,seek:_seek,goLive:_live,setPlaybackRate:_rate,
-        requestPictureInPicture:_pip,exitPictureInPicture:_exitPip,requestFullscreen:_fullscreen,exitFullscreen:_exitFullscreen,
-        ...controls}=native;
+      const subscribeTransportErrors=dash?subscribeShakaPlaybackErrors:subscribeHlsPlaybackErrors;
       const opening=new Promise((resolve,reject)=>{resolveOpening=resolve;rejectOpening=reject});
       opening.catch(()=>{});
       timer=setTimeout(()=>fail(new ImaDaiStreamError('DAI opening timed out')),timeoutMs);
       signal?.addEventListener('abort',cancelOpening,{once:true});
       if(signal?.aborted)cancelOpening();
-      removers.push(controls.subscribeErrors(error=>{
+      removers.push(subscribeTransportErrors(video,engine,error=>{
         if(closed||failed)return;
         if(error.fatal===true){
-          const message=opened?error.message:dash?'Shaka DAI initialization failed':error.provider==='native'?'Native DAI initialization failed':'HLS DAI initialization failed';
+          const message=opened?error.message:error.provider==='native'?'Native DAI initialization failed':dash?'Shaka DAI initialization failed':'HLS DAI initialization failed';
           fail(new ImaDaiStreamError(message),error);
         }else if(opened){
           for(const listener of [...errorListeners])if(errorListeners.has(listener))call(listener,error);
@@ -286,6 +284,10 @@ function createDaiFactory(api,transport,{
       await opening;checkAbort(signal);
       if(failed)throw new ImaDaiStreamError('DAI stream failed before acceptance');
       opened=true;if(phase==='requesting')phase='stream';
+      const native=dash?createShakaProvider(video,engine,{fullscreenTarget}):createHlsProvider(video,engine,{fullscreenTarget});
+      const {loadSource:_load,seek:_seek,goLive:_live,setPlaybackRate:_rate,
+        requestPictureInPicture:_pip,exitPictureInPicture:_exitPip,requestFullscreen:_fullscreen,exitFullscreen:_exitFullscreen,
+        ...controls}=native;
       function requireUsable(){if(closed||failed)throw new ImaDaiStreamError('DAI stream is not available')}
       function requireContent(){requireUsable();if(adBreak||adPeriod)throw new ImaDaiStreamError('DAI ad period owns playback settings')}
       const provider={

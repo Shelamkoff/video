@@ -1,5 +1,6 @@
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { subscribeEvents } from './media-events.js';
+import { subscribeNativePlaybackErrors } from './media-errors.js';
 import { nativePlaybackDiagnostics } from './diagnostics.js';
 
 const nativeEvents = ["loadedmetadata","durationchange","timeupdate","play","playing","pause","ended","seeking","seeked","volumechange","ratechange","emptied","loadstart","loadeddata","canplay","canplaythrough","stalled","suspend","waiting","error","progress"];
@@ -115,13 +116,7 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
         loading:typeof video.networkState==="number"?video.networkState===2&&video.readyState===0:null
       };
     },
-    subscribeErrors(listener){
-      const onError=()=>{
-        if(video.error)listener({provider:"native",code:String(video.error.code),message:video.error.message||"Video playback error",fatal:true});
-      };
-      video.addEventListener("error",onError);
-      return()=>video.removeEventListener("error",onError);
-    },
+    subscribeErrors(listener){return subscribeNativePlaybackErrors(video,listener)},
     subscribe(listener){
       const events=[...nativeEvents,"enterpictureinpicture","leavepictureinpicture"];
       if(document)events.push("fullscreenchange");
