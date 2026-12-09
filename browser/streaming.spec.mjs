@@ -479,3 +479,36 @@ test('automatic playlist preload prepares a real HLS episode without starting it
   await page.evaluate(async()=>{const t=window.autoStreamPreload;t.playlist.destroy();await t.manager.destroy()});
   await expect(active).toHaveCount(0);
 });
+
+
+test('stitched VOD observer projects real native media progress into content and ad coordinates',async({page})=>{
+  test.setTimeout(30000);
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {createStitchedTimeline,createStitchedAdObserver}=await import('/src/ads/ssai.js');
+    const video=document.querySelector('#media');
+    const player=createVideoPlayer(createNativeProvider(video));
+    await player.loadSource({kind:'native',src:'/test-media/sintel/trailer.mp4'});
+    window.stitchedTest={video,player,createStitchedTimeline,createStitchedAdObserver};
+  });
+  const video=page.locator('#media');
+  await expect.poll(()=>video.evaluate(el=>el.duration),{timeout:10000}).toBeGreaterThan(10);
+  await page.evaluate(()=>{
+    const t=window.stitchedTest;
+    // Local fixture with synthetic authoritative intervals; no external SSAI service.
+    const timeline=t.createStitchedTimeline(t.video.duration,[{id:'preroll',start:0,end:2},{id:'midroll',start:5,end:7}]);
+    t.observer=t.createStitchedAdObserver(t.player,timeline);
+    t.player.use(t.observer.plugin);
+  });
+  await expect.poll(()=>page.evaluate(()=>window.stitchedTest.observer.getState().phase)).toBe('ad');
+  await page.evaluate(()=>window.stitchedTest.player.play());
+  await expect.poll(()=>page.evaluate(()=>window.stitchedTest.observer.getState().phase),{timeout:10000}).toBe('content');
+  await expect.poll(()=>page.evaluate(()=>window.stitchedTest.observer.getState().break?.id),{timeout:10000}).toBe('midroll');
+  const ad=await page.evaluate(()=>window.stitchedTest.observer.getState());
+  expect(ad.contentTime).toBe(3);
+  expect(ad.adRemaining).toBeGreaterThan(0);
+  await expect.poll(()=>page.evaluate(()=>window.stitchedTest.observer.getState().phase),{timeout:10000}).toBe('content');
+  await page.evaluate(()=>window.stitchedTest.player.destroy());
+  expect(await page.evaluate(()=>window.stitchedTest.observer.getState().phase)).toBe('unknown');
+});

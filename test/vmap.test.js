@@ -38,6 +38,8 @@ test('repeating offsets expand only within the content timeline, with unique occ
   const plan=compile([ad('00:00:02',[],{repeatAfter:'00:00:03',breakId:'repeated'}),ad('00:00:05')],{duration:12});
   assert.deepEqual(plan.schedule.map(x=>x.position),[2,5,5,8,11]);
   assert.deepEqual(plan.breaks.filter(x=>x.breakId==='repeated').map(x=>x.occurrence),[0,1,2,3]);
+  assert.equal(new Set(plan.breaks.map(x=>x.id)).size,plan.breaks.length);
+  for(const entry of plan.breaks)assert.equal(plan.getBreak(entry.id),entry);
   assert.throws(()=>compile([ad('start',[],{repeatAfter:'00:00:00.001'})],{duration:60,maxBreaks:20}),RangeError);
   assert.throws(()=>compile([ad('end',[],{repeatAfter:'00:00:01'})],{duration:20}),VmapUnsupportedError);
   assert.throws(()=>compile([ad('start',[],{repeatAfter:'00:00:00'})],{duration:20}),VmapFormatError);
@@ -75,7 +77,8 @@ test('invalid document, unsupported timing/type, ambiguous children and unsafe U
   assert.throws(()=>compile([ad('start',[tag(undefined,{allowMultipleAds:'maybe'})])]),VmapFormatError);
   assert.throws(()=>compile([ad('start',[el('AdSource')])]),VmapFormatError);
   assert.throws(()=>compile([ad('start',[el('TrackingEvents',{},[el('Tracking',{event:'bad'},[],'/x')])])]),VmapFormatError);
-  assert.throws(()=>compile([el('AdBreak',{},[],'','urn:other')]),VmapFormatError);
+  assert.throws(()=>compile([el('AdBreak',{timeOffset:'start',breakType:'linear'},[tag()],'','urn:other')]),VmapFormatError);
+  assert.throws(()=>compile([ad('start',[el('AdSource',{},[el('AdTagURI',{templateType:'vast3'},[],'https://ads.example/vast','urn:other')])])]),VmapFormatError);
   assert.throws(()=>compile([],{duration:Infinity}),RangeError);
   assert.throws(()=>compile([],{maxBreaks:0}),RangeError);
   assert.throws(()=>compile([],{parseXml:()=>({documentElement:el('VMAP',{version:'2.0'}),doctype:null,getElementsByTagNameNS:()=>[]})}),VmapUnsupportedError);
