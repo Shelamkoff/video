@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createVideoPlayer} from '../src/index.js';
+import {resolveContentCoordinates,projectContentState,planContentSeek} from '../src/content-time.js';
 import {createVideoPlaylist} from '../src/playlist.js';
 import {createVideoHistory} from '../src/history.js';
 import {createVideoResume} from '../src/resume.js';
@@ -189,4 +190,83 @@ test('coordinate consumers reject foreign/invalid mappings and work without opti
   assert.throws(()=>createVideoResume(f.player,{key:'x',storage:f.storage,coordinates:null}),TypeError);
   assert.throws(()=>createVideoHistory(f.player,f.playlist,{key:'x',storage:f.storage,coordinates:null}),TypeError);
   f.destroy();other.destroy();
+});
+
+
+test('seek planning rejects invalid mapping targets and exact nonterminal range ends',async()=>{
+  const f=fixture();
+  const raw=await f.player.getState();
+  const mapped={player:f.player,sourceRevision:f.player.sourceRevision,project:state=>state,resolveSeek:()=>null};
+  const valid=()=>true,accept=()=>true;
+  for(const target of [null,-1,NaN,Infinity,41]){
+    mapped.resolveSeek=()=>target;
+    assert.equal(await planContentSeek(f.player,mapped,1,valid,accept),null);
+  }
+  f.ranges([[0,10]]);
+  mapped.resolveSeek=()=>10;
+  assert.equal(await planContentSeek(f.player,mapped,1,valid,accept,true),null);
+  f.ranges([[0,40]]);mapped.resolveSeek=()=>40;
+  assert.equal(await planContentSeek(f.player,mapped,1,valid,accept),null);
+  assert.equal(await planContentSeek(f.player,mapped,1,valid,accept,true),40);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(projectContentState(raw,null),null);
+  assert.equal(await planContentSeek(f.player,null,1,valid,accept),null);
+  f.destroy();
+});
+
+test('planning detaches after range, state or policy observations become obsolete',async()=>{
+  for(const phase of ['initial','timeline','state','policy','accepted']){
+    const hold=deferred(),calls=[];
+    let active=phase!=='initial';
+    const raw={duration:40,currentTime:8,paused:true,ended:false};
+    const player=createVideoPlayer({
+      getState:()=>phase==='state'?hold.promise:raw,
+      getTimeline:()=>phase==='timeline'?hold.promise:{buffered:[],seekable:[[0,40]]},
+      subscribe:()=>()=>{},play(){},pause(){},
+      seek(time){calls.push(time);return hold.promise}
+    });
+    const map={player,sourceRevision:player.sourceRevision,project:state=>state,
+      resolveSeek(){if(phase==='policy')active=false;return 12}};
+    const pending=planContentSeek(player,map,7,()=>active,()=>true,false,true);
+    await flush();
+    if(phase==='accepted')assert.deepEqual(calls,[12]);else assert.deepEqual(calls,[]);
+    active=false;
+    hold.resolve(phase==='timeline'?{buffered:[],seekable:[[0,40]]}:raw);
+    assert.equal(await pending,null);player.destroy();
+  }
+});
+
+test('coordinate resolver reentry cannot return a mapping for an obsolete source revision',async()=>{
+  const f=fixture(),mapping=f.mapping();
+  let switching;
+  const resolved=resolveContentCoordinates(f.player,()=>{
+    switching=f.player.loadSource({kind:'custom',src:'replacement'});
+    return mapping;
+  });
+  assert.equal(resolved,null);await switching;
+  assert.equal(await f.skip.getCandidate(),null);f.destroy();
+});
+
+test('mapped resume autosave uses content time and does not persist old metadata after remapping',async()=>{
+  const f=fixture();f.player.use(f.resume.plugin);
+  f.update({currentTime:8,paused:false});await flush();
+  assert.equal(f.values.get('video.resume.v1:content'),'3');
+  f.update({currentTime:17});await flush();
+  assert.equal(f.values.get('video.resume.v1:content'),'3');
+  const held=deferred();f.reader(()=>held.promise);
+  f.replaceMapping(null);f.reader(null);f.remap();
+  f.update({currentTime:23});await flush();
+  held.resolve({...f.state(),currentTime:29});await flush();
+  assert.equal(f.values.get('video.resume.v1:content'),'13');f.destroy();
+});
+
+test('chapter navigation without a mapping retains ordinary media coordinates and honors its host gate',async()=>{
+  const f=fixture({withTimeline:false});
+  let blocked=false;
+  const nav=createChapterNavigation(f.player,chapters,{blocked:()=>blocked});
+  assert.equal((await nav.getCurrent()).title,'Scene 1');
+  blocked=true;assert.equal(await nav.getCurrent(),null);assert.equal(await nav.seek(4),false);
+  blocked=false;assert.equal(await nav.seek(4),true);assert.deepEqual(f.calls,[4]);
+  nav.destroy();assert.equal(await nav.getCurrent(),null);assert.equal(await nav.seek(0),false);
+  f.destroy();
 });
