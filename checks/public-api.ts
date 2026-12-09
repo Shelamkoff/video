@@ -256,3 +256,12 @@ const stitchedObserver=createStitchedAdObserver(sourcePlayer,stitchedTimeline);
 const offStitched=sourcePlayer.use(stitchedObserver.plugin);
 const logicalTime:number=stitchedTimeline.toContentTime(25);
 stitchedObserver.isContent();offStitched();
+
+import {createImaDaiHlsSourceFactory,type ImaDaiApi,type ImaDaiSession} from '@shelamkoff/video/ads/dai';
+import type {HlsSourceEngine} from '@shelamkoff/video/browser';
+declare const daiApi:ImaDaiApi<{videoId:string}>;
+declare const daiHls:{new(config?:object):HlsSourceEngine;isSupported():boolean};
+const daiFactory=createImaDaiHlsSourceFactory(daiApi,daiHls,{
+  adUiElement:root,createRequest:()=>({videoId:'sample'}),
+  onSession(session:ImaDaiSession){const contentTime:number|null=session.toContentTime(2)}
+});

@@ -151,6 +151,10 @@
     "./ads/ssai": {
       "types": "./types/ads/ssai.d.ts",
       "import": "./src/ads/ssai.js"
+    },
+    "./ads/dai": {
+      "types": "./types/ads/dai.d.ts",
+      "import": "./src/ads/dai.js"
     }
   },
   "files": [

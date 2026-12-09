@@ -622,3 +622,23 @@ const removeStitched = player.use(stitched.plugin);
 ```
 
 For already-stitched VOD, provide authoritative stream duration and ad intervals. Project stream time to content time and observe ad periods without starting separate client-side ads. The observer is bound to the current source revision and reports unknown when metadata does not match; use its sampled `isContent()` state for host UI gating, not as the authoritative ad policy. The public player's time remains stream time. Map history and other content coordinates explicitly, and apply the ad platform's seek policy; timeline conversion never authorizes skipping ads. Live SSAI, vendor-specific manifest metadata and Google IMA DAI request/tracking integration are not bundled in this initial module.
+
+
+### Google IMA DAI (full-service HLS)
+
+```js
+import { openVideoSource } from '@shelamkoff/video/browser';
+import { createImaDaiHlsSourceFactory } from '@shelamkoff/video/ads/dai';
+
+const dai = createImaDaiHlsSourceFactory(google.ima.dai.api, Hls, {
+  adUiElement,
+  createRequest: () => configuredStreamRequest(),
+  onState: state => renderAdState(state)
+});
+const session = await openVideoSource({kind: 'dai', src: 'movie-id'}, {
+  video, factories: {dai}
+});
+await session.player.play();
+```
+
+The optional transport owns a DAI StreamManager and HLS.js instance, forwards timed ID3 to the SDK and observes ad/slate periods. Host supplies authorized stream requests, a dedicated empty video, visible SDK UI and play/pause controls. The public player's time is stream time; the optional session handle maps it to content time. Initial DAI mode has no seek, rate, native transport controls, fullscreen or PiP pending ad-aware policies. SDK skip UI remains available where supported. No implicit unmonetized fallback. Do not use client-side ad scheduling on the same inventory. Await `session.destroy()` to release resources. DASH, native-only HLS, Pod Serving and snapback are not implemented in this slice.

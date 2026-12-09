@@ -1,0 +1,166 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createImaDaiHlsSourceFactory,ImaDaiStreamError} from '../src/ads/dai.js';
+import {openVideoSource} from '../src/browser.js';
+import {VideoSessionCleanupError} from '../src/session.js';
+
+async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+const names=['LOADED','ERROR','AD_BREAK_STARTED','AD_BREAK_ENDED','AD_PERIOD_STARTED','AD_PERIOD_ENDED','AD_PROGRESS','SKIPPABLE_STATE_CHANGED'];
+function target(){
+  const listeners=new Map(),saved=[];
+  return {
+    add(name,fn){if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(fn);saved.push([name,fn])},
+    remove(name,fn){listeners.get(name)?.delete(fn)},
+    emit(name,...args){for(const fn of [...(listeners.get(name)??[])])fn(...args)},
+    count(){return [...listeners.values()].reduce((sum,list)=>sum+list.size,0)},
+    saved
+  };
+}
+function fixture(options={}){
+  const calls=[],managers=[],engines=[],states=[],errors=[],handles=[],doc={};
+  const media=target();
+  const video={ownerDocument:doc,paused:true,controls:true,autoplay:true,playbackRate:1.5,srcObject:null,
+    currentTime:0,duration:20,ended:false,seeking:false,volume:1,muted:false,readyState:4,
+    seekable:{length:1,start:()=>0,end:()=>20},buffered:{length:0},
+    getAttribute:()=>null,querySelector:()=>null,removeAttribute(name){calls.push('clear:'+name)},
+    load(){calls.push('media-load')},pause(){this.paused=true;calls.push('pause')},play(){this.paused=false;calls.push('play');return Promise.resolve()},
+    addEventListener:(...args)=>media.add(...args),removeEventListener:(...args)=>media.remove(...args)};
+  const adUiElement={ownerDocument:doc};
+  class Manager{
+    constructor(element,ui){assert.equal(element,video);assert.equal(ui,adUiElement);this.boundary=target();managers.push(this);calls.push('manager')}
+    addEventListener(...args){this.boundary.add(...args)}
+    removeEventListener(...args){this.boundary.remove(...args)}
+    requestStream(request){calls.push(['request',request]);if(options.syncLoad)this.loaded()}
+    emit(name,data={}){this.boundary.emit(name,{getStreamData:()=>data})}
+    loaded(data={url:'https://example.test/stream.m3u8',manifestFormat:'hls',streamId:'sample'}){this.emit('LOADED',data)}
+    reset(){calls.push('reset');if(options.resetFailure)throw Error('reset failed')}
+    processMetadata(...args){calls.push(['metadata',...args])}
+    contentTimeForStreamTime(time){return Math.max(0,time-2)}
+    getAdSkippableState(){return this.skippable===true}
+  }
+  class Hls{
+    static isSupported(){return !options.unsupported}
+    constructor(){this.boundary=target();this.levels=[];this.manualLevel=-1;this.currentLevel=-1;engines.push(this);calls.push('engine')}
+    on(...args){this.boundary.add(...args)}
+    off(...args){this.boundary.remove(...args)}
+    attachMedia(element){assert.equal(element,video);calls.push('attach')}
+    loadSource(url){calls.push(['load',url]);if(options.syncManifest)this.manifest()}
+    manifest(){this.boundary.emit('hlsManifestParsed','hlsManifestParsed',{})}
+    metadata(samples){this.boundary.emit('hlsFragParsingMetadata','hlsFragParsingMetadata',{samples})}
+    fail(fatal=true){this.boundary.emit('hlsError','hlsError',{fatal})}
+    destroy(){calls.push('engine-destroy');if(options.destroyFailure)throw Error('engine destroy failed')}
+  }
+  const api={StreamManager:Manager,StreamEvent:{Type:Object.fromEntries(names.map(name=>[name,name]))}};
+  const request={videoId:'sample'},source={kind:'dai',src:'movie'};
+  const factory=createImaDaiHlsSourceFactory(api,Hls,{adUiElement,createRequest:()=>request,onState:value=>states.push(value),onSession:value=>handles.push(value),onError:error=>errors.push(error),...options.factory});
+  const controller=new AbortController();
+  const open=(signal=controller.signal)=>openVideoSource(source,{video,factories:{dai:factory},signal});
+  return {api,Hls,video,adUiElement,source,request,factory,open,controller,calls,managers,engines,states,errors,handles,
+    manager:()=>managers.at(-1),engine:()=>engines.at(-1)};
+}
+
+test('DAI accepts a manifest once, forwards raw ID3 and preserves SDK ownership of ad periods',async()=>{
+  const f=fixture(),pending=f.open();await flush();
+  assert.deepEqual(f.calls,['manager','engine','attach',['request',f.request]]);
+  f.manager().loaded();f.manager().loaded();
+  const bytes=new Uint8Array([73,68,51]);
+  f.engine().metadata([{data:bytes,pts:1.25},{data:'text',pts:2},{data:bytes,pts:NaN},{data:new Uint8Array(),pts:0}]);
+  f.engine().manifest();const session=await pending;
+  assert.equal(f.calls.filter(x=>Array.isArray(x)&&x[0]==='load').length,1);
+  assert.deepEqual(f.calls.find(x=>Array.isArray(x)&&x[0]==='metadata'),['metadata','ID3',bytes,1.25]);
+  const handle=f.handles[0];assert.equal(handle.toContentTime(8),6);
+  assert.equal(handle.getState().phase,'stream');assert.equal(Object.isFrozen(handle.getState()),true);
+  assert.equal(session.player.capabilities.seek,false);assert.equal(session.player.capabilities.playbackRate,false);
+  assert.equal(session.player.capabilities.goLive,false);assert.equal(session.player.capabilities.source,false);
+  assert.equal(f.video.controls,false);assert.equal(f.video.autoplay,false);assert.equal(f.video.playbackRate,1);
+  await assert.rejects(session.player.seek(5),{name:'UnsupportedOperationError'});
+  await session.player.play();
+  f.manager().emit('AD_BREAK_STARTED');f.manager().emit('AD_PERIOD_STARTED');
+  f.manager().skippable=true;f.manager().emit('AD_PROGRESS',{adProgressData:{currentTime:1,duration:3}});
+  assert.deepEqual(handle.getState().progress,{currentTime:1,duration:3});
+  assert.equal(handle.getState().skippable,true);
+  await assert.rejects(session.player.setQuality('auto'),ImaDaiStreamError);
+  f.manager().emit('AD_BREAK_ENDED');assert.equal(handle.getState().inAd,true);
+  f.manager().emit('AD_PERIOD_ENDED');assert.equal(handle.getState().inAd,false);
+  assert.equal(handle.getState().progress,null);
+  f.manager().emit('AD_PERIOD_STARTED');assert.equal(handle.getState().inAd,true);
+  f.manager().emit('AD_PROGRESS',{adProgressData:{currentTime:8,duration:3}});assert.equal(handle.getState().progress,null);
+  f.manager().emit('AD_PERIOD_ENDED');await session.player.setQuality('auto');
+  assert.equal(f.engine().nextLevel,-1);
+  const old=f.manager().boundary.saved.find(([name])=>name==='AD_PERIOD_STARTED')[1];
+  await session.destroy();await session.destroy();
+  assert.equal(f.manager().boundary.count(),0);assert.equal(f.engine().boundary.count(),0);
+  assert.equal(f.video.controls,true);assert.equal(f.video.autoplay,true);assert.equal(f.video.playbackRate,1.5);
+  assert.equal(handle.getState().phase,'disposed');old({});assert.equal(handle.getState().phase,'disposed');
+  assert.throws(()=>handle.toContentTime(5),ImaDaiStreamError);
+  assert.equal(f.calls.filter(x=>x==='reset').length,1);
+  assert.equal(f.calls.filter(x=>x==='engine-destroy').length,1);
+});
+
+test('synchronous SDK events settle safely; runtime DAI failure pauses and reports without fallback',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true}),session=await f.open();
+  const observed=[];session.player.subscribeErrors(error=>observed.push(error));
+  await session.player.play();
+  f.manager().emit('ERROR',{errorMessage:'stream failed'});
+  assert.equal(f.video.paused,true);assert.equal(f.handles[0].getState().phase,'failed');
+  assert.equal(observed[0].provider,'ima-dai');assert.equal(observed[0].fatal,true);
+  assert.equal(f.errors[0].message,'stream failed');await assert.rejects(session.player.play(),ImaDaiStreamError);
+  f.manager().emit('ERROR',{errorMessage:'duplicate'});assert.equal(observed.length,1);
+  await session.destroy();
+});
+
+test('opening rejects invalid manifests, explicit SDK failure and fatal HLS initialization errors',async()=>{
+  for(const reason of ['missing','dash','scheme','credentials','sdk','hls']){
+    const f=fixture(),pending=f.open(),rejected=assert.rejects(pending);
+    await flush();
+    if(reason==='sdk')f.manager().emit('ERROR',{errorMessage:'no stream'});
+    else if(reason==='hls'){f.manager().loaded();f.engine().fail()}
+    else f.manager().loaded({
+      url:reason==='missing'?'':reason==='scheme'?'javascript:alert(1)':reason==='credentials'?'https://a:b@example.test/manifest.m3u8':'https://example.test/manifest.mpd',
+      manifestFormat:reason==='dash'?'dash':'hls'
+    });
+    await rejected;assert.equal(f.manager().boundary.count(),0);assert.equal(f.engine().boundary.count(),0);
+    assert.ok(f.calls.includes('reset'));assert.ok(f.calls.includes('engine-destroy'));
+  }
+});
+
+test('abort and timeout dispose the owned opening and prevent late manifest work',async t=>{
+  const f=fixture(),pending=f.open(),rejected=assert.rejects(pending,{name:'AbortError'});
+  await flush();const old=f.manager().boundary.saved.find(([name])=>name==='LOADED')[1];
+  f.controller.abort();await rejected;old({getStreamData:()=>({url:'https://example.test/a.m3u8'})});
+  assert.equal(f.calls.some(x=>Array.isArray(x)&&x[0]==='load'),false);
+  assert.equal(f.manager().boundary.count(),0);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const timed=fixture({factory:{timeoutMs:100}}),opening=timed.open(),failure=assert.rejects(opening,/timed out/);
+  await flush();t.mock.timers.tick(100);await failure;
+  assert.equal(timed.engine().boundary.count(),0);assert.ok(timed.calls.includes('reset'));
+});
+
+test('request creation is cooperative and cancelled before allocating SDK resources',async()=>{
+  const hold=deferred(),f=fixture({factory:{createRequest:()=>hold.promise}});
+  const pending=f.open(),failure=assert.rejects(pending,{name:'AbortError'});
+  await flush();f.controller.abort();hold.resolve({});await failure;
+  assert.equal(f.managers.length,0);assert.equal(f.engines.length,0);
+});
+
+test('cleanup failure retains factory reservation and attempts all cleanup steps',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true,resetFailure:true}),session=await f.open();
+  await assert.rejects(session.destroy(),AggregateError);
+  assert.ok(f.calls.includes('engine-destroy'));assert.ok(f.calls.includes('clear:src'));
+  await assert.rejects(f.open(),/already owns/);
+  const bad=fixture({resetFailure:true}),pending=bad.open(),failure=assert.rejects(pending,VideoSessionCleanupError);
+  await flush();bad.manager().emit('ERROR',{errorMessage:'failed'});await failure;
+  assert.ok(bad.calls.includes('engine-destroy'));
+});
+
+test('configuration and media ownership reject invalid boundaries without starting a stream',async()=>{
+  const f=fixture();
+  assert.throws(()=>createImaDaiHlsSourceFactory(null,f.Hls),TypeError);
+  assert.throws(()=>createImaDaiHlsSourceFactory({...f.api,StreamEvent:{Type:{}}},f.Hls),TypeError);
+  assert.throws(()=>createImaDaiHlsSourceFactory(f.api,f.Hls),TypeError);
+  assert.throws(()=>createImaDaiHlsSourceFactory(f.api,f.Hls,{adUiElement:f.adUiElement,createRequest:()=>({}),timeoutMs:0}),RangeError);
+  f.video.paused=false;await assert.rejects(f.open(),/empty, paused/);f.video.paused=true;
+  const noHls=fixture({unsupported:true});await assert.rejects(noHls.open(),/HLS.js is required/);
+  const invalid=fixture({factory:{createRequest:()=>null}});await assert.rejects(invalid.open(),TypeError);assert.equal(invalid.managers.length,0);
+});
