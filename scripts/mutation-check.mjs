@@ -7,6 +7,8 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["streaming subscription revokes delivery before removing either event boundary","src/media-events.js","    active=false;\n    const failures=[];\n    for(const remove of removers.splice(0))","    const failures=[];\n    for(const remove of removers.splice(0))","test/streaming-subscription-ownership.test.js"],
+  ["streaming subscription revokes delivery before inner registration rollback","src/media-events.js","  catch(error){\n    revoke();\n    try{unsubscribe()}","  catch(error){\n    try{unsubscribe()}","test/streaming-subscription-ownership.test.js"],
   ["HLS diagnostics use the validated level snapshot","src/hls.js","hls.levels?.[currentLevel]","hls.levels?.[hls.currentLevel]","test/hls-observation-snapshots.test.js"],
   ["HLS quality choices share the selected level","src/hls.js","return {id:getId(level),label:resolution+bitrate,active:selected===index};","return {id:getId(level),label:resolution+bitrate,active:hls.manualLevel===index};","test/hls-observation-snapshots.test.js"],
   ["HLS quality labels use sampled dimensions and bitrate","src/hls.js","const height=level.height,bandwidth=level.bitrate;\n          const resolution=height>0?`${height}p`:(level.name||`Level ${index+1}`);","const height=level.height,bandwidth=level.bitrate;\n          const resolution=height>0?`${level.height}p`:(level.name||`Level ${index+1}`);","test/hls-observation-snapshots.test.js"],

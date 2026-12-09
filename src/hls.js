@@ -1,6 +1,6 @@
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { createNativeProvider } from './native.js';
-import { subscribeEvents } from './media-events.js';
+import { subscribeEvents, subscribeTogether } from './media-events.js';
 import { subscribeHlsPlaybackErrors } from './media-errors.js';
 
 const hlsEvents = ["hlsManifestParsed","hlsLevelLoaded","hlsLevelUpdated","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsAudioTracksUpdated","hlsAudioTrackSwitching","hlsAudioTrackSwitched","hlsSubtitleTracksUpdated","hlsSubtitleTracksCleared","hlsSubtitleTrackSwitch","hlsError"];
@@ -132,18 +132,10 @@ export function createHlsProvider(video,hls,options){
       hls.nextLevel=index;
     },
     subscribe(listener){
-      const removeNative=native.subscribe(listener);
-      let removeHls;
-      try{removeHls=subscribeEvents(hlsEvents,(event,fn)=>hls.on(event,fn),(event,fn)=>hls.off(event,fn),listener)}
-      catch(error){
-        try{removeNative()}catch(cleanup){throw new AggregateError([error,cleanup],"HLS subscription failed")}
-        throw error;
-      }
-      return()=>{
-        const failures=[];
-        for(const remove of [removeNative,removeHls]){try{remove()}catch(error){failures.push(error)}}
-        if(failures.length)throw new AggregateError(failures,"HLS unsubscription failed");
-      };
+      return subscribeTogether(listener,[
+        notify=>native.subscribe(notify),
+        (notify,revoke)=>subscribeEvents(hlsEvents,(event,fn)=>hls.on(event,fn),(event,fn)=>hls.off(event,fn),notify,revoke)
+      ],"HLS subscription failed","HLS unsubscription failed");
     }
   };
 }

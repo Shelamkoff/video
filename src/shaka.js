@@ -1,6 +1,6 @@
 import { createNativeProvider } from './native.js';
 import { requireSourceKind, requireMediaUrl } from './source.js';
-import { subscribeEvents } from './media-events.js';
+import { subscribeEvents, subscribeTogether } from './media-events.js';
 import { subscribeShakaPlaybackErrors } from './media-errors.js';
 
 const engineEvents = ['loaded','unloading','trackschanged','adaptation','variantchanged','abrstatuschanged','textchanged','texttrackvisibility','audiotrackschanged','audiotrackchanged','buffering','manifestupdated','error'];
@@ -154,22 +154,10 @@ export function createShakaProvider(video, engine, options) {
       if (command === textCommand && typeof engine.setTextTrackVisibility === 'function') engine.setTextTrackVisibility(true);
     },
     subscribe(listener) {
-      const removeNative = native.subscribe(listener);
-      let removeEngine;
-      try {
-        removeEngine = subscribeEvents(engineEvents, (event, fn) => engine.addEventListener(event, fn), (event, fn) => engine.removeEventListener(event, fn), listener);
-      } catch (error) {
-        try { removeNative(); }
-        catch (cleanup) { throw new AggregateError([error, cleanup], 'Shaka subscription failed'); }
-        throw error;
-      }
-      return () => {
-        const failures = [];
-        for (const remove of [removeNative, removeEngine]) {
-          try { remove(); } catch (error) { failures.push(error); }
-        }
-        if (failures.length) throw new AggregateError(failures, 'Shaka subscription cleanup failed');
-      };
+      return subscribeTogether(listener, [
+        notify => native.subscribe(notify),
+        (notify, revoke) => subscribeEvents(engineEvents, (event, fn) => engine.addEventListener(event, fn), (event, fn) => engine.removeEventListener(event, fn), notify, revoke)
+      ], 'Shaka subscription failed', 'Shaka subscription cleanup failed');
     }
   };
   return controls;
