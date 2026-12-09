@@ -164,8 +164,11 @@ export function mountVideoView(root, player, options) {
   let latestState = null, latestTimeline = null, latestDisplay = null;
   let renderTicket = null;
   const readers = new Map([['state',()=>player.getState()]]);
-  if(player.capabilities.timeline)readers.set('timeline',()=>player.getTimeline());
-  if(player.capabilities.displayState)readers.set('display',()=>player.getDisplayState());
+  const optionalReaders = [
+    ['timeline','timeline',()=>player.getTimeline()],
+    ['display','displayState',()=>player.getDisplayState()]
+  ];
+  let capabilitiesDirty = true;
   let refreshFrame = null;
   let mediaEpoch = 0;
   let observedRevision = player.sourceRevision;
@@ -522,9 +525,10 @@ export function mountVideoView(root, player, options) {
   function render(nextState, nextTimeline, nextDisplay) {
     const changedPlayback = state?.paused !== nextState.paused || state?.ended !== nextState.ended;
     state = nextState;
-    display = nextDisplay;
-    loading.hidden = !status.hidden || !(state.loading === true || state.buffering === true);
     const c = player.capabilities;
+    if(!c.timeline)nextTimeline=null;
+    display = c.displayState?nextDisplay:null;
+    loading.hidden = !status.hidden || !(state.loading === true || state.buffering === true);
     const seekable = nextTimeline?.seekable ?? [];
     const live = state.live === true;
     const latest = seekable.at(-1);
@@ -584,8 +588,23 @@ export function mountVideoView(root, player, options) {
     showControls();
   }
 
+  function syncOptionalReaders(c) {
+    for(const [key,capability,read] of optionalReaders){
+      if(c[capability]){
+        if(!readers.has(key)){readers.set(key,read);dirtyReads.add(key)}
+      }else if(readers.delete(key)){
+        // A dropped capability invalidates its in-flight query even when
+        // the underlying logical source has not changed.
+        pendingReads.delete(key);dirtyReads.delete(key);
+        if(key==='timeline')latestTimeline=null;
+        else latestDisplay=null;
+        publishObservation();
+      }
+    }
+  }
+
   function scheduleRead() {
-    if(!active||refreshFrame!==null||![...dirtyReads].some(key=>!pendingReads.has(key)))return;
+    if(!active||refreshFrame!==null||(!capabilitiesDirty&&![...dirtyReads].some(key=>!pendingReads.has(key))))return;
     refreshFrame=window.requestAnimationFrame(()=>{
       refreshFrame=null;
       refresh();
@@ -595,6 +614,10 @@ export function mountVideoView(root, player, options) {
   function requestRefresh() {
     if(!active)return;
     if(observedRevision!==player.sourceRevision)invalidateMedia();
+    // Capability discovery is also coalesced by animation frame. A state
+    // read stalled in an SDK must not prevent a new auxiliary capability
+    // from becoming observable.
+    capabilitiesDirty=true;
     for(const key of readers.keys())dirtyReads.add(key);
     scheduleRead();
   }
@@ -617,6 +640,8 @@ export function mountVideoView(root, player, options) {
       invalidateMedia();
       for(const key of readers.keys())dirtyReads.add(key);
     }
+    capabilitiesDirty=false;
+    syncOptionalReaders(player.capabilities);
     const revision=player.sourceRevision,epoch=mediaEpoch;
     for(const [key,read] of readers){
       if(!dirtyReads.has(key)||pendingReads.has(key))continue;
@@ -774,7 +799,7 @@ export function mountVideoView(root, player, options) {
       cleanup(stopMenuRefresh);pendingSettings.clear();settingReads.clear();
       cleanup(clearHide);
       if(refreshFrame!==null)cleanup(()=>window.cancelAnimationFrame(refreshFrame));
-      refreshFrame=null;pendingReads.clear();dirtyReads.clear();renderTicket=null;
+      refreshFrame=null;pendingReads.clear();dirtyReads.clear();renderTicket=null;capabilitiesDirty=false;
       cleanup(resetGesture);
       cleanup(hidePreview);
       cleanup(()=>previewImg.removeAttribute('src'));

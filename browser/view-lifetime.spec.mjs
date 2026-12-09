@@ -94,3 +94,71 @@ test('view retains root ownership throughout synchronous unsubscription and rest
   });
   expect(result).toEqual({tried:true,refused:true,restored:true,remounted:true});
 });
+
+
+test('view discovers newly available timeline and display readers and drops stale capability results',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');
+    root.append(video);document.body.append(root);
+    const listeners=new Set();
+    const emit=()=>{for(const listener of [...listeners])listener()};
+    let stateReads=0,timelineReads=0,displayReads=0;
+    let stateReader=null,oldTimeline=null,oldDisplay=null,exit=0,enter=0;
+    const sample={paused:true,ended:false,currentTime:60,duration:Infinity,live:true,playbackRate:1};
+    const provider={
+      getState(){stateReads++;return stateReader?stateReader():sample},
+      subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+      play(){},pause(){},seek(){},
+      requestFullscreen(){enter++},exitFullscreen(){exit++}
+    };
+    const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+    const view=mountVideoView(root,player,{video,autoChapters:false});
+    const seek=root.querySelector('[data-vp=seek]'),fullscreen=root.querySelector('[data-vp=fullscreen]');
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame();await frame()};
+    const observe=()=>({disabled:seek.disabled,min:Number(seek.min),max:Number(seek.max),label:fullscreen.getAttribute('aria-label')});
+    await settle();
+    const initial=observe();
+    provider.getTimeline=()=>{timelineReads++;return oldTimeline??{buffered:[[50,75]],seekable:[[40,90]]}};
+    provider.getDisplayState=()=>{displayReads++;return oldDisplay??{fullscreen:true,pictureInPicture:false}};
+    const before=[stateReads,timelineReads,displayReads];
+    for(let i=0;i<1000;i++)emit();
+    await settle();
+    const discovered=observe(),burst=[stateReads,timelineReads,displayReads].map((value,index)=>value-before[index]);
+    fullscreen.click();await settle();
+    let resolveTimeline,resolveDisplay,resolveState;
+    oldTimeline=new Promise(resolve=>{resolveTimeline=resolve});
+    oldDisplay=new Promise(resolve=>{resolveDisplay=resolve});
+    const hold=new Promise(resolve=>{resolveState=resolve});
+    stateReader=()=>hold;
+    emit();await settle();
+    const pendingCounts=[stateReads,timelineReads,displayReads];
+    delete provider.getTimeline;delete provider.getDisplayState;
+    emit();await settle();
+    const dropped=observe();
+    // Even though all three earlier observations were still pending, a
+    // capability change has its own frame and the auxiliary results detach.
+    provider.getTimeline=()=>{timelineReads++;return {buffered:[],seekable:[[20,80]]}};
+    provider.getDisplayState=()=>{displayReads++;return {fullscreen:false,pictureInPicture:false}};
+    emit();await settle();
+    const restored=observe(),newReads=[stateReads,timelineReads,displayReads].map((value,index)=>value-pendingCounts[index]);
+    resolveTimeline({buffered:[],seekable:[[1,999]]});
+    resolveDisplay({fullscreen:true,pictureInPicture:true});
+    stateReader=null;resolveState(sample);await settle();
+    const afterLate=observe();
+    view.destroy();player.destroy();root.remove();
+    return {initial,discovered,burst,dropped,restored,newReads,afterLate,enter,exit,subscriptions:listeners.size};
+  });
+  expect(result).toEqual({
+    initial:{disabled:true,min:0,max:1,label:'Fullscreen'},
+    discovered:{disabled:false,min:40,max:90,label:'Exit fullscreen'},
+    burst:[1,1,1],
+    dropped:{disabled:true,min:40,max:90,label:'Fullscreen'},
+    restored:{disabled:false,min:20,max:80,label:'Fullscreen'},
+    newReads:[0,1,1],
+    afterLate:{disabled:false,min:20,max:80,label:'Fullscreen'},
+    enter:0,exit:1,subscriptions:0
+  });
+});
