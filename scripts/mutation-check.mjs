@@ -1168,6 +1168,34 @@ const mutants=[
     "if(operation.target<=position){pending=null;notify();return}",
     "if(false){pending=null;notify();return}",
     "test/dai-seek.test.js"
+  ],
+  [
+    "DAI DASH scheme-specific metadata",
+    "src/ads/dai.js",
+    "detail?.schemeIdUri!=='urn:google:dai:2018'",
+    "false",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI DASH raw metadata forwarding",
+    "src/ads/dai.js",
+    "manager.processMetadata('urn:google:dai:2018',mediaId,detail.startTime);",
+    "void mediaId;",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI DASH requires confirmed VOD",
+    "src/ads/dai.js",
+    "if(engine.isLive()!==false){fail(new ImaDaiStreamError('Shaka DAI requires a confirmed VOD stream'));return}",
+    "if(false){fail(new ImaDaiStreamError('Shaka DAI requires a confirmed VOD stream'));return}",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI DASH awaits engine cleanup",
+    "src/ads/dai.js",
+    "await engine.destroy()",
+    "engine.destroy()",
+    "test/dai.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

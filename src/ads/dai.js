@@ -1,4 +1,5 @@
 import {createHlsProvider} from '../hls.js';
+import {createShakaProvider} from '../shaka.js';
 import {requireMediaUrl} from '../source.js';
 import {VideoSessionCleanupError} from '../session.js';
 import {createDaiSeekPolicy,DaiSeekUnavailableError} from './dai-seek.js';
@@ -9,9 +10,9 @@ const names=['LOADED','ERROR','AD_BREAK_STARTED','AD_BREAK_ENDED','AD_PERIOD_STA
 const finite=value=>Number.isFinite(value)&&value>=0?value:null;
 const aborted=signal=>signal?.reason??Object.assign(new Error('DAI opening cancelled'),{name:'AbortError'});
 function checkAbort(signal){if(signal?.aborted)throw aborted(signal)}
-function streamUrl(data){
+function streamUrl(data,format){
   if(typeof data?.url!=='string'||!data.url.trim())throw new TypeError('DAI did not return a stream URL');
-  if(data.manifestFormat!=null&&String(data.manifestFormat).toLowerCase()!=='hls')throw new Error('Expected HLS DAI manifest');
+  if(data.manifestFormat!=null&&String(data.manifestFormat).toLowerCase()!==format)throw new Error('Unexpected DAI manifest format: expected '+format);
   const url=new URL(data.url);requireMediaUrl(url.href,false);return url.href;
 }
 export class ImaDaiStreamError extends Error {
@@ -19,11 +20,23 @@ export class ImaDaiStreamError extends Error {
 }
 
 /** Full-service DAI, with owned HLS.js and StreamManager instances. */
-export function createImaDaiHlsSourceFactory(api,Hls,{
-  createRequest,adUiElement,hlsConfig,timeoutMs=20000,enableVodSeeking=false,
+export function createImaDaiHlsSourceFactory(api,Hls,options={}){
+  if(typeof Hls!=='function'||typeof Hls.isSupported!=='function')throw new TypeError('Expected HLS.js constructor');
+  return createDaiFactory(api,{format:'hls',supported:()=>Hls.isSupported(),create:()=>new Hls(options.hlsConfig)},options);
+}
+
+/** Full-service DASH VOD, with an independent, manually integrated Shaka player. */
+export function createImaDaiShakaSourceFactory(api,Player,options={}){
+  if(typeof Player!=='function'||options.configure!==undefined&&typeof options.configure!=='function')throw new TypeError('Expected Shaka constructor and optional configuration callback');
+  return createDaiFactory(api,{format:'dash',supported:()=>typeof Player.isBrowserSupported!=='function'||Player.isBrowserSupported(),create:()=>new Player(),configure:options.configure},options);
+}
+
+function createDaiFactory(api,transport,{
+  createRequest,adUiElement,timeoutMs=20000,enableVodSeeking=false,
   onState=()=>{},onError=error=>console.error(error),onSession=()=>{}
-}={}){
-  if(typeof api?.StreamManager!=='function'||typeof Hls!=='function'||typeof Hls.isSupported!=='function')throw new TypeError('Expected DAI and HLS.js constructors');
+}){
+  if(typeof api?.StreamManager!=='function')throw new TypeError('Expected DAI StreamManager constructor');
+  const dash=transport.format==='dash';
   if(typeof enableVodSeeking!=='boolean')throw new TypeError('enableVodSeeking must be boolean');
   const subscribedNames=enableVodSeeking?[...names,'CUEPOINTS_CHANGED']:names;
   const types=Object.fromEntries(subscribedNames.map(name=>[name,api.StreamEvent?.Type?.[name]]));
@@ -38,7 +51,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
     if(occupied||reservedUi.has(adUiElement))throw new Error('DAI factory or SDK UI already owns a session');
     if(video.ownerDocument!==adUiElement.ownerDocument)throw new TypeError('DAI video and UI must share a document');
     if(video.paused===false||video.srcObject!=null||video.getAttribute('src')||video.querySelector('source'))throw new TypeError('DAI requires an empty, paused media element');
-    if(!Hls.isSupported())throw new Error('HLS.js is required for DAI');
+    if(!transport.supported())throw new Error(dash?'Shaka is not supported for DAI':'HLS.js is required for DAI');
     occupied=true;reservedUi.add(adUiElement);
     const removers=[],errorListeners=new Set(),stateListeners=new Set();
     let manager,engine,closed=false,settled=false,opened=false,failed=false,issued=false,requested=false;
@@ -102,7 +115,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       publish();
       seekPolicy?.advance();
     }
-    function dispose(){
+    async function dispose(){
       if(closed)return;
       closed=true;phase='disposed';progress=null;skippable=false;adBreak=false;adPeriod=false;seekPolicy?.dispose();
       finishOpening(new ImaDaiStreamError('DAI session disposed'));
@@ -111,7 +124,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       errorListeners.clear();stateListeners.clear();
       if(controlsOwned)cleanup(()=>video.pause());
       if(manager)cleanup(()=>manager.reset());
-      if(engine)cleanup(()=>engine.destroy());
+      if(engine){try{await engine.destroy()}catch(error){failures.push(error)}}
       if(controlsOwned){
         cleanup(()=>{video.srcObject=null});
         cleanup(()=>video.removeAttribute('src'));
@@ -129,12 +142,20 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       // No ungated native seek or rate controls while snapback is absent.
       controlsOwned=true;video.controls=false;video.autoplay=false;video.playbackRate=1;
       manager=new api.StreamManager(video,adUiElement);
-      engine=new Hls(hlsConfig);
+      engine=transport.create();
+      if(dash){
+        if(typeof engine.isLive!=='function'||typeof engine.attach!=='function'||typeof engine.load!=='function'||typeof engine.destroy!=='function')throw new TypeError('Expected an owned Shaka player');
+        // Host configuration is cooperative before opening. It may configure
+        // DRM, networking and buffering, but must not attach/load or install
+        // another ad manager.
+        if(transport.configure)await transport.configure(engine);
+        checkAbort(signal);
+      }
       if(enableVodSeeking){
         if(typeof manager.previousCuePointForStreamTime!=='function'||typeof manager.streamTimeForContentTime!=='function')throw new TypeError('DAI SDK does not expose VOD seeking methods');
         seekPolicy=createDaiSeekPolicy({
           getDuration:()=>video.duration,getPosition:()=>video.currentTime,
-          isVod:()=>engine.latestLevelDetails?.live===false,
+          isVod:()=>dash?engine.isLive()===false:engine.latestLevelDetails?.live===false,
           isSeeking:()=>video.seeking===true,isAd:()=>adBreak||adPeriod,
           isUsable:()=>opened&&!closed&&!failed&&video.readyState>=1,
           isSeekable:time=>{
@@ -156,7 +177,8 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
           if(seekPolicy.getState().ready!==lastSeekReady)publish();
         };
         for(const name of ['timeupdate','seeked','durationchange','loadedmetadata','ended'])listen(video,name,observeSeek);
-        for(const name of ['hlsLevelLoaded','hlsLevelUpdated'])listen(engine,name,observeSeek,'on','off');
+        if(dash){for(const name of ['loaded','manifestupdated'])listen(engine,name,observeSeek)}
+        else for(const name of ['hlsLevelLoaded','hlsLevelUpdated'])listen(engine,name,observeSeek,'on','off');
       }
       const opening=new Promise((resolve,reject)=>{resolveOpening=resolve;rejectOpening=reject});
       opening.catch(()=>{});
@@ -166,30 +188,63 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       for(const name of subscribedNames)listen(manager,types[name],guard(event=>{
         if(name==='LOADED'){
           if(requested||settled)return;
-          const data=event.getStreamData(),url=streamUrl(data);
+          const data=event.getStreamData(),url=streamUrl(data,transport.format);
           streamId=typeof data.streamId==='string'&&data.streamId?data.streamId:null;
-          requested=true;engine.loadSource(url);
+          requested=true;
+          if(dash){
+            // Shaka's load promise, rather than a manifest event, is the
+            // source acceptance boundary. Observe late rejections too.
+            Promise.resolve(engine.load(url,undefined,'application/dash+xml')).then(()=>{
+              if(closed||failed||settled)return;
+              if(engine.isLive()!==false){fail(new ImaDaiStreamError('Shaka DAI requires a confirmed VOD stream'));return}
+              finishOpening();
+            }).catch(error=>fail(error instanceof Error?error:new ImaDaiStreamError(String(error))));
+          }else engine.loadSource(url);
         }else if(name==='ERROR')fail(new ImaDaiStreamError(event.getStreamData()?.errorMessage||'DAI stream request failed'));
         else if(name==='CUEPOINTS_CHANGED'){seekPolicy.updateCuePoints(event.getStreamData()?.cuepoints);seekPolicy.advance()}
         else if(requested)updateAd(name,event);
       }));
-      listen(engine,'hlsFragParsingMetadata',guard((_event,data)=>{
-        if(!requested||!Array.isArray(data?.samples))return;
-        for(const sample of data.samples){
-          if(closed||failed)break;
-          if(sample?.data instanceof Uint8Array&&sample.data.length&&Number.isFinite(sample.pts))
-            manager.processMetadata('ID3',sample.data,sample.pts);
+      if(dash){
+        listen(engine,'timelineregionenter',guard(event=>{
+          const detail=event?.detail;
+          if(!requested||detail?.schemeIdUri!=='urn:google:dai:2018')return;
+          // Shaka 5 represents Event as an XML node with raw string
+          // attributes; the older DOM representation exposes Attr.value.
+          const attribute=(detail.eventNode??detail.eventElement)?.attributes?.messageData;
+          const mediaId=typeof attribute==='string'?attribute:attribute?.value;
+          if(typeof mediaId!=='string'||!mediaId.trim()||finite(detail.startTime)===null)throw new ImaDaiStreamError('Invalid DASH DAI timed metadata');
+          manager.processMetadata('urn:google:dai:2018',mediaId,detail.startTime);
+        }));
+        listen(engine,'error',guard(event=>{
+          if(event?.detail?.severity===2&&!opened)fail(new ImaDaiStreamError('Shaka DAI initialization failed'));
+        }));
+        if(!settled){
+          issued=true;
+          Promise.resolve(engine.attach(video)).then(()=>{
+            if(closed||failed||settled)return;
+            checkAbort(signal);
+            manager.requestStream(request);
+          }).catch(error=>fail(error instanceof Error?error:new ImaDaiStreamError(String(error))));
         }
-      }),'on','off');
-      listen(engine,'hlsManifestParsed',guard(()=>{if(requested&&!settled)finishOpening()}),'on','off');
-      listen(engine,'hlsError',guard((_event,data)=>{
-        if(data?.fatal===true&&!opened)fail(new ImaDaiStreamError('HLS DAI initialization failed'));
-      }),'on','off');
-      if(!settled){issued=true;engine.attachMedia(video);checkAbort(signal);if(!settled)manager.requestStream(request)}
+      }else{
+        listen(engine,'hlsFragParsingMetadata',guard((_event,data)=>{
+          if(!requested||!Array.isArray(data?.samples))return;
+          for(const sample of data.samples){
+            if(closed||failed)break;
+            if(sample?.data instanceof Uint8Array&&sample.data.length&&Number.isFinite(sample.pts))
+              manager.processMetadata('ID3',sample.data,sample.pts);
+          }
+        }),'on','off');
+        listen(engine,'hlsManifestParsed',guard(()=>{if(requested&&!settled)finishOpening()}),'on','off');
+        listen(engine,'hlsError',guard((_event,data)=>{
+          if(data?.fatal===true&&!opened)fail(new ImaDaiStreamError('HLS DAI initialization failed'));
+        }),'on','off');
+        if(!settled){issued=true;engine.attachMedia(video);checkAbort(signal);if(!settled)manager.requestStream(request)}
+      }
       await opening;checkAbort(signal);
       if(failed)throw new ImaDaiStreamError('DAI stream failed before acceptance');
       opened=true;if(phase==='requesting')phase='stream';
-      const native=createHlsProvider(video,engine,{fullscreenTarget});
+      const native=dash?createShakaProvider(video,engine,{fullscreenTarget}):createHlsProvider(video,engine,{fullscreenTarget});
       const {loadSource:_load,seek:_seek,goLive:_live,setPlaybackRate:_rate,
         requestPictureInPicture:_pip,exitPictureInPicture:_exitPip,requestFullscreen:_fullscreen,exitFullscreen:_exitFullscreen,
         ...controls}=native;
@@ -230,7 +285,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       call(onSession,handle,source);publish();checkAbort(signal);
       return {provider,initialSourceAccepted:true,dispose};
     }catch(error){
-      try{dispose()}catch(cleanup){throw new VideoSessionCleanupError([error,cleanup],'DAI initialization and cleanup failed')}
+      try{await dispose()}catch(cleanup){throw new VideoSessionCleanupError([error,cleanup],'DAI initialization and cleanup failed')}
       throw error;
     }
   };

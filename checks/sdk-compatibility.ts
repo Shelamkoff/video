@@ -35,3 +35,10 @@ declare const daiSdk:ImaDaiApi<{videoId:string}>;
 const daiFactory=createImaDaiHlsSourceFactory(daiSdk,Hls,{
   adUiElement:container,createRequest:()=>({videoId:'sample'}),hlsConfig:{enableWorker:false}
 });
+
+import {createImaDaiShakaSourceFactory,type ImaDaiDashApi} from '@shelamkoff/video/ads/dai';
+declare const dashDaiSdk:ImaDaiDashApi<{videoId:string;format:'dash'}>;
+const daiDashFactory=createImaDaiShakaSourceFactory(dashDaiSdk,shaka.Player,{
+  adUiElement:container,createRequest:()=>({videoId:'sample',format:'dash'}),enableVodSeeking:true,
+  configure(engine){engine.configure('streaming.bufferingGoal',6)}
+});

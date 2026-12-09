@@ -265,3 +265,9 @@ const daiFactory=createImaDaiHlsSourceFactory(daiApi,daiHls,{
   adUiElement:root,createRequest:()=>({videoId:'sample'}),enableVodSeeking:true,
   onSession(session:ImaDaiSession){const contentTime:number|null=session.toContentTime(2);const streamTime:number|null=session.toStreamTime(2);session.cancelPendingSeek()}
 });
+
+import {createImaDaiShakaSourceFactory,type ImaDaiDashApi} from '@shelamkoff/video/ads/dai';
+import type {ShakaEngine} from '@shelamkoff/video/shaka';
+declare const daiDashApi:ImaDaiDashApi<{videoId:string}>;
+declare const daiShaka:new()=>ShakaEngine & {attach(video:HTMLVideoElement):Promise<void>;destroy():Promise<void>;isLive():boolean};
+const daiDashFactory=createImaDaiShakaSourceFactory(daiDashApi,daiShaka,{adUiElement:root,createRequest:()=>({videoId:'sample'}),enableVodSeeking:true});

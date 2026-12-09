@@ -1,5 +1,6 @@
 import type {VideoSource} from '../index.js';
 import type {VideoSourceContext,VideoSourceFactory,HlsSourceEngine} from '../browser.js';
+import type {ShakaEngine,ShakaVariant,ShakaTextTrack,ShakaAudioTrack} from '../shaka.js';
 
 export interface ImaDaiCuePoint {readonly start:number;readonly end:number;readonly played:boolean}
 export interface ImaDaiStreamData {
@@ -70,4 +71,35 @@ export class ImaDaiStreamError extends Error {constructor(message:string)}
 export function createImaDaiHlsSourceFactory<Request extends object,Config,Event extends string>(
   api:ImaDaiApi<Request>,Hls:{new(config?:Config):HlsSourceEngine<Event>;isSupported():boolean},
   options:ImaDaiHlsOptions<Request,Config>
+):VideoSourceFactory;
+
+/** Additional documented DASH metadata overload. */
+export interface ImaDaiDashStreamManager<Request extends object> extends ImaDaiStreamManager<Request> {
+  processMetadata(type:'ID3',data:Uint8Array,timestamp:number):void;
+  processMetadata(type:'urn:google:dai:2018',data:string,timestamp:number):void;
+}
+export interface ImaDaiDashApi<Request extends object> extends ImaDaiApi<Request> {
+  readonly StreamManager:new(video:HTMLVideoElement,adUiElement:HTMLElement)=>ImaDaiDashStreamManager<Request>;
+}
+type DaiShakaTrackReader = {
+  getVariantTracks():readonly ShakaVariant[];
+  getTextTracks():readonly ShakaTextTrack[];
+  getAudioTracks?():readonly ShakaAudioTrack[];
+  attach(video:HTMLVideoElement):Promise<unknown>;
+  destroy():Promise<unknown>;
+  isLive():boolean;
+};
+type AudioOf<E> = E extends {getAudioTracks():readonly (infer A extends ShakaAudioTrack)[]} ? A : ShakaAudioTrack;
+type DaiCompatibleShaka<E extends DaiShakaTrackReader> = ShakaEngine<
+  ReturnType<E['getVariantTracks']>[number],ReturnType<E['getTextTracks']>[number],AudioOf<E>
+>;
+export interface ImaDaiShakaOptions<Request extends object,Engine> extends Omit<ImaDaiHlsOptions<Request,never>,'hlsConfig'> {
+  /** Cooperative configuration of the owned player before attachment. */
+  readonly configure?:(engine:Engine)=>void|Promise<void>;
+}
+/** Full-service MPEG-DASH VOD, with manual IMA metadata integration. */
+export function createImaDaiShakaSourceFactory<Request extends object,E extends DaiShakaTrackReader>(
+  api:ImaDaiDashApi<Request>,
+  Player:(new()=>E & DaiCompatibleShaka<NoInfer<E>>) & {isBrowserSupported?():boolean},
+  options:ImaDaiShakaOptions<Request,E>
 ):VideoSourceFactory;

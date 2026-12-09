@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createImaDaiHlsSourceFactory,ImaDaiStreamError} from '../src/ads/dai.js';
+import {createImaDaiHlsSourceFactory,createImaDaiShakaSourceFactory,ImaDaiStreamError} from '../src/ads/dai.js';
 import {openVideoSource} from '../src/browser.js';
 import {VideoSessionCleanupError} from '../src/session.js';
 
@@ -34,7 +34,7 @@ function fixture(options={}){
     removeEventListener(...args){this.boundary.remove(...args)}
     requestStream(request){calls.push(['request',request]);if(options.syncLoad)this.loaded()}
     emit(name,data={}){this.boundary.emit(name,{getStreamData:()=>data})}
-    loaded(data={url:'https://example.test/stream.m3u8',manifestFormat:'hls',streamId:'sample'}){this.emit('LOADED',data)}
+    loaded(data={url:options.dash?'https://example.test/stream.mpd':'https://example.test/stream.m3u8',manifestFormat:options.dash?'dash':'hls',streamId:'sample'}){this.emit('LOADED',data)}
     reset(){calls.push('reset');if(options.resetFailure)throw Error('reset failed')}
     processMetadata(...args){calls.push(['metadata',...args])}
     contentTimeForStreamTime(time){return Math.max(0,time-2)}
@@ -55,12 +55,35 @@ function fixture(options={}){
     fail(fatal=true){this.boundary.emit('hlsError','hlsError',{fatal})}
     destroy(){calls.push('engine-destroy');if(options.destroyFailure)throw Error('engine destroy failed')}
   }
+  class Shaka{
+    static isBrowserSupported(){return !options.unsupported}
+    constructor(){
+      this.boundary=target();this.live=options.live??false;this.abr=true;
+      engines.push(this);calls.push('shaka');
+    }
+    addEventListener(...args){this.boundary.add(...args)}
+    removeEventListener(...args){this.boundary.remove(...args)}
+    async attach(element){assert.equal(element,video);calls.push('attach');await options.attachGate?.promise}
+    async load(url,startTime,mimeType){
+      calls.push(['dash-load',url,startTime,mimeType]);await options.loadGate?.promise;
+    }
+    isLive(){return this.live}
+    getVariantTracks(){return [{id:1,height:360,bandwidth:1000000,active:true,audioId:1}]}
+    getTextTracks(){return []}
+    getConfiguration(){return {abr:{enabled:this.abr}}}
+    configure(path,value){assert.equal(path,'abr.enabled');this.abr=value;return true}
+    selectVariantTrack(){}
+    selectTextTrack(){}
+    region(detail){this.boundary.emit('timelineregionenter',{detail})}
+    fail(severity=2){this.boundary.emit('error',{detail:{severity,code:1,message:'Shaka failed'}})}
+    async destroy(){calls.push('engine-destroy');await options.destroyGate?.promise;if(options.destroyFailure)throw Error('engine destroy failed')}
+  }
   const api={StreamManager:Manager,StreamEvent:{Type:Object.fromEntries(names.map(name=>[name,name]))}};
   const request={videoId:'sample'},source={kind:'dai',src:'movie'};
-  const factory=createImaDaiHlsSourceFactory(api,Hls,{adUiElement,createRequest:()=>request,onState:value=>states.push(value),onSession:value=>handles.push(value),onError:error=>errors.push(error),...options.factory});
+  const factory=(options.dash?createImaDaiShakaSourceFactory:createImaDaiHlsSourceFactory)(api,options.dash?Shaka:Hls,{adUiElement,createRequest:()=>request,onState:value=>states.push(value),onSession:value=>handles.push(value),onError:error=>errors.push(error),...options.factory});
   const controller=new AbortController();
   const open=(signal=controller.signal)=>openVideoSource(source,{video,factories:{dai:factory},signal});
-  return {api,Hls,video,media,adUiElement,source,request,factory,open,controller,calls,managers,engines,states,errors,handles,
+  return {api,Hls,Shaka,video,media,adUiElement,source,request,factory,open,controller,calls,managers,engines,states,errors,handles,
     manager:()=>managers.at(-1),engine:()=>engines.at(-1)};
 }
 
@@ -318,4 +341,85 @@ test('seek readiness follows HLS metadata without duplicate SDK-state publicatio
   assert.equal(f.states.length,notices+2);
   await session.destroy();
   assert.equal(f.media.count(),0);assert.equal(f.engine().boundary.count(),0);
+});
+
+
+test('full-service DASH VOD shares DAI lifetime and forwards Shaka manifest events with exact timestamps',async()=>{
+  const f=fixture({dash:true,syncLoad:true,factory:{enableVodSeeking:true,configure(engine){assert.equal(engine,f.engine());engine.configure('abr.enabled',false)}}});
+  const session=await f.open(),player=session.player,handle=f.handles[0];
+  assert.deepEqual(f.calls,['manager','shaka','attach',['request',f.request],['dash-load','https://example.test/stream.mpd',undefined,'application/dash+xml']]);
+  assert.equal(handle.getState().phase,'stream');assert.equal(player.capabilities.seek,true);
+  f.engine().region({schemeIdUri:'urn:other',startTime:4,eventNode:{attributes:{messageData:'ignore'}}});
+  f.engine().region({schemeIdUri:'urn:google:dai:2018',startTime:1.5,eventNode:{attributes:{messageData:'google_one'}}});
+  f.engine().region({schemeIdUri:'urn:google:dai:2018',startTime:2,eventElement:{attributes:{messageData:{value:'google_two'}}}});
+  assert.deepEqual(f.calls.filter(x=>Array.isArray(x)&&x[0]==='metadata'),[
+    ['metadata','urn:google:dai:2018','google_one',1.5],['metadata','urn:google:dai:2018','google_two',2]
+  ]);
+  f.manager().setCuePoints([{start:0,end:2,played:true},{start:5,end:7,played:false}]);
+  f.video.currentTime=3;
+  await player.seek(10);assert.equal(f.video.currentTime,5);
+  f.manager().emit('AD_BREAK_STARTED');f.manager().emit('AD_PERIOD_STARTED');
+  await assert.rejects(player.setQuality('auto'),ImaDaiStreamError);
+  f.manager().cuepoints[1].played=true;f.video.currentTime=7;
+  f.manager().emit('AD_BREAK_ENDED');f.manager().emit('AD_PERIOD_ENDED');
+  assert.equal(f.video.currentTime,10);assert.equal(handle.getState().seek.pending,false);
+  await player.setQuality('auto');assert.equal(f.engine().abr,true);
+  await session.destroy();assert.equal(f.engine().boundary.count(),0);assert.equal(f.manager().boundary.count(),0);
+  assert.equal(f.media.count(),0);assert.equal(handle.getState().phase,'disposed');
+});
+
+test('DASH opening waits for Shaka load and awaits disposal after cancellation of attach or load',async()=>{
+  for(const phase of ['attach','load']){
+    const hold=deferred(),destroyGate=deferred();
+    const f=fixture({dash:true,syncLoad:true,[phase+'Gate']:hold,destroyGate});
+    const pending=f.open(),rejected=assert.rejects(pending,{name:'AbortError'});
+    await flush();
+    const requests=()=>f.calls.filter(x=>Array.isArray(x)&&x[0]==='request').length;
+    assert.equal(requests(),phase==='attach'?0:1);
+    f.controller.abort();await flush();
+    assert.ok(f.calls.includes('engine-destroy'));
+    let settled=false;rejected.then(()=>{settled=true});await flush();assert.equal(settled,false);
+    hold.resolve();await flush();
+    assert.equal(requests(),phase==='attach'?0:1);
+    destroyGate.resolve();await rejected;
+    assert.equal(f.engine().boundary.count(),0);assert.equal(f.handles.length,0);
+  }
+});
+
+test('DASH rejects wrong manifest format, live playback and fatal initialization errors',async()=>{
+  for(const mode of ['format','live','fatal','load rejection']){
+    const gate=deferred(),f=fixture({dash:true,syncLoad:false,live:mode==='live',loadGate:mode==='load rejection'?gate:undefined});
+    const pending=f.open(),rejected=assert.rejects(pending);await flush();
+    if(mode==='format')f.manager().loaded({url:'https://example.test/stream.m3u8',manifestFormat:'hls'});
+    else if(mode==='fatal')f.engine().fail();
+    else{
+      f.manager().loaded();
+      if(mode==='load rejection')gate.reject(Error('load rejected'));
+    }
+    await rejected;assert.ok(f.calls.includes('reset'));assert.ok(f.calls.includes('engine-destroy'));
+    assert.equal(f.engine().boundary.count(),0);assert.equal(f.handles.length,0);
+  }
+});
+
+test('malformed DASH advertising metadata fails closed and never reaches the SDK',async()=>{
+  const f=fixture({dash:true,syncLoad:true}),session=await f.open(),errors=[];
+  session.player.subscribeErrors(error=>errors.push(error));
+  await session.player.play();
+  f.engine().region({schemeIdUri:'urn:google:dai:2018',startTime:NaN,eventNode:{attributes:{messageData:'google_invalid'}}});
+  assert.equal(f.video.paused,true);assert.equal(f.handles[0].getState().phase,'failed');
+  assert.equal(errors[0].message,'Invalid DASH DAI timed metadata');
+  assert.equal(f.calls.filter(x=>Array.isArray(x)&&x[0]==='metadata').length,0);
+  await session.destroy();
+});
+
+test('Shaka configuration, browser support and asynchronous cleanup failures are explicit',async()=>{
+  const f=fixture({dash:true,unsupported:true});
+  await assert.rejects(f.open(),/Shaka is not supported/);
+  const config=fixture({dash:true,factory:{configure(){throw Error('configuration rejected')}}});
+  await assert.rejects(config.open(),/configuration rejected/);
+  assert.ok(config.calls.includes('engine-destroy'));
+  const cleanup=fixture({dash:true,syncLoad:true,destroyFailure:true}),session=await cleanup.open();
+  await assert.rejects(session.destroy(),AggregateError);
+  await assert.rejects(cleanup.open(),/already owns/);
+  assert.ok(cleanup.calls.includes('clear:src'));
 });
