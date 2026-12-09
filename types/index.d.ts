@@ -174,3 +174,5 @@ export interface VideoPlayerOptions {
   readonly dynamicCapabilities?: boolean;
 }
 export function createVideoPlayer(provider: VideoProvider, options?: VideoPlayerOptions): VideoPlayer;
+
+export type {VideoContentCoordinates,VideoContentCoordinatesResolver} from './content-time.js';

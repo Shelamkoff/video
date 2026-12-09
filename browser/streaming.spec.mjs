@@ -512,3 +512,68 @@ test('stitched VOD observer projects real native media progress into content and
   await page.evaluate(()=>window.stitchedTest.player.destroy());
   expect(await page.evaluate(()=>window.stitchedTest.observer.getState().phase)).toBe('unknown');
 });
+
+
+test('stitched content history, chapters, resume and segment navigation use content coordinates with real native media',async({page})=>{
+  test.setTimeout(45000);
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {createVideoPlaylist}=await import('/src/playlist.js');
+    const {createVideoHistory}=await import('/src/history.js');
+    const {createVideoResume}=await import('/src/resume.js');
+    const {createVideoChapters,createChapterNavigation}=await import('/src/chapters.js');
+    const {createVideoSegments,createSegmentSkip}=await import('/src/segments.js');
+    const {createStitchedTimeline,createStitchedContentCoordinates}=await import('/src/ads/ssai.js');
+    const video=document.querySelector('#media');
+    const player=createVideoPlayer(createNativeProvider(video));
+    await player.loadSource({kind:'native',src:'/test-media/sintel/trailer.mp4'});
+    window.mappedTest={player,video,init(){
+      // The fixture uses synthetic ad intervals, not a monetized service.
+      const timeline=createStitchedTimeline(video.duration,[{id:'pre',start:0,end:2},{id:'mid',start:5,end:7},{id:'post',start:10,end:video.duration}]);
+      const mapping=createStitchedContentCoordinates(player,timeline);
+      const coordinates=revision=>revision===mapping.sourceRevision?mapping:null;
+      const playlist=createVideoPlaylist(player,[{id:'movie',source:{kind:'native',src:'/test-media/sintel/trailer.mp4'}}],{initialIndex:0});
+      const values=new Map(),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};
+      const history=createVideoHistory(player,playlist,{key:'content',storage,coordinates});
+      const resume=createVideoResume(player,{key:'content',storage,minPosition:.1,endThreshold:0,coordinates});
+      const skip=createSegmentSkip(player,createVideoSegments([{id:'intro',kind:'intro',start:0,end:2}]),{coordinates});
+      const chapters=createChapterNavigation(player,createVideoChapters([{start:0,title:'Opening'},{start:2,title:'Scene 1'},{start:3.5,title:'Scene 2'},{start:4,title:'Scene 3'}]),{coordinates});
+      player.use(history.plugin);
+      Object.assign(window.mappedTest,{timeline,playlist,history,resume,skip,chapters});
+    }};
+  });
+  const video=page.locator('#media');
+  await expect.poll(()=>video.evaluate(el=>el.duration),{timeout:10000}).toBeGreaterThan(11);
+  await expect.poll(()=>video.evaluate(el=>el.seekable.length),{timeout:10000}).toBeGreaterThan(0);
+  await page.evaluate(()=>window.mappedTest.init());
+  expect(await page.evaluate(()=>window.mappedTest.history.save())).toBeNull();
+  expect(await page.evaluate(()=>window.mappedTest.chapters.getCurrent())).toBeNull();
+  await page.evaluate(()=>window.mappedTest.player.play());
+  await expect.poll(()=>video.evaluate(el=>el.currentTime),{timeout:10000}).toBeGreaterThan(2.2);
+  await page.evaluate(()=>window.mappedTest.player.pause());
+  const first=await page.evaluate(async()=>{
+    const t=window.mappedTest,record=await t.history.save();
+    return {duration:record?.duration,content:record?.position,raw:t.video.currentTime,chapter:(await t.chapters.getCurrent())?.title,candidate:(await t.skip.getCandidate())?.id};
+  });
+  expect(first.duration).toBe(6);expect(first.content).toBeCloseTo(first.raw-2,4);
+  expect(first.chapter).toBe('Opening');expect(first.candidate).toBe('intro');
+  expect(await page.evaluate(()=>window.mappedTest.skip.skip('intro'))).toBe(true);
+  await expect.poll(()=>video.evaluate(el=>el.seeking)).toBe(false);
+  await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(4,1);
+  expect(await page.evaluate(()=>window.mappedTest.chapters.seek(4))).toBe(false);
+  await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(4,1);
+  await page.evaluate(()=>window.mappedTest.player.play());
+  await expect.poll(()=>video.evaluate(el=>el.currentTime),{timeout:10000}).toBeGreaterThan(7.2);
+  await page.evaluate(()=>window.mappedTest.player.pause());
+  expect(await page.evaluate(()=>window.mappedTest.chapters.seek(4))).toBe(true);
+  await expect.poll(()=>video.evaluate(el=>el.seeking)).toBe(false);
+  await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(8,1);
+  expect(await page.evaluate(()=>window.mappedTest.resume.save())).toBeCloseTo(4,1);
+  expect(await page.evaluate(()=>window.mappedTest.chapters.seek(3.5))).toBe(true);
+  await expect.poll(()=>video.evaluate(el=>el.seeking)).toBe(false);
+  await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(7.5,1);
+  expect(await page.evaluate(()=>window.mappedTest.resume.restore())).toBeCloseTo(4,1);
+  await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(8,1);
+  await page.evaluate(()=>{const t=window.mappedTest;t.skip.destroy();t.chapters.destroy();t.playlist.destroy();t.player.destroy()});
+});

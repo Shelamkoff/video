@@ -60,7 +60,7 @@ const dashPlayer = createVideoPlayer(createShakaProvider(video, shaka));
 await dashPlayer.loadSource({kind:'shaka',src:'/manifest.mpd'});
 dashPlayer.destroy();
 
-import { createVideoChapters } from '@shelamkoff/video/chapters';
+import { createVideoChapters,createChapterNavigation } from '@shelamkoff/video/chapters';
 const chapterIndex=createVideoChapters([{start:0,title:'Intro'},{start:12,title:'Scene 1'}]);
 const chapterTitle: string | undefined=chapterIndex.at(15)?.title;
 
@@ -250,7 +250,7 @@ const vmapPlan=createVmapPlan('<vmap:VMAP xmlns:vmap="http://www.iab.net/videosu
 const vmapRequest=createVmapImaRequestFactory({getPlan:()=>vmapPlan,createRequest:()=>({adTagUrl:'',adsResponse:''})});
 const vmapProvider:AdProvider=createImaAdProvider(ima,imaLoader,{createRequest:vmapRequest,getSize:()=>({width:640,height:360})});
 
-import {createStitchedTimeline,createStitchedAdObserver} from '@shelamkoff/video/ads/ssai';
+import {createStitchedTimeline,createStitchedAdObserver,createStitchedContentCoordinates} from '@shelamkoff/video/ads/ssai';
 const stitchedTimeline=createStitchedTimeline(140,[{id:'pre',start:0,end:20}]);
 const stitchedObserver=createStitchedAdObserver(sourcePlayer,stitchedTimeline);
 const offStitched=sourcePlayer.use(stitchedObserver.plugin);
@@ -270,3 +270,15 @@ import {createImaDaiShakaSourceFactory,type ImaDaiDashApi} from '@shelamkoff/vid
 declare const daiDashApi:ImaDaiDashApi<{videoId:string}>;
 declare const daiShaka:new()=>ShakaEngine & {attach(video:HTMLVideoElement):Promise<void>;destroy():Promise<void>;isLive():boolean};
 const daiDashFactory=createImaDaiShakaSourceFactory(daiDashApi,daiShaka,{adUiElement:root,createRequest:()=>({videoId:'sample'}),enableVodSeeking:true});
+
+import type {VideoContentCoordinates,VideoContentCoordinatesResolver} from '@shelamkoff/video';
+const stitchedCoordinates:VideoContentCoordinates=createStitchedContentCoordinates(sourcePlayer,stitchedTimeline,{
+  authorizeSeek:({crossedBreaks})=>crossedBreaks.length===0
+});
+const resolveStitchedCoordinates:VideoContentCoordinatesResolver=revision=>revision===stitchedCoordinates.sourceRevision?stitchedCoordinates:null;
+const mappedHistory=createVideoHistory(sourcePlayer,serial,{key:'content:series',storage:localStorage,coordinates:resolveStitchedCoordinates});
+const mappedResume=createVideoResume(sourcePlayer,{key:'content:movie',storage:localStorage,coordinates:resolveStitchedCoordinates});
+const mappedSegments=createSegmentSkip(sourcePlayer,segmentIndex,{coordinates:resolveStitchedCoordinates});
+const mappedChapters=createChapterNavigation(sourcePlayer,chapterIndex,{coordinates:resolveStitchedCoordinates});
+await mappedHistory.save();await mappedResume.restore();await mappedSegments.getCandidate();await mappedChapters.seek(12);
+mappedSegments.destroy();mappedChapters.destroy();
