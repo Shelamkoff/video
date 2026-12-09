@@ -1,0 +1,70 @@
+name: WebKit media platform comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/webkit-platform.yml'
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: node scripts/browser-fixture.mjs
+      - name: Record media fixture checksums
+        run: |
+          cd .test-media
+          sha256sum fixture.mp4 fixture-bunny.mp4 native-chapters.vtt > platform-fixtures.sha256
+          cat platform-fixtures.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webkit-platform-fixtures
+          path: .test-media/
+          include-hidden-files: true
+          if-no-files-found: error
+  compare:
+    needs: fixtures
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-package-lock
+      - if: runner.os == 'Linux'
+        run: npx playwright install --with-deps webkit
+      - if: runner.os == 'macOS'
+        run: npx playwright install webkit
+      - uses: actions/download-artifact@v4
+        with:
+          name: webkit-platform-fixtures
+          path: .test-media/
+      - name: Verify identical fixture bytes and record browser environment
+        run: |
+          (cd .test-media && shasum -a 256 -c platform-fixtures.sha256)
+          uname -a
+          node --version
+          npx playwright --version
+          cat node_modules/playwright-core/browsers.json
+      - name: Compare controlled native and managed concurrent media
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'concurrent HTTP media platform isolation:'
+      - name: Repeat actual chapter and sprite integrations
+        if: always()
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native matching layout and hidden preview surfaces preserve HTTP chapter video metadata|native WebVTT chapter track loads automatically and explicit metadata overrides it$|WebVTT sprites crop the correct image region without starting another video request$'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: webkit-platform-evidence-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: ignore

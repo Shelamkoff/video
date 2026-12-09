@@ -220,3 +220,102 @@ for(const mode of ['cloned-layout','view-without-track']){
     }finally{await page.evaluate(()=>window.isolatedViewLayout.destroy())}
   });
 }
+
+
+// A controlled two-surface experiment without the demo bootstrap. Native
+// cases use the same media URLs, classes, layout and hidden preview markup,
+// but do not import the player for surfaces marked native.
+for(const [primaryMode,secondaryMode] of [
+  ['native','native'],['view','native'],['native','view'],['view','view']
+]){
+  test('concurrent HTTP media platform isolation: '+primaryMode+' / '+secondaryMode,async({page})=>{
+    await page.goto('/browser/streaming.html');
+    await page.addStyleTag({url:'/src/styles.css'});
+    await page.addStyleTag({url:'/demo.css'});
+    await page.evaluate(async({primaryMode,secondaryMode})=>{
+      document.body.replaceChildren();
+      const host=document.createElement('section');host.className='demo';
+      host.style.width='640px';document.body.append(host);
+      const entries=[],events=[];
+      let createVideoPlayer,createNativeProvider,mountVideoView;
+      if(primaryMode==='view'||secondaryMode==='view'){
+        ({createVideoPlayer}=await import('/src/index.js'));
+        ({createNativeProvider}=await import('/src/native.js'));
+        ({mountVideoView}=await import('/src/view.js'));
+      }
+      function add(mode,id){
+        const root=document.createElement('div'),video=document.createElement('video');
+        root.id=id;root.className='vp-player';
+        video.id=id+'-media';video.muted=true;video.playsInline=true;video.preload='metadata';
+        video.controls=true;
+        const entry={id,mode,root,video,player:null,view:null};
+        entries.push(entry);
+        for(const name of ['loadstart','emptied','durationchange','loadedmetadata','loadeddata','canplay','suspend','error']){
+          video.addEventListener(name,event=>events.push({
+            id,event:event.type,duration:String(video.duration),readyState:video.readyState,
+            networkState:video.networkState,time:performance.now()
+          }));
+        }
+        // Match the source-before-mount order of the sprite regression.
+        video.src='/test-media/sintel/trailer.mp4';
+        root.append(video);host.append(root);
+        if(mode==='view'){
+          entry.player=createVideoPlayer(createNativeProvider(video));
+          entry.view=mountVideoView(root,entry.player,{
+            video,autoChapters:false,previewSource:video.src
+          });
+        }else{
+          const layer=document.createElement('div');layer.className='vp-layer';
+          layer.innerHTML='<div class="vp-bottom"><div class="vp-timeline"><div class="vp-track"><div class="vp-preview" hidden><video muted playsinline preload="none" hidden></video></div></div></div></div>';
+          root.append(layer);video.controls=false;
+        }
+      }
+      function snapshot(){
+        return {events:[...events],entries:entries.map(({id,mode,video,root})=>({
+          id,mode,src:video.currentSrc,duration:String(video.duration),
+          readyState:video.readyState,networkState:video.networkState,
+          error:video.error?.code??null,
+          seekable:Array.from({length:video.seekable.length},(_,i)=>[video.seekable.start(i),video.seekable.end(i)]),
+          previewSource:root.querySelector('.vp-preview video')?.getAttribute('src')??null,
+          seekDisabled:root.querySelector('[data-vp=seek]')?.disabled??null
+        }))};
+      }
+      function destroy(){
+        const failures=[];
+        const cleanup=fn=>{try{fn()}catch(error){failures.push(error)}};
+        for(const entry of entries.splice(0).reverse()){
+          cleanup(()=>entry.view?.destroy());cleanup(()=>entry.player?.destroy());
+          cleanup(()=>entry.video.pause());cleanup(()=>entry.video.removeAttribute('src'));
+          cleanup(()=>entry.video.load());cleanup(()=>entry.root.remove());
+        }
+        host.remove();
+        if(failures.length)throw new AggregateError(failures,'Media platform diagnostic cleanup failed');
+      }
+      window.mediaPlatformIsolation={
+        addSecondary:()=>add(secondaryMode,'platform-secondary'),
+        snapshot,destroy
+      };
+      add(primaryMode,'platform-primary');
+    },{primaryMode,secondaryMode});
+    const primary=page.locator('#platform-primary-media'),secondary=page.locator('#platform-secondary-media');
+    try{
+      await expect.poll(()=>primary.evaluate(video=>video.duration),{timeout:10000}).toBeGreaterThan(6);
+      if(primaryMode==='view')await expect(page.locator('#platform-primary').getByRole('slider',{name:'Seek'})).toBeEnabled();
+      await page.evaluate(()=>window.mediaPlatformIsolation.addSecondary());
+      await expect.poll(()=>secondary.evaluate(video=>video.duration),{timeout:15000}).toBeGreaterThan(6);
+      await expect.poll(()=>primary.evaluate(video=>video.duration)).toBeGreaterThan(6);
+      for(const [id,mode] of [['platform-primary',primaryMode],['platform-secondary',secondaryMode]]){
+        if(mode==='view')await expect(page.locator('#'+id).getByRole('slider',{name:'Seek'})).toBeEnabled();
+        // Neither the native control case nor the managed case requests a
+        // preview video while the pointer remains outside its timeline.
+        expect(await page.locator('#'+id+' .vp-preview video').getAttribute('src')).toBeNull();
+      }
+    }catch(error){
+      const evidence=await page.evaluate(()=>window.mediaPlatformIsolation.snapshot()).catch(()=>null);
+      console.log('Concurrent media platform isolation evidence',primaryMode,secondaryMode,JSON.stringify(evidence));
+      throw error;
+    }finally{
+      await page.evaluate(()=>window.mediaPlatformIsolation.destroy());
+    }
+  });
+}
