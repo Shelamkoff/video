@@ -76,3 +76,8 @@ Add strict declarations and executable tests for malformed storage, partial upda
 
 
 The native view adds an optional onPreferenceChanged(field) callback, invoked after an acknowledged user settings command and only while its source/DOM generation remains current. Failures are reported through the view without undoing an accepted command. It does not import the store or automatically persist provider events. The series demo uses this callback to capture one field and applies saved preferences once per accepted source revision before its ad-aware play command, waiting for metadata when preferences exist. Errors are visible and do not permanently disable content playback.
+
+
+## Per-content advertising schedules
+
+The schedule option also accepts a synchronous resolver called with sourceRevision and contentRevision. The host resolves/fetches and validates its advertising plan before calling ad-aware play. Resolve lazily on the first explicit break/play or eligible automatic scheduling observation, copy and validate the resulting breaks, and cache once per logical content revision. No asynchronous resolver or silent empty-schedule fallback: missing/invalid data rejects explicit play and automatic observations report errors. Transport reload retains the schedule and attempted IDs; logical content changes invalidate the cache. Guard reentrant resolution and revision changes during host callbacks. AdBreakContext carries the logical contentRevision for selecting the correct per-content request metadata. Static schedules remain unchanged.

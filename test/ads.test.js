@@ -191,3 +191,49 @@ test('a cancelled but unsettled provider keeps a visible reservation until clean
   assert.equal(ads.getState().phase,'idle');
   f.player.destroy();
 });
+
+
+test('per-content schedules resolve lazily and retain the same consumed breaks through reload',async()=>{
+  const f=fixture(),resolved=[],played=[];
+  const ads=createAdController(f.player,{
+    schedule:ctx=>{resolved.push(ctx);return [{id:'pre-'+ctx.contentRevision,position:'pre'},{id:'mid-'+ctx.contentRevision,position:20}]},
+    providers:[provider('direct',ctx=>{played.push([ctx.break.id,ctx.contentRevision,ctx.sourceRevision]);ctx.markStarted();return 'completed'})]
+  });
+  f.player.use(ads.plugin);
+  await f.player.loadSource({kind:'custom',src:'a'});await flush();
+  assert.equal(resolved.length,0);
+  await ads.play();await flush();
+  f.update({currentTime:25});await flush();
+  assert.deepEqual(played,[['pre-1',1,1],['mid-1',1,1]]);
+  await f.player.reloadSource();await ads.play();await flush();
+  assert.equal(resolved.length,1);assert.equal(played.length,2);
+  await f.player.loadSource({kind:'custom',src:'b'});await ads.play();await flush();
+  assert.deepEqual(resolved.map(x=>x.contentRevision),[1,2]);
+  assert.deepEqual(played.at(-1),['pre-2',2,3]);f.player.destroy();
+});
+
+test('missing or malformed schedule rejects explicit playback without silently using stale breaks',async()=>{
+  const f=fixture();let plan=null;
+  const calls=[];
+  const ads=createAdController(f.player,{schedule:()=>plan,providers:[provider('direct',ctx=>{calls.push(ctx.break.id);ctx.markStarted();return 'completed'})]});
+  f.player.use(ads.plugin);
+  await assert.rejects(ads.play(),TypeError);assert.deepEqual(f.calls,[]);
+  plan=[{id:'one',position:'pre'}];await ads.play();await flush();
+  await f.player.loadSource({kind:'custom',src:'b'});
+  plan=null;await assert.rejects(ads.play(),TypeError);
+  assert.deepEqual(calls,['one']);assert.deepEqual(f.calls,['content-play','load:b']);
+  plan=[{id:'two',position:'pre'}];await ads.play();assert.deepEqual(calls,['one','two']);f.player.destroy();
+});
+
+test('source changes or reentrant play during synchronous schedule resolution do not use a stale plan',async()=>{
+  const f=fixture();let changing,nested,first=true;
+  const ads=createAdController(f.player,{providers:[],schedule(){
+    if(first){first=false;nested=ads.play();changing=f.player.loadSource({kind:'custom',src:'b'})}
+    return [{id:'pre',position:'pre'}];
+  }});
+  f.player.use(ads.plugin);
+  const play=ads.play();const nestedFailure=assert.rejects(nested,/already being resolved/);
+  await assert.rejects(play,{name:'AbortError'});await nestedFailure;await changing;
+  assert.deepEqual(f.calls,['load:b']);
+  await ads.play();assert.deepEqual(f.calls,['load:b','content-play']);f.player.destroy();
+});

@@ -39,12 +39,34 @@ function cancellation(message){const error=new Error(message);error.name='AbortE
 export function createAdController(player,{providers,schedule=[],onError=error=>console.error(error),onEvent=()=>{},onContentEnded}={}){
   if(!player||typeof player.getState!=='function'||typeof player.play!=='function'||typeof player.pause!=='function')throw new TypeError('Expected a video player');
   if(typeof onError!=='function'||typeof onEvent!=='function'||(onContentEnded!==undefined&&typeof onContentEnded!=='function'))throw new TypeError('Expected advertising callbacks');
-  const registered=registerProviders(providers),breaks=scheduleBreaks(schedule);
-  const byId=new Map(breaks.map(value=>[value.id,value]));
-  const mid=breaks.filter(value=>typeof value.position==='number').sort((a,b)=>a.position-b.position);
-  const pre=breaks.filter(value=>value.position==='pre'),post=breaks.filter(value=>value.position==='post');
+  const registered=registerProviders(providers);
+  function compileSchedule(input){
+    const breaks=scheduleBreaks(input);
+    return {
+      byId:new Map(breaks.map(value=>[value.id,value])),
+      mid:breaks.filter(value=>typeof value.position==='number').sort((a,b)=>a.position-b.position),
+      pre:breaks.filter(value=>value.position==='pre'),post:breaks.filter(value=>value.position==='post')
+    };
+  }
+  const resolveSchedule=typeof schedule==='function'?schedule:null;
+  const fixedSchedule=resolveSchedule?null:compileSchedule(schedule);
+  let cachedSchedule=null,resolvingSchedule=false;
   const attempted=new Set(),listeners=new Set();
   let revision=player.sourceRevision,contentRevision=player.contentRevision,installed=false,disposed=false,operation=null,armed=false,readToken=null,dirty=false,completion=null;
+  function currentSchedule(){
+    if(fixedSchedule)return fixedSchedule;
+    if(cachedSchedule?.contentRevision===contentRevision)return cachedSchedule.value;
+    if(resolvingSchedule)throw new Error('Advertising schedule is already being resolved');
+    resolvingSchedule=true;
+    const source=player.sourceRevision,logical=player.contentRevision;
+    try{
+      const value=compileSchedule(resolveSchedule(Object.freeze({sourceRevision:source,contentRevision:logical})));
+      if(!installed||disposed||player.destroyed||player.sourceLoading||player.sourceRevision!==source||
+        player.contentRevision!==logical||operation)throw cancellation('Advertising schedule changed during resolution');
+      cachedSchedule={contentRevision:logical,value};
+      return value;
+    }finally{resolvingSchedule=false}
+  }
   function snapshot(){
     const visible=operation?.revision===revision&&!operation.controller.signal.aborted?operation:null;
     return Object.freeze({sourceRevision:revision,installed,busy:installed&&operation!==null,phase:disposed?'disposed':visible?(visible.attempt?.started?'playing':'preparing'):operation?'cancelling':'idle',
@@ -72,6 +94,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
     if(revision===player.sourceRevision)return;
     revision=player.sourceRevision;
     if(contentRevision!==player.contentRevision){contentRevision=player.contentRevision;attempted.clear()}
+    if(cachedSchedule&&cachedSchedule.contentRevision!==contentRevision)cachedSchedule=null;
     armed=false;readToken=null;dirty=false;
     operation?.controller.abort(cancellation('Content source changed'));
     const previousCompletion=completion;completion=null;
@@ -88,7 +111,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
   }
   function begin(){
     requireIdle();
-    const op={revision,controller:new AbortController(),break:null,attempt:null};
+    const op={revision,contentRevision,controller:new AbortController(),break:null,attempt:null};
     operation=op;notify();return op;
   }
   async function execute(op,adBreak){
@@ -101,7 +124,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
       const attempt={provider,started:false,skipping:false,context:null};
       op.attempt=attempt;
       const isCurrent=()=>current(op)&&op.attempt===attempt;
-      const context=Object.freeze({break:adBreak,sourceRevision:op.revision,signal:op.controller.signal,
+      const context=Object.freeze({break:adBreak,sourceRevision:op.revision,contentRevision:op.contentRevision,signal:op.controller.signal,
         markStarted(){
           if(!isCurrent())return false;
           if(!attempt.started){attempt.started=true;event('provider-started',op,provider);notify()}
@@ -172,7 +195,8 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
         if(state.ended===true){
           if(!armed)return;
           armed=false;
-          const due=post.filter(value=>!attempted.has(value.id));
+          const due=currentSchedule().post.filter(value=>!attempted.has(value.id));
+          if(!valid()||operation)return;
           if(due.length){
             const result=await operate(due,'auto',state);
             if(result==='cancelled')return;
@@ -192,7 +216,8 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
         }
         if(state.ended!==false||state.paused!==false||state.seeking===true)return;
         armed=true;
-        const due=Number.isFinite(state.currentTime)?mid.find(value=>value.position<=state.currentTime&&!attempted.has(value.id)):null;
+        const due=Number.isFinite(state.currentTime)?currentSchedule().mid.find(value=>value.position<=state.currentTime&&!attempted.has(value.id)):null;
+        if(!valid()||operation)return;
         if(due)await operate([due],'auto',state);
       }catch(error){if(valid())report(error,operation)}
       finally{
@@ -233,12 +258,13 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
         const previousCompletion=completion;completion=null;readToken=null;armed=false;dirty=false;
         previousCompletion.abort(cancellation('Content replayed'));
       }
-      const result=await operate(pre.filter(value=>!attempted.has(value.id)),'play');
+      const selected=currentSchedule().pre.filter(value=>!attempted.has(value.id));
+      const result=await operate(selected,'play');
       if(result==='cancelled')throw cancellation('Content playback cancelled');
     },
     async runBreak(breakId){
       requireIdle();
-      const adBreak=byId.get(breakId);
+      const adBreak=currentSchedule().byId.get(breakId);
       if(!adBreak)throw new RangeError('Unknown ad break');
       if(attempted.has(breakId))return 'already-attempted';
       return operate([adBreak],'manual');

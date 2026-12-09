@@ -6,6 +6,8 @@ export type AdBreakOutcome = AdProviderOutcome | 'failed' | 'cancelled' | 'alrea
 export interface AdBreakContext {
   readonly break: AdBreak;
   readonly sourceRevision: number;
+  /** Logical content identity; unchanged on transport reload. */
+  readonly contentRevision: number;
   readonly signal: AbortSignal;
   /** Call before any ad playback/impression. False means the request is no longer current. */
   markStarted(): boolean;
@@ -47,9 +49,14 @@ export interface AdContentEndedContext {
   /** Invalidated by source changes or plugin removal. */
   readonly signal: AbortSignal;
 }
+export interface AdScheduleContext {
+  readonly sourceRevision:number;
+  readonly contentRevision:number;
+}
 export interface AdControllerOptions {
   readonly providers: readonly AdProvider[];
-  readonly schedule?: readonly AdBreak[];
+  /** Static schedule, or synchronous resolver cached once per logical content generation. */
+  readonly schedule?: readonly AdBreak[] | ((context:AdScheduleContext)=>readonly AdBreak[]);
   readonly onError?: (error: unknown, context: AdFailureContext)=>void | Promise<void>;
   readonly onEvent?: (event: AdEvent)=>void | Promise<void>;
   /** After observed content completion and all post-rolls, including no-fill. */

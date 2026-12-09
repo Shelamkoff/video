@@ -239,3 +239,8 @@ const preload=createPlaylistPreload(streamManager,mixedPlaylist,{leadSeconds:15,
 const stopPreload=streamManager.player.use(preload.plugin);
 const preloadState:PlaylistPreloadState=preload.getState();
 preload.refresh();await preload.cancel();stopPreload();
+
+const perContentAds=createAdController(sourcePlayer,{
+  schedule:({contentRevision})=>[{id:'pre-'+contentRevision,position:'pre'}],
+  providers:[{id:'per-content',playBreak:context=>{const revision:number=context.contentRevision;return 'no-fill'}}]
+});
