@@ -955,3 +955,73 @@ for(const dash of [false,true]){
     });
   }
 }
+
+
+for(const dash of [false,true]){
+  for(const point of ['progress','skippable']){
+    for(const action of ['end','newer','fatal','dispose']){
+      test('DAI '+(dash?'DASH':'HLS')+' keeps '+action+' authoritative during '+point+' observation',async()=>{
+        const f=fixture({dash,syncLoad:true,syncManifest:true});
+        const session=await f.open();
+        let disposal;
+        try{
+          const manager=f.manager(),handle=f.handles[0];
+          manager.emit('AD_PERIOD_STARTED');
+          f.states.length=0;
+          let armed=true,reads=0;
+          function invalidate(){
+            if(!armed)return;
+            armed=false;
+            if(action==='end')manager.emit('AD_PERIOD_ENDED');
+            else if(action==='newer')manager.emit('AD_PROGRESS',{adProgressData:{currentTime:3,duration:5}});
+            else if(action==='fatal')f.engine().fail();
+            else disposal=session.destroy();
+          }
+          manager.getAdSkippableState=()=>{
+            if(point==='skippable'&&armed){invalidate();return true}
+            return false;
+          };
+          const data={get currentTime(){reads++;return 1},duration:5};
+          manager.boundary.emit('AD_PROGRESS',{getStreamData(){
+            if(point==='progress')invalidate();
+            return {adProgressData:data};
+          }});
+          if(disposal)await disposal;
+          assert.equal(armed,false);
+          assert.equal(reads,point==='progress'?0:1);
+          const expectedPhase=action==='end'?'stream':action==='newer'?'ad':action==='fatal'?'failed':'disposed';
+          const expectedProgress=action==='newer'?{currentTime:3,duration:5}:null;
+          const state=handle.getState();
+          assert.equal(state.phase,expectedPhase);
+          assert.deepEqual(state.progress,expectedProgress);
+          assert.equal(state.skippable,false);
+          assert.equal(f.states.length,1);
+          assert.deepEqual(f.states[0],state);
+        }finally{await (disposal??session.destroy())}
+        assert.equal(f.manager().boundary.count(),0);
+        assert.equal(f.engine().boundary.count(),0);
+      });
+    }
+  }
+}
+
+for(const dash of [false,true]){
+  test('DAI '+(dash?'DASH':'HLS')+' discards progress values invalidated while reading the SDK object',async()=>{
+    const f=fixture({dash,syncLoad:true,syncManifest:true});
+    const session=await f.open();
+    try{
+      const manager=f.manager(),handle=f.handles[0];
+      manager.emit('AD_PERIOD_STARTED');f.states.length=0;
+      manager.emit('AD_PROGRESS',{adProgressData:{
+        get currentTime(){manager.emit('AD_PERIOD_ENDED');return 1},
+        duration:5
+      }});
+      const state=handle.getState();
+      assert.equal(state.phase,'stream');
+      assert.equal(state.progress,null);
+      assert.equal(state.skippable,false);
+      assert.equal(f.states.length,1);
+      assert.deepEqual(f.states[0],state);
+    }finally{await session.destroy()}
+  });
+}

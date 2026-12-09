@@ -108,7 +108,7 @@ function createDaiFactory(api,transport,{
     const removers=[],errorListeners=new Set(),stateListeners=new Set(),stateRemovers=new Set();
     let manager,engine,closed=false,settled=false,opened=false,failed=false,issued=false,requested=false;
     let terminalError=null;
-    let adBreak=false,adPeriod=false,streamId=null,progress=null,skippable=false;
+    let adBreak=false,adPeriod=false,streamId=null,progress=null,skippable=false,adGeneration=0;
     let phase='requesting',timer=null,resolveOpening,rejectOpening,seekPolicy=null,lastSeekReady=null;
     let observedMode='unknown',manifestParsed=false;
     const saved={controls:video.controls,autoplay:video.autoplay,playbackRate:video.playbackRate};
@@ -167,25 +167,33 @@ function createDaiFactory(api,transport,{
       target[add](name,fn);
     }
     function updateAd(name,event){
+      const generation=++adGeneration;
+      const current=()=>!closed&&!failed&&adGeneration===generation;
       if(name==='AD_BREAK_STARTED')adBreak=true;
       else if(name==='AD_BREAK_ENDED')adBreak=false;
       else if(name==='AD_PERIOD_STARTED')adPeriod=true;
       else if(name==='AD_PERIOD_ENDED')adPeriod=false;
       phase=adBreak||adPeriod?'ad':'stream';
       if(phase==='stream'){progress=null;skippable=false}
-      else{
-        if(name==='AD_BREAK_STARTED'||name==='AD_PERIOD_STARTED')progress=null;
-        if(name==='AD_PROGRESS'){
-          const data=event.getStreamData()?.adProgressData;
-          const currentTime=finite(data?.currentTime),duration=finite(data?.duration);
-          progress=currentTime!==null&&duration!==null&&duration>0&&currentTime<=duration?Object.freeze({currentTime,duration}):null;
-        }
-        skippable=typeof manager.getAdSkippableState==='function'&&manager.getAdSkippableState()===true;
-      }
+      else if(name==='AD_BREAK_STARTED'||name==='AD_PERIOD_STARTED')progress=null;
+      // Preserve break transition order before SDK reads that may reenter.
       if(name==='AD_BREAK_STARTED')seekPolicy?.breakStarted();
       if(name==='AD_BREAK_ENDED')seekPolicy?.breakEnded();
+      if(!current())return;
+      if(phase==='ad'){
+        if(name==='AD_PROGRESS'){
+          const data=event.getStreamData()?.adProgressData;
+          if(!current())return;
+          const currentTime=finite(data?.currentTime),duration=finite(data?.duration);
+          if(!current())return;
+          progress=currentTime!==null&&duration!==null&&duration>0&&currentTime<=duration?Object.freeze({currentTime,duration}):null;
+        }
+        const available=typeof manager.getAdSkippableState==='function'&&manager.getAdSkippableState()===true;
+        if(!current())return;
+        skippable=available;
+      }
       publish();
-      seekPolicy?.advance();
+      if(current())seekPolicy?.advance();
     }
     function dispose(){
       if(disposal)return disposal;
