@@ -1217,6 +1217,20 @@ const mutants=[
     "if(observedMode!=='unknown'||!requested)return false;",
     "if(!requested)return false;",
     "test/dai.test.js"
+  ],
+  [
+    "DAI fatal transport errors terminate sessions",
+    "src/ads/dai.js",
+    "if(error.fatal===true){",
+    "if(false){",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI retains provider error identity",
+    "src/ads/dai.js",
+    "const value=transportError??Object.freeze",
+    "const value=Object.freeze",
+    "test/dai.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

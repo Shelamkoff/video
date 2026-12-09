@@ -501,3 +501,57 @@ test('explicit live HLS with unknown playlist mode aborts or times out without a
   await flush();t.mock.timers.tick(100);await failure;
   assert.equal(timed.handles.length,0);assert.ok(timed.calls.includes('engine-destroy'));
 });
+
+
+test('fatal transport errors terminate live DAI even without a public error observer',async()=>{
+  for(const dash of [false,true]){
+    const f=fixture({dash,live:true,syncLoad:true,syncManifest:true,factory:{streamMode:'live'}}),session=await f.open();
+    await session.player.play();
+    if(dash)f.engine().fail(1);else f.engine().fail(false);
+    assert.equal(f.handles[0].getState().phase,'stream');assert.equal(f.video.paused,false);
+    if(dash)f.engine().fail();else f.engine().fail();
+    assert.equal(f.handles[0].getState().phase,'failed');assert.equal(f.video.paused,true);
+    await assert.rejects(session.player.play(),ImaDaiStreamError);
+    assert.equal(f.errors.length,1);
+    await session.destroy();assert.equal(f.engine().boundary.count(),0);assert.equal(f.media.count(),0);
+  }
+});
+
+test('one owned transport error observer preserves error details without duplicates',async()=>{
+  for(const dash of [false,true]){
+    const f=fixture({dash,syncLoad:true,syncManifest:true}),session=await f.open(),seen=[],second=[];
+    const provider=dash?'shaka':'hls';
+    const before=f.engine().boundary.count();
+    const off=session.player.subscribeErrors(error=>seen.push(error));
+    session.player.subscribeErrors(error=>second.push(error));
+    assert.equal(f.engine().boundary.count(),before);
+    if(dash)f.engine().fail(1);else f.engine().fail(false);
+    assert.deepEqual(seen.map(x=>[x.provider,x.fatal]),[[provider,false]]);
+    assert.deepEqual(second,seen);
+    off();
+    if(dash)f.engine().fail();else f.engine().fail();
+    if(dash)f.engine().fail();else f.engine().fail();
+    assert.deepEqual(seen.map(x=>x.fatal),[false]);
+    assert.deepEqual(second.map(x=>[x.provider,x.fatal]),[[provider,false],[provider,true]]);
+    assert.equal(f.errors.length,1);
+    await session.destroy();
+  }
+});
+
+test('native media fatal errors stop the DAI session and detach the owned error observer',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true}),session=await f.open(),seen=[];
+  session.player.subscribeErrors(error=>seen.push(error));await session.player.play();
+  f.video.error={code:3,message:'decode failed'};f.media.emit('error');
+  assert.equal(f.video.paused,true);assert.equal(f.handles[0].getState().phase,'failed');
+  assert.deepEqual(seen,[{provider:'native',code:'3',message:'decode failed',fatal:true}]);
+  await assert.rejects(session.player.play(),ImaDaiStreamError);
+  await session.destroy();assert.equal(f.media.count(),0);
+});
+
+test('a native media failure during opening is terminal and does not issue another manifest request',async()=>{
+  const f=fixture(),pending=f.open(),failure=assert.rejects(pending,/Native DAI initialization failed/);
+  await flush();f.video.error={code:4,message:'unsupported media'};f.media.emit('error');
+  await failure;
+  assert.equal(f.handles.length,0);assert.equal(f.media.count(),0);
+  assert.ok(f.calls.includes('engine-destroy'));
+});
