@@ -96,13 +96,13 @@ export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}
   if(player.destroyed)return Promise.reject(new Error('Video player has been destroyed'));
   const revision=player.sourceRevision;
   return new Promise((resolve,reject)=>{
-    let settled=false,running=false,dirty=false,registering=true,pending=null;
+    let settled=false,readToken=null,dirty=false,registering=true,pending=null,sampling=false;
     const removers=[];
     const timer=setTimeout(()=>finish(new Error('Video metadata readiness timeout')),timeoutMs);
     function finish(error,state){
       if(settled)return;
       if(registering){pending??={error,state};return}
-      settled=true;clearTimeout(timer);
+      settled=true;readToken=null;clearTimeout(timer);
       const failures=[];
       for(const remove of removers.splice(0).reverse()){
         try{remove()}catch(cleanup){failures.push(cleanup)}
@@ -119,16 +119,26 @@ export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}
     function refresh(){
       if(!checkCurrent())return;
       dirty=true;
-      if(registering||running)return;
-      running=true;dirty=false;
+      if(registering||sampling||readToken&&coordinates===undefined)return;
+      let mapping;
+      sampling=true;
+      try{mapping=resolveContentCoordinates(player,coordinates)}
+      catch(error){finish(error??new Error('Video readiness mapping failed'));return}
+      finally{sampling=false}
+      if(!checkCurrent())return;
+      // A replacement mapping has its own observation lifetime. A stalled
+      // read for an obsolete mapping must not hold the readiness reservation.
+      if(readToken&&readToken.mapping!==mapping)readToken=null;
+      if(mapping===null){dirty=false;return}
+      if(readToken)return;
+      const token={mapping};readToken=token;dirty=false;
+      const valid=()=>readToken===token&&checkCurrent();
+      const validMapping=()=>valid()&&resolveContentCoordinates(player,coordinates)===mapping&&valid();
       void (async()=>{
         try{
-          const mapping=resolveContentCoordinates(player,coordinates);
-          if(mapping===null||!checkCurrent())return;
           const raw=await player.getState();
-          if(!checkCurrent())return;
+          if(!validMapping())return;
           const state=projectContentState(raw,mapping);
-          const validMapping=()=>checkCurrent()&&resolveContentCoordinates(player,coordinates)===mapping&&checkCurrent();
           if(!state||!validMapping()||player.sourceLoading||state.loading===true||!(state.live===true||Number.isFinite(state.duration)&&state.duration>0))return;
           if(position!==undefined){
             if(state.live===true||!Number.isFinite(state.duration)||position>=state.duration){finish(new RangeError('Saved position is outside the recovered VOD'));return}
@@ -149,8 +159,14 @@ export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}
             if(!timeline.seekable.some(([start,end])=>position>=start&&position<end))return;
           }
           finish(undefined,state);
-        }catch(error){finish(error??new Error('Video readiness observation failed'))}
-        finally{running=false;if(!settled&&dirty)refresh()}
+        }catch(error){
+          if(valid()){
+            // A read rejection from replaced metadata cannot fail the current wait.
+            try{if(validMapping())finish(error??new Error('Video readiness observation failed'))}
+            catch(mappingError){if(valid())finish(mappingError??new Error('Video readiness mapping failed'))}
+          }
+        }
+        finally{if(readToken===token){readToken=null;if(!settled&&dirty)refresh()}}
       })();
     }
     const abort=()=>finish(abortError(signal));

@@ -574,3 +574,68 @@ test('a stale playlist revision independently rejects reload while the same medi
   assert.deepEqual(calls,['load:a','load:a']);
   series.destroy();player.destroy();
 });
+
+function readinessFixture(){
+  let reader=()=>({currentTime:40,duration:100,paused:true,ended:false,live:false}),mapping;
+  let rangeReader=()=>({buffered:[],seekable:[[0,100]]});
+  const listeners=new Set(),errors=new Set();
+  const player=createVideoPlayer({
+    getState:()=>reader(),
+    subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)},
+    getTimeline:()=>rangeReader(),seek(){},play(){},pause(){}
+  });
+  const emit=()=>{for(const fn of [...listeners])fn()};
+  const bind=end=>{mapping=createStitchedContentCoordinates(player,createStitchedTimeline(100,[{id:'pre',start:0,end}]))};
+  bind(10);
+  return {player,emit,bind,coordinates:()=>mapping,clear(){mapping=null},reader(fn){reader=fn},
+    rangeReader(fn){rangeReader=fn},count:()=>listeners.size+errors.size};
+}
+
+test('replaced content metadata releases stalled readiness observations without waiting for the old provider',async()=>{
+  for(const phase of ['state','range']){
+    const f=readinessFixture(),hold=deferred();let calls=0;
+    if(phase==='state')f.reader(()=>{calls++;return hold.promise});
+    else f.rangeReader(()=>{calls++;return hold.promise});
+    let result=null;
+    const pending=waitForVideoReady(f.player,{timeoutMs:1000,position:30,coordinates:f.coordinates});
+    pending.then(value=>{result=value},()=>{});
+    await flush();assert.equal(calls,1);
+    f.emit();f.emit();await flush();assert.equal(calls,1);
+    f.bind(20);
+    f.reader(()=>({currentTime:40,duration:100,paused:true,ended:false,live:false}));
+    f.rangeReader(()=>({buffered:[],seekable:[[0,100]]}));
+    f.emit();await flush();
+    // Assert before settling the previous provider promise.
+    assert.equal(result?.currentTime,20);
+    assert.equal(result.duration,80);
+    assert.equal(f.count(),0);
+    hold.reject(Error('obsolete provider read failed'));await flush();
+    assert.equal(await pending,result);
+    f.player.destroy();
+  }
+});
+
+test('obsolete readiness failures cannot reject a still-pending new mapping',async()=>{
+  const f=readinessFixture(),old=deferred(),fresh=deferred();
+  f.reader(()=>old.promise);
+  const pending=waitForVideoReady(f.player,{timeoutMs:1000,coordinates:f.coordinates});
+  let rejected=false;pending.catch(()=>{rejected=true});
+  await flush();f.bind(20);f.reader(()=>fresh.promise);f.emit();await flush();
+  old.reject(Error('obsolete read failed'));await flush();
+  assert.equal(rejected,false);assert.equal(f.count(),2);
+  fresh.resolve({currentTime:40,duration:100,paused:true,ended:false,live:false});
+  assert.equal((await pending).currentTime,20);assert.equal(f.count(),0);
+  f.player.destroy();
+});
+
+test('loss of content mapping detaches readiness work and abort releases all subscriptions',async()=>{
+  const f=readinessFixture(),hold=deferred(),controller=new AbortController();
+  f.reader(()=>hold.promise);
+  const pending=waitForVideoReady(f.player,{timeoutMs:1000,coordinates:f.coordinates,signal:controller.signal});
+  const aborted=assert.rejects(pending,{name:'AbortError'});
+  await flush();f.clear();f.emit();hold.reject(Error('removed mapping'));await flush();
+  assert.equal(f.count(),2);
+  controller.abort();await aborted;assert.equal(f.count(),0);
+  f.player.destroy();
+});
