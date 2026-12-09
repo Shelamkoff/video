@@ -609,6 +609,8 @@ const createRequest = createVmapImaRequestFactory({
 
 Compile supplied linear VMAP XML to pre/mid/post breaks, clock and percentage offsets, explicit opportunities and bounded repeat occurrences. VAST tags and embedded VAST are passed separately to the advertising provider. The optional IMA request helper rejects unsupported source policies, custom templates and VMAP-level tracking/extensions; a host-aware provider can consume the preserved descriptors. No hidden fetching, tracking or full SDK-managed VMAP/ad-rules mode is implied. Supply the same plan for both schedule and request resolution, including across transport reloads. For episode-specific plans use the per-content schedule resolver and `AdBreakContext.contentRevision`.
 
+Fixed clock offsets and repeat intervals are combined in integer milliseconds while representable, then converted to seconds. Repeats stop before the content end; an unrepresentable repeated position is rejected rather than duplicated. Percentage and application-resolved offsets retain their supplied seconds-based precision.
+
 
 ### Stitched VOD (SSAI timeline)
 

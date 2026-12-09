@@ -1084,6 +1084,8 @@ const mutants=[
     "if(false){",
     "test/preload.test.js"
   ],
+  ["VMAP repeats use exact clock milliseconds before conversion","src/ads/vmap.js","const next=Number.isSafeInteger(combined)?combined/1000:time+n*repeatAfter;","const next=time+n*repeatAfter;","test/vmap.test.js"],
+  ["VMAP rejects repeated offsets that coincide with the previous occurrence","src/ads/vmap.js","if(next<=previous)fail('Unrepresentable repeated VMAP offset');","if(next<=time)fail('Unrepresentable repeated VMAP offset');","test/vmap.test.js"],
   [
     "VMAP requires namespace",
     "src/ads/vmap.js",

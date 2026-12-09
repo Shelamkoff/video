@@ -37,35 +37,36 @@ function optionalBoolean(node,name){
   if(value==='false'||value==='0')return false;
   fail('Invalid boolean '+name);
 }
-function seconds(value){
+function milliseconds(value){
   const match=/^(\d+):([0-5]\d):([0-5]\d)(?:\.(\d{1,3}))?$/.exec(value);
   if(!match)fail('Invalid VMAP time: '+value);
   const millis=(Number(match[1])*3600+Number(match[2])*60+Number(match[3]))*1000+Number((match[4]??'').padEnd(3,'0'));
   if(!Number.isSafeInteger(millis))fail('VMAP time exceeds precise millisecond range');
-  return millis/1000;
+  return millis;
 }
 function resolveOffset(value,duration,resolveOpportunity){
-  if(value==='start')return 0;
-  if(value==='end')return 'end';
+  if(value==='start')return {time:0,clockMillis:0};
+  if(value==='end')return {time:'end',clockMillis:null};
   if(/^\d+%$/.test(value)){
     const percent=Number(value.slice(0,-1));
     if(percent>100)fail('VMAP percentage exceeds 100');
-    if(percent===0)return 0;
-    if(percent===100)return 'end';
+    if(percent===0)return {time:0,clockMillis:0};
+    if(percent===100)return {time:'end',clockMillis:null};
     if(duration===undefined)unsupported('VMAP percentage requires known content duration');
-    return duration*(percent/100);
+    return {time:duration*(percent/100),clockMillis:null};
   }
   if(/^#[1-9]\d*$/.test(value)){
     const index=Number(value.slice(1));
     if(!Number.isSafeInteger(index))fail('Invalid VMAP opportunity index');
     if(!resolveOpportunity)unsupported('VMAP opportunity requires an explicit resolver');
     const result=resolveOpportunity(index);
-    if(result==='pre')return 0;
-    if(result==='post')return 'end';
+    if(result==='pre')return {time:0,clockMillis:0};
+    if(result==='post')return {time:'end',clockMillis:null};
     if(!Number.isFinite(result)||result<0)fail('Invalid resolved opportunity');
-    return result;
+    return {time:result,clockMillis:result===0?0:null};
   }
-  return seconds(value);
+  const clockMillis=milliseconds(value);
+  return {time:clockMillis/1000,clockMillis};
 }
 function uri(node,name){
   const value=simple(node,name);
@@ -144,9 +145,10 @@ export function createVmapPlan(xml,{
     const breakType=text(node.getAttribute('breakType'),'breakType');
     if(breakType!=='linear')unsupported('Only linear VMAP ad breaks are scheduled by this controller');
     const timeOffset=text(node.getAttribute('timeOffset'),'timeOffset');
-    const time=resolveOffset(timeOffset,duration,resolveOpportunity);
+    const {time,clockMillis}=resolveOffset(timeOffset,duration,resolveOpportunity);
     const rawRepeat=node.getAttribute('repeatAfter');
-    const repeatAfter=rawRepeat===null?null:seconds(rawRepeat);
+    const repeatMillis=rawRepeat===null?null:milliseconds(rawRepeat);
+    const repeatAfter=repeatMillis===null?null:repeatMillis/1000;
     if(repeatAfter!==null){
       if(repeatAfter<=0)fail('repeatAfter must be positive');
       if(duration===undefined)unsupported('VMAP repeatAfter requires known content duration');
@@ -160,11 +162,17 @@ export function createVmapPlan(xml,{
     });
     append(entry,time,0);
     if(repeatAfter!==null){
+      let previous=time;
       for(let n=1;;n++){
-        const next=time+n*repeatAfter;
+        // Clock offsets and repeat intervals are specified in milliseconds.
+        // Add these integers before conversion to seconds, avoiding a
+        // rounded-down occurrence exactly at the content end.
+        const combined=clockMillis===null?null:clockMillis+n*repeatMillis;
+        const next=Number.isSafeInteger(combined)?combined/1000:time+n*repeatAfter;
         if(!Number.isFinite(next)||next>=duration)break;
-        if(next<=time)fail('Unrepresentable repeated VMAP offset');
+        if(next<=previous)fail('Unrepresentable repeated VMAP offset');
         append(entry,next,n);
+        previous=next;
       }
     }
   }

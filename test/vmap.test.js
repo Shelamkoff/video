@@ -127,3 +127,23 @@ test('compiled VMAP schedules execute pre, mid and post through the existing adv
   assert.deepEqual(commands,['play','pause','play']);
   player.destroy();
 });
+
+
+test('fixed clock repeats preserve exact millisecond offsets and exclude the content end',()=>{
+  const entry=ad('00:00:00.300',[],{repeatAfter:'00:00:00.300'});
+  assert.deepEqual(compile([entry],{duration:.9}).schedule.map(value=>value.position),[.3,.6]);
+  const longer=compile([entry],{duration:1});
+  assert.deepEqual(longer.schedule.map(value=>value.position),[.3,.6,.9]);
+  assert.deepEqual(longer.breaks.map(value=>value.occurrence),[0,1,2]);
+  assert.deepEqual(compile([ad('start',[],{repeatAfter:'00:00:00.300'})],{duration:1}).schedule.map(value=>value.position),['pre',.3,.6,.9]);
+  // Explicit percentage and opportunity offsets retain the caller's
+  // seconds-based coordinate, without quantizing a fractional result.
+  const resolved=.123456789;
+  assert.deepEqual(compile([ad('#1',[],{repeatAfter:'00:00:00.100'})],{duration:.25,resolveOpportunity:()=>resolved}).schedule.map(value=>value.position),[resolved,resolved+.1]);
+});
+
+test('repeating schedules reject a later unrepresentable occurrence instead of duplicating its predecessor',()=>{
+  // The parsed clock is inside the safe integer millisecond range, but
+  // the public seconds representation cannot distinguish all increments.
+  assert.throws(()=>compile([ad('2501999792:58:59.000',[],{repeatAfter:'00:00:00.001'})],{duration:9007199254740,maxBreaks:20}),VmapFormatError);
+});
