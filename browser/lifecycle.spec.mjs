@@ -172,16 +172,139 @@ test('24 complete native sessions adopt prepared media and release views and ins
     // One complete warm-up excludes initial platform and SDK allocation.
     await page.evaluate(()=>window.fullLifecycle.batch(1));
     const baseline=await evidence(),samples=[];
+    const failures=[];
+    console.log('complete native session lifecycle baseline',JSON.stringify(baseline));
     for(let i=0;i<3;i++){
       const progress=await page.evaluate(()=>window.fullLifecycle.batch(8));
       expect(progress).toEqual({completed:1+8*(i+1),adoptions:1+8*(i+1)});
       const sample=await evidence();samples.push(sample);
-      expect(sample.listeners).toEqual(baseline.listeners);
-      expect(sample.memory.documents).toBeLessThanOrEqual(baseline.memory.documents+1);
-      expect(sample.memory.nodes).toBeLessThanOrEqual(baseline.memory.nodes+96);
-      expect(sample.memory.jsEventListeners).toBeLessThanOrEqual(baseline.memory.jsEventListeners+12);
+      console.log('complete native session lifecycle batch',JSON.stringify({batch:i+1,progress,sample}));
+      // Preserve every batch's original bounds, but collect the remaining
+      // observations before failing so growth can be distinguished from a
+      // transient browser allocation. Do not retry or relax a failed bound.
+      try{
+        expect(sample.listeners).toEqual(baseline.listeners);
+        expect(sample.memory.documents).toBeLessThanOrEqual(baseline.memory.documents+1);
+        expect(sample.memory.nodes).toBeLessThanOrEqual(baseline.memory.nodes+96);
+        expect(sample.memory.jsEventListeners).toBeLessThanOrEqual(baseline.memory.jsEventListeners+12);
+      }catch(error){failures.push(error)}
     }
-    expect(samples.at(-1).memory.nodes).toBeLessThanOrEqual(samples[0].memory.nodes+32);
     console.log('complete native session lifecycle evidence',JSON.stringify({cycles:24,warmup:1,baseline,samples}));
+    expect(samples.at(-1).memory.nodes).toBeLessThanOrEqual(samples[0].memory.nodes+32);
+    if(failures.length)throw new AggregateError(failures,'Native lifecycle retention bounds failed');
+  }finally{await session.detach()}
+});
+
+
+test('native-only lifecycle baseline repeats equivalent media and system metadata transitions without library',async({page})=>{
+  test.setTimeout(120000);
+  await page.goto('/browser/streaming.html');
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(()=>{
+    document.body.replaceChildren();
+    const host=document.createElement('div');host.id='native-lifecycle-baseline';host.style.width='360px';
+    document.body.append(host);
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame()};
+    function require(condition,message){if(!condition)throw Error(message)}
+    async function ready(video){
+      const deadline=performance.now()+8000;
+      while(!Number.isFinite(video.duration)||video.duration<=0){
+        require(!video.error,'Native baseline media failed');
+        if(performance.now()>=deadline)throw Error('Native baseline metadata not ready');
+        await frame();
+      }
+    }
+    async function play(video){
+      await video.play();
+      const deadline=performance.now()+8000;
+      while(video.currentTime<=.05){
+        require(!video.error&&!video.paused,'Native baseline playback did not start');
+        if(performance.now()>=deadline)throw Error('Native baseline playback did not advance');
+        await frame();
+      }
+    }
+    function surface(source,prepared){
+      const root=document.createElement('div'),video=document.createElement('video');
+      root.className='vp-session-surface';
+      root.hidden=prepared;root.inert=prepared;
+      video.muted=true;video.controls=true;video.playsInline=true;video.preload='auto';
+      root.append(video);host.append(root);video.src=source;
+      return {root,video};
+    }
+    function mount(entry){
+      const layer=document.createElement('div');
+      layer.className='vp-layer';
+      // Match the native view's additional preview media lifetime without
+      // importing any player or plugin implementation.
+      const preview=document.createElement('video');
+      preview.muted=true;preview.playsInline=true;preview.preload='none';preview.hidden=true;
+      layer.append(preview);entry.root.append(layer);entry.root.classList.add('vp-player');
+      entry.video.controls=false;entry.preview=preview;entry.layer=layer;
+    }
+    function release(entry){
+      if(!entry)return;
+      if(entry.preview){entry.preview.removeAttribute('src');entry.preview.load();entry.layer.remove()}
+      entry.video.pause();entry.video.srcObject=null;entry.video.removeAttribute('src');entry.video.load();
+      entry.root.remove();
+    }
+    let completed=0;
+    async function cycle(){
+      let first,second;
+      const session=navigator.mediaSession;
+      try{
+        first=surface('/test-media/sintel/trailer.mp4',false);
+        await ready(first.video);mount(first);await settle();
+        session.setActionHandler('play',()=>{void first.video.play()});
+        session.setActionHandler('pause',()=>first.video.pause());
+        session.metadata=new MediaMetadata({title:'First '+completed});
+        session.playbackState='playing';await play(first.video);
+        session.setPositionState({duration:first.video.duration,position:first.video.currentTime,playbackRate:1});
+        second=surface('/test-media/bunny/trailer.mp4',true);
+        await ready(second.video);
+        require(second.video.paused&&!first.video.paused,'Native baseline preparation disturbed playback');
+        release(first);first=null;
+        session.playbackState='none';session.setPositionState();
+        second.root.hidden=false;second.root.inert=false;
+        mount(second);await settle();
+        session.setActionHandler('play',()=>{void second.video.play()});
+        session.setActionHandler('pause',()=>second.video.pause());
+        session.metadata=new MediaMetadata({title:'Second '+completed});
+        session.playbackState='playing';await play(second.video);
+        session.setPositionState({duration:second.video.duration,position:second.video.currentTime,playbackRate:1});
+        await settle();
+      }finally{
+        session.setActionHandler('play',null);session.setActionHandler('pause',null);
+        session.metadata=null;session.playbackState='none';session.setPositionState();
+        release(first);release(second);
+      }
+      require(host.children.length===0,'Native baseline left a surface');
+      completed++;
+    }
+    window.nativeLifecycleBaseline={host,async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return completed}};
+  });
+  const session=await page.context().newCDPSession(page);
+  async function evidence(){
+    await session.send('HeapProfiler.collectGarbage');
+    const memory=await session.send('Memory.getDOMCounters');
+    return memory;
+  }
+  try{
+    await page.evaluate(()=>window.nativeLifecycleBaseline.batch(1));
+    const baseline=await evidence(),samples=[];
+    console.log('native-only lifecycle baseline',JSON.stringify(baseline));
+    for(let i=0;i<3;i++){
+      const completed=await page.evaluate(()=>window.nativeLifecycleBaseline.batch(8));
+      expect(completed).toBe(1+8*(i+1));
+      const sample=await evidence();samples.push(sample);
+      console.log('native-only lifecycle batch',JSON.stringify({batch:i+1,completed,sample}));
+    }
+    console.log('native-only lifecycle evidence',JSON.stringify({cycles:24,warmup:1,baseline,samples}));
+    for(const sample of samples){
+      expect(sample.documents).toBeLessThanOrEqual(baseline.documents+1);
+      expect(sample.nodes).toBeLessThanOrEqual(baseline.nodes+96);
+      expect(sample.jsEventListeners).toBeLessThanOrEqual(baseline.jsEventListeners+12);
+    }
+    expect(samples.at(-1).nodes).toBeLessThanOrEqual(samples[0].nodes+32);
   }finally{await session.detach()}
 });

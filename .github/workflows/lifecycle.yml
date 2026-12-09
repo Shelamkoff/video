@@ -1,0 +1,35 @@
+name: Native lifecycle retention
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/lifecycle.yml'
+      - 'browser/lifecycle.spec.mjs'
+      - 'src/view.js'
+      - 'src/session.js'
+      - 'src/media-session.js'
+      - 'src/native.js'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx playwright install --with-deps chromium
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: node scripts/browser-fixture.mjs
+      - name: Compare repeated native media lifecycle with and without library
+        run: npx playwright test browser/lifecycle.spec.mjs --project=chromium --workers=1 --repeat-each=3 --retries=0 --grep '24 complete native sessions|native-only lifecycle baseline'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lifecycle-evidence-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: ignore
