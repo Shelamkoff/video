@@ -249,3 +249,10 @@ import {createVmapPlan,createVmapImaRequestFactory} from '@shelamkoff/video/ads/
 const vmapPlan=createVmapPlan('<vmap:VMAP xmlns:vmap="http://www.iab.net/videosuite/vmap" version="1.0"/>',{duration:120});
 const vmapRequest=createVmapImaRequestFactory({getPlan:()=>vmapPlan,createRequest:()=>({adTagUrl:'',adsResponse:''})});
 const vmapProvider:AdProvider=createImaAdProvider(ima,imaLoader,{createRequest:vmapRequest,getSize:()=>({width:640,height:360})});
+
+import {createStitchedTimeline,createStitchedAdObserver} from '@shelamkoff/video/ads/ssai';
+const stitchedTimeline=createStitchedTimeline(140,[{id:'pre',start:0,end:20}]);
+const stitchedObserver=createStitchedAdObserver(sourcePlayer,stitchedTimeline);
+const offStitched=sourcePlayer.use(stitchedObserver.plugin);
+const logicalTime:number=stitchedTimeline.toContentTime(25);
+stitchedObserver.isContent();offStitched();

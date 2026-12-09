@@ -606,3 +606,19 @@ const createRequest = createVmapImaRequestFactory({
 ```
 
 Compile supplied linear VMAP XML to pre/mid/post breaks, clock and percentage offsets, explicit opportunities and bounded repeat occurrences. VAST tags and embedded VAST are passed separately to the advertising provider. The optional IMA request helper rejects unsupported source policies, custom templates and VMAP-level tracking/extensions; a host-aware provider can consume the preserved descriptors. No hidden fetching, tracking or full SDK-managed VMAP/ad-rules mode is implied. Supply the same plan for both schedule and request resolution, including across transport reloads. For episode-specific plans use the per-content schedule resolver and `AdBreakContext.contentRevision`.
+
+
+### Stitched VOD (SSAI timeline)
+
+```js
+import { createStitchedTimeline, createStitchedAdObserver } from '@shelamkoff/video/ads/ssai';
+
+const timeline = createStitchedTimeline(140, [
+  { id: 'pre', start: 0, end: 20 },
+  { id: 'mid', start: 70, end: 80 }
+]);
+const stitched = createStitchedAdObserver(player, timeline);
+const removeStitched = player.use(stitched.plugin);
+```
+
+For already-stitched VOD, provide authoritative stream duration and ad intervals. Project stream time to content time and observe ad periods without starting separate client-side ads. The observer is bound to the current source revision and reports unknown when metadata does not match; use its conservative `isContent()` gate in host integrations. The public player's time remains stream time. Map history and other content coordinates explicitly, and apply the ad platform's seek policy; timeline conversion never authorizes skipping ads. Live SSAI, vendor-specific manifest metadata and Google IMA DAI request/tracking integration are not bundled in this initial module.

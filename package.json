@@ -147,6 +147,10 @@
     "./ads/vmap": {
       "types": "./types/ads/vmap.d.ts",
       "import": "./src/ads/vmap.js"
+    },
+    "./ads/ssai": {
+      "types": "./types/ads/ssai.d.ts",
+      "import": "./src/ads/ssai.js"
     }
   },
   "files": [

@@ -993,6 +993,76 @@ const mutants=[
     "if(ownedRevision!==null&&ownedRevision!==observedRevision&&!player.sourceLoading){",
     "if(false){",
     "test/preload.test.js"
+  ],
+  [
+    "VMAP requires namespace",
+    "src/ads/vmap.js",
+    "node.namespaceURI===namespace&&node.localName===name",
+    "node.localName===name",
+    "test/vmap.test.js"
+  ],
+  [
+    "VMAP bounded repeated schedule",
+    "src/ads/vmap.js",
+    "if(descriptors.length>=maxBreaks)",
+    "if(false)",
+    "test/vmap.test.js"
+  ],
+  [
+    "VMAP distinct repeat identity",
+    "src/ads/vmap.js",
+    "JSON.stringify(['vmap',entry.index,occurrence])",
+    "JSON.stringify(['vmap',entry.index])",
+    "test/vmap.test.js"
+  ],
+  [
+    "VMAP unsupported source flags",
+    "src/ads/vmap.js",
+    "source.allowMultipleAds===false||source.followRedirects===false",
+    "false",
+    "test/vmap.test.js"
+  ],
+  [
+    "VMAP preserves tracking policy",
+    "src/ads/vmap.js",
+    "plan.extensions.length||entry.extensions.length||entry.tracking.length",
+    "false",
+    "test/vmap.test.js"
+  ],
+  [
+    "SSAI reject overlapping intervals",
+    "src/ads/ssai.js",
+    "if(entry.start<streamCursor)",
+    "if(false)",
+    "test/ssai.test.js"
+  ],
+  [
+    "SSAI half-open ad end",
+    "src/ads/ssai.js",
+    "previous&&time<previous.end",
+    "previous&&time<=previous.end",
+    "test/ssai.test.js"
+  ],
+  [
+    "SSAI conservative boundary mapping",
+    "src/ads/ssai.js",
+    "if(next?.contentTime===time)return next.start;",
+    "if(next?.contentTime===time)return next.end;",
+    "test/ssai.test.js"
+  ],
+  [
+    "SSAI mismatched duration remains unknown",
+    "src/ads/ssai.js",
+    "||value.duration!==timeline.streamDuration",
+    "",
+    "test/ssai.test.js"
+  ],
+  [
+    "SSAI only confirmed content passes host gate",
+    "src/ads/ssai.js",
+    "current()&&state.phase==='content'",
+    "current()&&state.phase!=='ad'",
+    "test/ssai.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));
