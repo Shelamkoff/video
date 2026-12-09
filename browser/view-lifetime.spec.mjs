@@ -409,7 +409,9 @@ test('changing preview metadata releases assigned media once and preserves lazy 
       replacement:{src:null,loads:1}
     });
     // Move away before a fresh hover to prove the new resource is still lazy.
-    await root.locator('.vp-title').hover();
+    // Metadata replacement may leave the title empty; do not depend on it
+    // having a pointer-interactable bounding box.
+    await page.mouse.move(1,1);
     await seek.hover();
     await expect(root.locator('[data-vp=preview-video]')).toHaveAttribute('src','/test-media/bunny/trailer.mp4');
   }finally{await page.evaluate(()=>window.previewOwnership.destroy())}
