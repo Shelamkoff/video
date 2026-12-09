@@ -120,7 +120,13 @@ export function createImaAdProvider(ima,loader,{id='ima',createRequest,getSize,r
               if(!Array.isArray(points)||points.length)throw new Error('IMA scheduled ad rules and VMAP are not supported by this provider');
               const size=getSize();
               if(settled)return;
-              if(!Number.isFinite(size?.width)||size.width<=0||!Number.isFinite(size?.height)||size.height<=0)throw new RangeError('Invalid IMA ad slot size');
+              // Validate the same dimensions that will be passed to init.
+              // Host accessors and markStarted() may change the supplied object.
+              const width=size?.width;
+              if(settled)return;
+              const height=size?.height;
+              if(settled)return;
+              if(!Number.isFinite(width)||width<=0||!Number.isFinite(height)||height<=0)throw new RangeError('Invalid IMA ad slot size');
               listen(manager,types.error,guarded(event=>finish('error',sdkFailure(event))));
               listen(manager,types.loaded,guarded(checkLinear));
               listen(manager,types.linearChanged,guarded(checkLinear));
@@ -136,7 +142,7 @@ export function createImaAdProvider(ima,loader,{id='ima',createRequest,getSize,r
               if(settled)return;
               if(!context.markStarted()||signal.aborted){finish('error',abortReason(signal));return}
               if(settled)return;
-              manager.init(size.width,size.height);
+              manager.init(width,height);
               if(!settled)manager.start();
             }));
             listen(signal,'abort',onAbort);
