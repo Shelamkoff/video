@@ -37,6 +37,7 @@ function createNativeTextTrackFeatures(video){
   if(!video.textTracks)return {};
   const ids=new WeakMap();
   let nextId=0;
+  let selection=0;
   const getTracks=()=>Array.from(video.textTracks).filter(track=>track.kind==="captions"||track.kind==="subtitles");
   const getId=track=>{
     if(!ids.has(track))ids.set(track,`track-${++nextId}`);
@@ -50,7 +51,11 @@ function createNativeTextTrackFeatures(video){
       const tracks=getTracks();
       const selected=id===null?null:tracks.find(track=>getId(track)===id);
       if(id!==null&&!selected)throw new RangeError("Unknown text track");
-      for(const track of tracks)track.mode=track===selected?"showing":"disabled";
+      const command=++selection;
+      for(const track of tracks){
+        if(command!==selection)return;
+        track.mode=track===selected?"showing":"disabled";
+      }
     }
   };
 }
@@ -59,6 +64,7 @@ function createNativeAudioTrackFeatures(video) {
   if (!video.audioTracks) return {};
   const ids = new WeakMap();
   let nextId = 0;
+  let selection=0;
   const getId = track => {
     if (!ids.has(track)) ids.set(track, 'audio-' + (++nextId));
     return ids.get(track);
@@ -76,7 +82,11 @@ function createNativeAudioTrackFeatures(video) {
       const tracks = Array.from(video.audioTracks);
       const selected = tracks.find(track => getId(track) === id);
       if (!selected) throw new RangeError('Unknown native audio track');
-      for (const track of tracks) track.enabled = track === selected;
+      const command=++selection;
+      for (const track of tracks){
+        if(command!==selection)return;
+        track.enabled=track===selected;
+      }
     }
   };
 }

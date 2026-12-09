@@ -219,6 +219,8 @@ const mutants=[
     "if(false&&restore&&track.mode==='hidden')track.mode='disabled';",
     "test/native-chapters.test.js"
   ],
+  ["native nested text selection supersedes remaining writes","src/native.js","        if(command!==selection)return;\n        track.mode=","        track.mode=","test/tracks.test.js"],
+  ["native nested audio selection supersedes remaining writes","src/native.js","        if(command!==selection)return;\n        track.enabled=","        track.enabled=","test/audio-tracks.test.js"],
   [
     "native fullscreen permission",
     "src/native.js",

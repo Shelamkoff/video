@@ -71,3 +71,31 @@ test('Shaka identifies fresh audio descriptors by language and role, including s
   assert.equal((await p.getAudioTracks()).find(t=>t.active).id,before[1].id);
   p.destroy();
 });
+
+
+test('native audio selection preserves the latest nested command',async()=>{
+  const tracks=Object.assign([
+    {label:'English',language:'en',enabled:true},
+    {label:'French',language:'fr',enabled:false},
+    {label:'German',language:'de',enabled:false}
+  ],eventTarget());
+  const p=createVideoPlayer(createNativeProvider({...media(),audioTracks:tracks}));
+  let nested,armed=true;
+  try{
+    const before=await p.getAudioTracks();
+    let enabled=tracks[0].enabled;
+    Object.defineProperty(tracks[0],'enabled',{
+      get:()=>enabled,
+      set(value){enabled=value;tracks.emit('change')}
+    });
+    p.subscribe(()=>{
+      if(!armed)return;
+      armed=false;
+      nested=p.setAudioTrack(before[2].id);
+    });
+    await p.setAudioTrack(before[1].id);
+    await nested;
+    assert.ok(nested);
+    assert.deepEqual((await p.getAudioTracks()).filter(t=>t.active).map(t=>t.id),[before[2].id]);
+  }finally{p.destroy()}
+});

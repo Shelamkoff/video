@@ -37,3 +37,33 @@ test("vimeo: quality and captions reflect SDK-confirmed selection", async()=>{co
 test("youtube: supported rates are copied; manual quality and caption selection are not invented", async()=>{const rates=[.5,1,1.5,2];const sdk={getAvailablePlaybackRates:()=>rates,playVideo(){},pauseVideo(){}};const p=createVideoPlayer(createYouTubeProvider(sdk));const snapshot=await p.getPlaybackRates();rates.push(3);equal(snapshot.length,4);equal(Object.isFrozen(snapshot),true);equal(p.capabilities.qualitySelection,false);equal(p.capabilities.textTrackSelection,false);await rejects(()=>p.setQuality("720p"),UnsupportedOperationError);p.destroy()});
 
 test("selection input must be explicit and nonempty", async()=>{const p=createVideoPlayer(createVimeoProvider(vimeoFixture()));await rejects(()=>p.setQuality(""),TypeError);await rejects(()=>p.setTextTrack(undefined),TypeError);await rejects(()=>p.setTextTrack(""),TypeError);p.destroy()});
+
+
+for(const action of ["replace","disable"]){
+  test("native text selection preserves the latest nested command: "+action,async()=>{
+    const video=nativeFixture();
+    video.textTracks.splice(2,0,{kind:"subtitles",label:"German",language:"de",mode:"disabled"});
+    const p=createVideoPlayer(createNativeProvider(video));
+    let nested,armed=true;
+    try{
+      const before=await p.getTextTracks();
+      const first=video.textTracks[0];
+      let mode=first.mode;
+      Object.defineProperty(first,"mode",{
+        get:()=>mode,
+        set(value){mode=value;video.textTracks.emit("change")}
+      });
+      p.subscribe(()=>{
+        if(!armed)return;
+        armed=false;
+        nested=p.setTextTrack(action==="disable"?null:before[2].id);
+      });
+      await p.setTextTrack(before[1].id);
+      await nested;
+      equal(!!nested,true);
+      const active=(await p.getTextTracks()).filter(t=>t.active).map(t=>t.id);
+      equal(JSON.stringify(active),JSON.stringify(action==="disable"?[]:[before[2].id]));
+      equal(video.textTracks[3].mode,"hidden");
+    }finally{p.destroy()}
+  });
+}
