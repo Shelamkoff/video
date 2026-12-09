@@ -244,3 +244,8 @@ const perContentAds=createAdController(sourcePlayer,{
   schedule:({contentRevision})=>[{id:'pre-'+contentRevision,position:'pre'}],
   providers:[{id:'per-content',playBreak:context=>{const revision:number=context.contentRevision;return 'no-fill'}}]
 });
+
+import {createVmapPlan,createVmapImaRequestFactory} from '@shelamkoff/video/ads/vmap';
+const vmapPlan=createVmapPlan('<vmap:VMAP xmlns:vmap="http://www.iab.net/videosuite/vmap" version="1.0"/>',{duration:120});
+const vmapRequest=createVmapImaRequestFactory({getPlan:()=>vmapPlan,createRequest:()=>({adTagUrl:'',adsResponse:''})});
+const vmapProvider:AdProvider=createImaAdProvider(ima,imaLoader,{createRequest:vmapRequest,getSize:()=>({width:640,height:360})});

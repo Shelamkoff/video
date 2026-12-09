@@ -763,3 +763,28 @@ test('series diagnostics report content observations and exclude advertising',as
   await expect.poll(async()=>parseFloat(await page.locator('#qoe-playing').textContent())).toBeGreaterThan(0);
   await expect(page.locator('#demo-error')).toBeHidden();
 });
+
+
+test('VMAP XML uses the real browser parser and schedules all three linear break positions',async({page})=>{
+  await page.goto('/browser/streaming.html');
+  const result=await page.evaluate(async()=>{
+    const {createVmapPlan,createVmapImaRequestFactory}=await import('/src/ads/vmap.js');
+    const xml='<v:VMAP xmlns:v="http://www.iab.net/videosuite/vmap" version="1.0.1">'+
+      '<v:AdBreak timeOffset="start" breakType="linear"><v:AdSource><v:AdTagURI templateType="vast3"><![CDATA[https://ads.example/vast?a=1&b=2]]></v:AdTagURI></v:AdSource></v:AdBreak>'+
+      '<v:AdBreak timeOffset="50%" breakType="linear"><v:AdSource><v:VASTAdData><VAST version="3.0"><Ad id="test"/></VAST></v:VASTAdData></v:AdSource></v:AdBreak>'+
+      '<v:AdBreak timeOffset="end" breakType="linear"/></v:VMAP>';
+    const plan=createVmapPlan(xml,{duration:12});
+    const make=createVmapImaRequestFactory({getPlan:()=>plan,createRequest:()=>({})});
+    const requests=[];
+    for(const entry of plan.breaks)requests.push(await make({break:entry,sourceRevision:0,contentRevision:0,signal:new AbortController().signal}));
+    let rejected=false;
+    try{createVmapPlan('<v:VMAP xmlns:v="http://www.iab.net/videosuite/vmap" version="1.0"><bad>')}catch(error){rejected=error.name==='VmapFormatError'}
+    return {positions:plan.schedule.map(x=>x.position),tag:requests[0].adTagUrl,inline:requests[1].adsResponse,
+      post:requests[2],rejected};
+  });
+  expect(result.positions).toEqual(['pre',6,'post']);
+  expect(result.tag).toBe('https://ads.example/vast?a=1&b=2');
+  expect(result.inline).toContain('<VAST version="3.0">');
+  expect(result.inline).toContain('id="test"');
+  expect(result.post).toBeNull();expect(result.rejected).toBe(true);
+});

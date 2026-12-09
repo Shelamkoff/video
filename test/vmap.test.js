@@ -1,0 +1,126 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVmapPlan,createVmapImaRequestFactory,VmapFormatError,VmapUnsupportedError} from '../src/ads/vmap.js';
+import {createVideoPlayer} from '../src/index.js';
+import {createAdController} from '../src/ads.js';
+
+const ns='http://www.iab.net/videosuite/vmap';
+function el(localName,attributes={},children=[],textContent='',namespaceURI=ns){
+  return {localName,namespaceURI,children,textContent,getAttribute:name=>Object.hasOwn(attributes,name)?attributes[name]:null};
+}
+const tag=(uri='https://ads.example/vast',attrs={})=>el('AdSource',attrs,[el('AdTagURI',{templateType:'vast3'},[],uri)]);
+const ad=(timeOffset,children=[tag()],attrs={})=>el('AdBreak',{timeOffset,breakType:'linear',...attrs},children);
+function compile(children,options={}){
+  const root=el('VMAP',{version:'1.0.1'},children);
+  return createVmapPlan('<fixture/>',{parseXml:()=>({documentElement:root,doctype:null,getElementsByTagNameNS:()=>[]}),
+    serializeXml:node=>node.textContent||'<'+node.localName+'/>',...options});
+}
+function context(entry,signal=new AbortController().signal){
+  return {break:{id:entry.id,position:entry.position},sourceRevision:1,contentRevision:1,signal,markStarted:()=>true};
+}
+async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
+
+test('linear VMAP offsets compile to deterministic pre/mid/post order without mutating input',()=>{
+  const plan=compile([
+    ad('end'),ad('25%'),ad('00:00:00.000'),ad('00:00:02.500'),ad('100%'),ad('#3'),ad('start')
+  ],{duration:20,resolveOpportunity:index=>index===3?8:null});
+  assert.deepEqual(plan.schedule.map(x=>x.position),['pre','pre',2.5,5,8,'post','post']);
+  assert.equal(new Set(plan.schedule.map(x=>x.id)).size,7);
+  for(const entry of plan.breaks){
+    assert.equal(plan.getBreak(entry.id),entry);assert.ok(Object.isFrozen(entry));
+    assert.ok(Object.isFrozen(entry.source));assert.ok(Object.isFrozen(entry.tracking));
+  }
+  assert.equal(plan.getBreak('missing'),null);assert.ok(Object.isFrozen(plan.schedule));assert.ok(Object.isFrozen(plan));
+  assert.deepEqual(compile([ad('0%'),ad('100%')]).schedule.map(x=>x.position),['pre','post']);
+});
+
+test('repeating offsets expand only within the content timeline, with unique occurrence identity',()=>{
+  const plan=compile([ad('00:00:02',[],{repeatAfter:'00:00:03',breakId:'repeated'}),ad('00:00:05')],{duration:12});
+  assert.deepEqual(plan.schedule.map(x=>x.position),[2,5,5,8,11]);
+  assert.deepEqual(plan.breaks.filter(x=>x.breakId==='repeated').map(x=>x.occurrence),[0,1,2,3]);
+  assert.throws(()=>compile([ad('start',[],{repeatAfter:'00:00:00.001'})],{duration:60,maxBreaks:20}),RangeError);
+  assert.throws(()=>compile([ad('end',[],{repeatAfter:'00:00:01'})],{duration:20}),VmapUnsupportedError);
+  assert.throws(()=>compile([ad('start',[],{repeatAfter:'00:00:00'})],{duration:20}),VmapFormatError);
+  assert.throws(()=>compile([ad('start',[],{repeatAfter:'00:00:01'})]),VmapUnsupportedError);
+});
+
+test('VMAP preserves source policies, tracking, extensions and opaque response payloads',()=>{
+  const entry=ad('start',[
+    tag('https://ads.example/vast?cb=[CACHEBUSTING]',{id:'src',allowMultipleAds:'0',followRedirects:'true'}),
+    el('TrackingEvents',{},[el('Tracking',{event:'breakStart'},[],'https://ads.example/start'),el('Tracking',{event:'error'},[],'https://ads.example/error?[ERROR_CODE]')]),
+    el('Extensions',{},[el('Extension',{},[],'<ext/>')])
+  ],{breakId:'opening'});
+  const plan=compile([entry,ad('end',[el('AdSource',{},[el('VASTAdData',{},[el('VAST',{},[],'<VAST version="3.0"/>','')])])]),
+    ad('00:00:05',[el('AdSource',{},[el('CustomAdData',{templateType:'custom'},[],'payload')])]),
+    el('Extensions',{},[el('Extension',{},[],'<root-ext/>')])]);
+  assert.equal(plan.breaks[0].breakId,'opening');
+  assert.deepEqual(plan.breaks[0].source,{id:'src',allowMultipleAds:false,followRedirects:true,kind:'tag',templateType:'vast3',uri:'https://ads.example/vast?cb=[CACHEBUSTING]'});
+  assert.deepEqual(plan.breaks[0].tracking.map(x=>x.event),['breakStart','error']);
+  assert.deepEqual(plan.breaks[0].extensions,['<ext/>']);assert.deepEqual(plan.extensions,['<root-ext/>']);
+  assert.equal(plan.breaks[1].source.data,'payload');
+  assert.equal(plan.breaks[2].source.xml,'<VAST version="3.0"/>');
+  assert.equal(compile([ad('start',[el('AdSource',{},[el('VASTData',{},[el('VAST',{},[],'<VAST/>','')])])])]).breaks[0].source.kind,'vast');
+});
+
+test('invalid document, unsupported timing/type, ambiguous children and unsafe URI fail explicitly',()=>{
+  for(const xml of ['', '<!DOCTYPE VMAP><VMAP/>','<!ENTITY x SYSTEM "x">'])assert.throws(()=>createVmapPlan(xml),VmapFormatError);
+  for(const offset of ['','01:60:00','00:00:01.0000','101%','-1%','00:00:25'])assert.throws(()=>compile([ad(offset)],{duration:20}),VmapFormatError);
+  assert.throws(()=>compile([ad('50%')]),VmapUnsupportedError);
+  assert.throws(()=>compile([ad('#1')]),VmapUnsupportedError);
+  assert.throws(()=>compile([ad('#1')],{resolveOpportunity:()=>-1}),VmapFormatError);
+  assert.throws(()=>compile([ad('start',[],{breakType:'linear,display'})]),VmapUnsupportedError);
+  assert.throws(()=>compile([ad('start',[tag(),tag()])]),VmapFormatError);
+  assert.throws(()=>compile([ad('start',[tag('javascript:alert(1)')])]),VmapFormatError);
+  assert.throws(()=>compile([ad('start',[tag('https://u:p@ads.example/vast')])]),VmapFormatError);
+  assert.throws(()=>compile([ad('start',[tag(undefined,{allowMultipleAds:'maybe'})])]),VmapFormatError);
+  assert.throws(()=>compile([ad('start',[el('AdSource')])]),VmapFormatError);
+  assert.throws(()=>compile([ad('start',[el('TrackingEvents',{},[el('Tracking',{event:'bad'},[],'/x')])])]),VmapFormatError);
+  assert.throws(()=>compile([el('AdBreak',{},[],'','urn:other')]),VmapFormatError);
+  assert.throws(()=>compile([],{duration:Infinity}),RangeError);
+  assert.throws(()=>compile([],{maxBreaks:0}),RangeError);
+  assert.throws(()=>compile([],{parseXml:()=>({documentElement:el('VMAP',{version:'2.0'}),doctype:null,getElementsByTagNameNS:()=>[]})}),VmapUnsupportedError);
+});
+
+test('IMA request mapping supports single VAST tags and inline data, refusing unsupported policies',async()=>{
+  const plan=compile([ad('start'),ad('end',[el('AdSource',{},[el('VASTAdData',{},[el('VAST',{},[],'<VAST/>','')])])]),ad('00:00:01',[])]);
+  const request=createVmapImaRequestFactory({getPlan:()=>plan,createRequest:()=>({linearAdSlotWidth:640})});
+  assert.deepEqual(await request(context(plan.breaks[0])),{linearAdSlotWidth:640,adTagUrl:'https://ads.example/vast'});
+  assert.equal(await request(context(plan.breaks[1])),null);
+  assert.deepEqual(await request(context(plan.breaks[2])),{linearAdSlotWidth:640,adsResponse:'<VAST/>'});
+  await assert.rejects(request({...context(plan.breaks[0]),break:{id:'missing',position:'pre'}}),VmapFormatError);
+  const controller=new AbortController();controller.abort();await assert.rejects(request(context(plan.breaks[0],controller.signal)),{name:'AbortError'});
+  for(const plan of [
+    compile([ad('start',[tag(undefined,{allowMultipleAds:'false'})])]),
+    compile([ad('start',[tag(undefined,{followRedirects:'false'})])]),
+    compile([ad('start',[tag(),el('TrackingEvents',{},[el('Tracking',{event:'breakEnd'},[],'/end')])])]),
+    compile([ad('start',[el('AdSource',{},[el('CustomAdData',{templateType:'custom'},[],'payload')])])])
+  ]){
+    const unsupported=createVmapImaRequestFactory({getPlan:()=>plan,createRequest:()=>{throw Error('must not construct request')}});
+    await assert.rejects(unsupported(context(plan.breaks[0])),VmapUnsupportedError);
+  }
+  const conflict=createVmapImaRequestFactory({getPlan:()=>plan,createRequest:()=>({adsResponse:'<VAST/>'})});
+  await assert.rejects(conflict(context(plan.breaks[0])),TypeError);
+});
+
+test('compiled VMAP schedules execute pre, mid and post through the existing advertising controller',async()=>{
+  let state={currentTime:0,duration:20,paused:true,ended:false};
+  const listeners=new Set(),played=[],commands=[];
+  const emit=()=>{for(const fn of [...listeners])fn()};
+  const player=createVideoPlayer({
+    getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    play(){commands.push('play');state={...state,paused:false};emit()},
+    pause(){commands.push('pause');state={...state,paused:true};emit()}
+  });
+  const plan=compile([ad('start'),ad('50%'),ad('end')],{duration:20});
+  const request=createVmapImaRequestFactory({getPlan:()=>plan,createRequest:()=>({})});
+  const ads=createAdController(player,{schedule:()=>plan.schedule,providers:[{id:'fixture',async playBreak(ctx){
+    const value=await request(ctx);played.push([ctx.break.position,value.adTagUrl]);ctx.markStarted();return 'completed'
+  }}]});
+  player.use(ads.plugin);
+  await ads.play();await flush();
+  state={...state,currentTime:11};emit();await flush();
+  state={...state,currentTime:20,paused:true,ended:true};emit();await flush();
+  assert.deepEqual(played.map(x=>x[0]),['pre',10,'post']);
+  assert.deepEqual(commands,['play','pause','play']);
+  player.destroy();
+});

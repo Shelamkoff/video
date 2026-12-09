@@ -585,3 +585,24 @@ try { await player.play(); } catch (error) { qoe.cancelPlayRequest(); throw erro
 ```
 
 Native, HLS.js and Shaka providers expose `player.getPlaybackDiagnostics()` when `player.capabilities.diagnostics` is true. Read observed dimensions, actual/selected rendition identity, declared bitrate, SDK bandwidth estimate, native frame counters, and SDK-specific live latency or TTFF when available. Unknown values remain null. QoE aggregates sampled startup-to-progress time, playing/loading/rebuffering intervals, rendition changes, frame deltas, playback errors and technical reloads per logical content. Refresh on host gate changes to exclude ads; mark startup only at actual unblocked content playback. Samples are bounded and may miss transitions; SDK TTFF and sampled startup latency are distinct. No reporting network is bundled. Remove the subscription and plugin before destroying the player.
+
+
+### Linear VMAP plans
+
+```js
+import { createVmapPlan, createVmapImaRequestFactory } from '@shelamkoff/video/ads/vmap';
+
+const plan = createVmapPlan(vmapXml, { duration: 120 });
+const createRequest = createVmapImaRequestFactory({
+  getPlan: () => plan,
+  createRequest: () => {
+    const request = new google.ima.AdsRequest();
+    request.linearAdSlotWidth = 640;
+    request.linearAdSlotHeight = 360;
+    return request;
+  }
+});
+// Use createRequest in createImaAdProvider, and plan.schedule in createAdController.
+```
+
+Compile supplied linear VMAP XML to pre/mid/post breaks, clock and percentage offsets, explicit opportunities and bounded repeat occurrences. VAST tags and embedded VAST are passed separately to the advertising provider. The optional IMA request helper rejects unsupported source policies, custom templates and VMAP-level tracking/extensions; a host-aware provider can consume the preserved descriptors. No hidden fetching, tracking or full SDK-managed VMAP/ad-rules mode is implied. Supply the same plan for both schedule and request resolution, including across transport reloads. For episode-specific plans use the per-content schedule resolver and `AdBreakContext.contentRevision`.

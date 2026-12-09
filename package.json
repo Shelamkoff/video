@@ -143,6 +143,10 @@
     "./plugins/preload": {
       "types": "./types/plugins/preload.d.ts",
       "import": "./src/plugins/preload.js"
+    },
+    "./ads/vmap": {
+      "types": "./types/ads/vmap.d.ts",
+      "import": "./src/ads/vmap.js"
     }
   },
   "files": [
