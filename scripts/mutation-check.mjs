@@ -276,7 +276,7 @@ const mutants=[
   ["Shaka automatic quality supersedes an earlier manual command","src/shaka.js","      if (id === 'auto') {\n        qualityCommand++;","      if (id === 'auto') {","test/shaka.test.js"],
   ["Shaka latest manual quality wins after nested configuration","src/shaka.js","      const command = ++qualityCommand;","      const command = qualityCommand;","test/shaka.test.js"],
   ["Shaka rechecks quality ownership after reading current variants","src/shaka.js","      if (command !== qualityCommand) return;\n      if (!current) throw new RangeError('Unknown Shaka quality');","      if (!current) throw new RangeError('Unknown Shaka quality');","test/shaka.test.js"],
-  ["Shaka revalidates manual variant after ABR configuration","src/shaka.js","      if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');\n      // ABR configuration can synchronously publish a new track selection.\n      // Never pass a stale descriptor or switch away from the current audio.\n      const current = variants().find(candidate => idFor('quality', candidate.id) === id);\n      if (!current) throw new RangeError('Unknown Shaka quality');\n      engine.selectVariantTrack(current);","      if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');\n      engine.selectVariantTrack(track);","test/shaka.test.js"],
+  ["Shaka revalidates manual variant after ABR configuration","src/shaka.js","const current = variants().find(candidate => idFor('quality', candidate.id) === id);","const current = track;","test/shaka.test.js"],
   [
     "Shaka authoritative live seek range",
     "src/shaka.js",
