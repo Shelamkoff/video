@@ -8,10 +8,12 @@ export function normalizePlaybackDiagnostics(value){
   const total=count(value.totalVideoFrames),dropped=count(value.droppedVideoFrames);
   const framesValid=total!==null&&dropped!==null&&dropped<=total;
   const latency=nonnegative(value.liveLatencySeconds);
-  const basis=latency!==null&&['live-edge','capture-to-display'].includes(value.liveLatencyBasis)?value.liveLatencyBasis:null;
+  const latencyBasis=latency!==null?value.liveLatencyBasis:null;
+  const basis=['live-edge','capture-to-display'].includes(latencyBasis)?latencyBasis:null;
+  const renditionId=value.renditionId;
   return Object.freeze({
     width:positive(value.width),height:positive(value.height),
-    renditionId:typeof value.renditionId==='string'&&value.renditionId.trim()?value.renditionId:null,
+    renditionId:typeof renditionId==='string'&&renditionId.trim()?renditionId:null,
     bitrateBps:positive(value.bitrateBps),bandwidthEstimateBps:positive(value.bandwidthEstimateBps),
     totalVideoFrames:framesValid?total:null,droppedVideoFrames:framesValid?dropped:null,
     liveLatencySeconds:basis===null?null:latency,liveLatencyBasis:basis,

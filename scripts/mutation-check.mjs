@@ -7,6 +7,12 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["track language uses its validated snapshot","src/index.js","choice.language=language;","choice.language=value.language;","test/provider-observation-snapshots.test.js"],
+  ["text track kind uses its validated snapshot","src/index.js","choice.kind=trackKind;","choice.kind=value.kind;","test/provider-observation-snapshots.test.js"],
+  ["live inference uses normalized duration","src/index.js","live:observedBoolean(state.live)??(duration===Infinity?true:null)","live:observedBoolean(state.live)??(state.duration===Infinity?true:null)","test/provider-observation-snapshots.test.js"],
+  ["error code uses a single observed value","src/index.js","code:nonempty(code,Number.isFinite(code)?String(code):\"error\"),","code:nonempty(error?.code,Number.isFinite(error?.code)?String(error.code):\"error\"),","test/provider-observation-snapshots.test.js"],
+  ["diagnostic rendition uses validated identity","src/diagnostics.js","renditionId:typeof renditionId==='string'&&renditionId.trim()?renditionId:null,","renditionId:typeof value.renditionId==='string'&&value.renditionId.trim()?value.renditionId:null,","test/provider-observation-snapshots.test.js"],
+  ["diagnostic latency basis uses validated value","src/diagnostics.js","const basis=['live-edge','capture-to-display'].includes(latencyBasis)?latencyBasis:null;","const basis=['live-edge','capture-to-display'].includes(latencyBasis)?value.liveLatencyBasis:null;","test/provider-observation-snapshots.test.js"],
   [
     "source load lock",
     "src/index.js",
@@ -31,8 +37,8 @@ const mutants=[
   [
     "live duration preservation",
     "src/index.js",
-    "duration:observedNumber(state.duration,0,Infinity,true),",
-    "duration:observedNumber(state.duration,0),",
+    "const duration=observedNumber(state.duration,0,Infinity,true);",
+    "const duration=observedNumber(state.duration,0);",
     "test/state.test.js"
   ],
   [
@@ -478,7 +484,7 @@ const mutants=[
   [
     "choice text kind validation",
     "src/index.js",
-    "if(value.kind!==\"subtitles\"&&value.kind!==\"captions\")",
+    "if(trackKind!==\"subtitles\"&&trackKind!==\"captions\")",
     "if(false)",
     "test/choices.test.js"
   ],

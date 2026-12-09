@@ -24,10 +24,11 @@ function observedNumber(value,min,max=Infinity,allowInfinity=false){
 function observedBoolean(value){return typeof value==="boolean"?value:null}
 
 function normalizePlaybackError(error){
+  const code=error?.code;
   const nonempty=(value,fallback)=>typeof value==="string"&&value.trim()?value:fallback;
   return Object.freeze({
     provider:nonempty(error?.provider,"unknown"),
-    code:nonempty(error?.code,Number.isFinite(error?.code)?String(error.code):"error"),
+    code:nonempty(code,Number.isFinite(code)?String(code):"error"),
     message:nonempty(typeof error==="string"?error:error?.message,"Video playback error"),
     fatal:observedBoolean(error?.fatal)
   });
@@ -57,12 +58,14 @@ function normalizeChoices(values,kind){
     ids.add(id);
     const choice={id,label,active};
     if(kind!=="quality"){
-      if(typeof value.language!=="string")throw new TypeError("Invalid "+kind+" language");
-      choice.language=value.language;
+      const language=value.language;
+      if(typeof language!=="string")throw new TypeError("Invalid "+kind+" language");
+      choice.language=language;
     }
     if(kind==="text"){
-      if(value.kind!=="subtitles"&&value.kind!=="captions")throw new TypeError("Invalid text track kind");
-      choice.kind=value.kind;
+      const trackKind=value.kind;
+      if(trackKind!=="subtitles"&&trackKind!=="captions")throw new TypeError("Invalid text track kind");
+      choice.kind=trackKind;
     }
     result.push(Object.freeze(choice));
   }
@@ -90,9 +93,10 @@ function normalizeRanges(ranges){
 
 function normalizeState(state){
   if(!state||typeof state!=="object")throw new TypeError("Provider must return a video state object");
+  const currentTime=observedNumber(state.currentTime,0);
+  const duration=observedNumber(state.duration,0,Infinity,true);
   return Object.freeze({
-    currentTime:observedNumber(state.currentTime,0),
-    duration:observedNumber(state.duration,0,Infinity,true),
+    currentTime,duration,
     paused:observedBoolean(state.paused),
     ended:observedBoolean(state.ended),
     seeking:observedBoolean(state.seeking),
@@ -101,7 +105,7 @@ function normalizeState(state){
     playbackRate:observedNumber(state.playbackRate,Number.MIN_VALUE),
     buffering:observedBoolean(state.buffering),
     loading:observedBoolean(state.loading),
-    live:observedBoolean(state.live)??(state.duration===Infinity?true:null)
+    live:observedBoolean(state.live)??(duration===Infinity?true:null)
   });
 }
 
