@@ -58,3 +58,130 @@ test('100 repeated native view mounts restore DOM, listeners and bounded retaine
   await page.evaluate(()=>window.lifecycle.player.destroy());
   await session.detach();
 });
+
+
+test('24 complete native sessions adopt prepared media and release views and installed plugins',async({page})=>{
+  test.setTimeout(120000);
+  await page.goto('/browser/streaming.html');
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async()=>{
+    const {createVideoSessionManager,createBrowserSessionOpener}=await import('/src/session.js');
+    const {waitForVideoReady}=await import('/src/recovery.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const {createVideoAnalytics}=await import('/src/plugins/analytics.js');
+    const {createVideoQoE}=await import('/src/plugins/qoe.js');
+    const {createVideoMediaSession}=await import('/src/media-session.js');
+    document.body.replaceChildren();
+    const host=document.createElement('div');host.id='full-lifecycle';host.style.width='360px';
+    document.body.append(host);
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const settle=async()=>{await frame();await frame()};
+    function require(condition,message){if(!condition)throw Error(message)}
+    async function advancing(video){
+      const deadline=performance.now()+8000;
+      while(video.currentTime<=.05){
+        require(!video.error&&!video.paused,'Native playback did not start');
+        if(performance.now()>=deadline)throw Error('Native playback did not advance');
+        await frame();
+      }
+    }
+    const opener=createBrowserSessionOpener(host,{
+      configureVideo(video){video.muted=true;video.preload='auto'},
+      verifyPrepared:(session,signal)=>waitForVideoReady(session.player,{timeoutMs:8000,signal})
+    });
+    let completed=0,adoptions=0;
+    async function cycle(){
+      const id=completed,errors=[];
+      const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare,onError:error=>errors.push(error)});
+      const player=manager.player;
+      let view;
+      const firstSource='/test-media/sintel/trailer.mp4';
+      const nextSource='/test-media/bunny/trailer.mp4';
+      try{
+        await manager.open(firstSource);
+        await waitForVideoReady(player,{timeoutMs:8000});
+        const first=host.querySelector('.vp-session-surface');
+        const firstVideo=first.querySelector('video');
+        const analytics=createVideoAnalytics(player,{onError:error=>errors.push(error)});
+        const qoe=createVideoQoE(player,{onError:error=>errors.push(error)});
+        const system=createVideoMediaSession(player,{onError:error=>errors.push(error)});
+        require(system.supported,'Chromium MediaSession missing');
+        player.use(analytics.plugin);player.use(qoe.plugin);player.use(system.plugin);
+        system.setMetadata({title:'First '+id});
+        view=mountVideoView(first,player,{video:firstVideo,title:'First '+id,autoChapters:false,hideDelay:0});
+        await settle();
+        require(navigator.mediaSession.metadata?.title==='First '+id,'Initial metadata not published');
+        require(!first.querySelector('[data-vp=seek]').disabled,'Initial native seek is unavailable');
+        qoe.markPlayRequested();
+        await player.play();await advancing(firstVideo);
+        await manager.prepare(nextSource);
+        const hidden=host.querySelector('.vp-session-surface[hidden]');
+        const prepared=hidden?.querySelector('video');
+        require(prepared&&hidden.inert&&prepared.paused&&prepared.duration>0,'Preparation not ready or not isolated');
+        require(!firstVideo.paused&&host.children.length===2,'Preparation disturbed active media');
+        const oldRevision=player.sourceRevision;
+        view.destroy();view=null;
+        await manager.open(nextSource);
+        require(host.children.length===1&&host.firstElementChild===hidden&&!hidden.hidden&&!hidden.inert,
+          'Prepared surface was not adopted');
+        require(hidden.querySelector('video')===prepared,'Prepared element was replaced');
+        require(!first.isConnected&&!firstVideo.hasAttribute('src')&&firstVideo.paused,'Previous surface not released');
+        require(player.sourceRevision===oldRevision+1&&!manager.preparationReserved,'Preparation reservation not consumed');
+        adoptions++;
+        system.setMetadata({title:'Second '+id});
+        view=mountVideoView(hidden,player,{video:prepared,title:'Second '+id,autoChapters:false,hideDelay:0});
+        await waitForVideoReady(player,{timeoutMs:8000});
+        await settle();
+        require(navigator.mediaSession.metadata?.title==='Second '+id,'Replacement metadata not published');
+        require(!hidden.querySelector('[data-vp=seek]').disabled,'Adopted seek is unavailable');
+        qoe.markPlayRequested();
+        await player.play();await advancing(prepared);await settle();
+        require(analytics.getMetrics().sourceRevision===player.sourceRevision&&analytics.getMetrics().samples>0,
+          'Analytics did not follow replacement media');
+        require(qoe.getMetrics().sourceRevision===player.sourceRevision&&qoe.getMetrics().samples>0,
+          'QoE did not follow replacement media');
+        require(errors.length===0,'Unexpected observer error: '+errors.map(String).join('; '));
+      }finally{
+        try{view?.destroy()}finally{await manager.destroy()}
+      }
+      require(player.destroyed&&host.children.length===0&&!manager.preparationReserved,'Owned browser session not released');
+      require(navigator.mediaSession.metadata===null&&navigator.mediaSession.playbackState==='none','System session state retained');
+      require(errors.length===0,'Unexpected teardown error: '+errors.map(String).join('; '));
+      completed++;
+    }
+    window.fullLifecycle={
+      host,settle,
+      async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return {completed,adoptions}}
+    };
+  });
+  const session=await page.context().newCDPSession(page);
+  async function evidence(){
+    const listeners={};
+    for(const [name,expression] of Object.entries({window:'window',document:'document',host:'window.fullLifecycle.host'})){
+      const {result}=await session.send('Runtime.evaluate',{expression,objectGroup:'full-lifecycle',returnByValue:false});
+      if(!result.objectId)throw Error('Missing CDP object '+name);
+      const response=await session.send('DOMDebugger.getEventListeners',{objectId:result.objectId});
+      listeners[name]=response.listeners.map(value=>value.type).sort();
+    }
+    await session.send('Runtime.releaseObjectGroup',{objectGroup:'full-lifecycle'});
+    await session.send('HeapProfiler.collectGarbage');
+    const memory=await session.send('Memory.getDOMCounters');
+    return {listeners,memory};
+  }
+  try{
+    // One complete warm-up excludes initial platform and SDK allocation.
+    await page.evaluate(()=>window.fullLifecycle.batch(1));
+    const baseline=await evidence(),samples=[];
+    for(let i=0;i<3;i++){
+      const progress=await page.evaluate(()=>window.fullLifecycle.batch(8));
+      expect(progress).toEqual({completed:1+8*(i+1),adoptions:1+8*(i+1)});
+      const sample=await evidence();samples.push(sample);
+      expect(sample.listeners).toEqual(baseline.listeners);
+      expect(sample.memory.documents).toBeLessThanOrEqual(baseline.memory.documents+1);
+      expect(sample.memory.nodes).toBeLessThanOrEqual(baseline.memory.nodes+96);
+      expect(sample.memory.jsEventListeners).toBeLessThanOrEqual(baseline.memory.jsEventListeners+12);
+    }
+    expect(samples.at(-1).memory.nodes).toBeLessThanOrEqual(samples[0].memory.nodes+32);
+    console.log('complete native session lifecycle evidence',JSON.stringify({cycles:24,warmup:1,baseline,samples}));
+  }finally{await session.detach()}
+});
