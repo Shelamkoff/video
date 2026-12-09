@@ -64,17 +64,23 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
     });
   }
 
+  function report(error) {
+    try {
+      const result = onListenerError(error);
+      if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
+    } catch { /* Observers cannot invalidate a source transaction. */ }
+  }
+
   function notify() {
     if (destroyed || !listeners.size) return;
     const state = snapshot();
     for (const listener of [...listeners]) {
       if (destroyed) break;
       if (!listeners.has(listener)) continue;
-      try { listener(state); }
-      catch (error) {
-        try { onListenerError(error); }
-        catch { /* Observers cannot invalidate a source transaction. */ }
-      }
+      try {
+        const result = listener(state);
+        if (result && typeof result.then === 'function') Promise.resolve(result).catch(report);
+      } catch (error) { report(error); }
     }
   }
 
