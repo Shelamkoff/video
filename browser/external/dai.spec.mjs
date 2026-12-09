@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test';
 // Google's public test inventory (full-service HLS VOD).
 // https://developers.google.com/ad-manager/dynamic-ad-insertion/streams
 test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
-  test.setTimeout(150000);
+  test.setTimeout(180000);
   const failures=[];
   page.on('requestfailed',request=>{
     try{const host=new URL(request.url()).hostname;
@@ -66,6 +66,22 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
       return t.evidence.contentTime=t.handle.toContentTime(document.querySelector('#media').currentTime);
     });
     expect(mapped).not.toBeNull();expect(mapped).toBeGreaterThanOrEqual(0);
+    // Do not mistake an observed preroll start for successful content playback.
+    await page.waitForFunction(()=>{
+      const {evidence}=window.daiTest;
+      const ad=evidence.states.indexOf('ad');
+      return evidence.error||(ad>=0&&evidence.states.slice(ad+1).includes('stream'));
+    },null,{timeout:90000});
+    expect(await page.evaluate(()=>window.daiTest.evidence.error)).toBeNull();
+    await expect.poll(()=>page.evaluate(()=>{
+      const t=window.daiTest;
+      if(t.evidence.phase!=='stream')return 0;
+      return t.handle.toContentTime(document.querySelector('#media').currentTime)??0;
+    }),{timeout:20000}).toBeGreaterThan(.1);
+    await page.evaluate(()=>{
+      const t=window.daiTest;
+      t.evidence.contentTime=t.handle.toContentTime(document.querySelector('#media').currentTime);
+    });
     await page.evaluate(()=>window.daiTest.session.destroy());
     expect(await page.evaluate(()=>window.daiTest.handle.getState().phase)).toBe('disposed');
   }finally{
