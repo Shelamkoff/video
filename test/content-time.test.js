@@ -1,0 +1,192 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
+import {createVideoPlaylist} from '../src/playlist.js';
+import {createVideoHistory} from '../src/history.js';
+import {createVideoResume} from '../src/resume.js';
+import {createVideoSegments,createSegmentSkip} from '../src/segments.js';
+import {createVideoChapters,createChapterNavigation} from '../src/chapters.js';
+import {createStitchedTimeline,createStitchedContentCoordinates} from '../src/ads/ssai.js';
+
+const ads=[{id:'pre',start:0,end:5},{id:'mid',start:15,end:20},{id:'post',start:30,end:40}];
+const segments=createVideoSegments([{id:'intro',kind:'intro',start:0,end:4},{id:'recap',kind:'recap',start:4,end:12}]);
+const chapters=createVideoChapters([{start:0,title:'Opening'},{start:4,title:'Scene 1'},{start:12,title:'Scene 2'}]);
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+async function flush(){for(let i=0;i<100;i++)await Promise.resolve()}
+function fixture({policy,withTimeline=true}={}){
+  let state={currentTime:6,duration:40,paused:true,ended:false,live:false,seeking:false,loading:false},reader=null,rangeReader=null;
+  let ranges=[[0,40]],time=0,mapping;
+  const calls=[],writes=[],listeners=new Set(),values=new Map();
+  const storage={getItem:key=>values.get(key)??null,setItem(key,value){values.set(key,value);writes.push(value)},removeItem(key){values.delete(key);writes.push(null)}};
+  const emit=()=>{for(const fn of [...listeners])fn()};
+  const player=createVideoPlayer({
+    getState:()=>reader?reader():state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    play(){calls.push('play');state={...state,paused:false};emit()},pause(){state={...state,paused:true};emit()},
+    seek(value){calls.push(value);state={...state,currentTime:value};emit()},
+    loadSource(){state={...state,currentTime:6,paused:true,ended:false};emit()},
+    ...(withTimeline?{getTimeline:()=>rangeReader?rangeReader():{buffered:[],seekable:ranges}}:{})
+  });
+  const timeline=createStitchedTimeline(40,ads);
+  const createMapping=()=>createStitchedContentCoordinates(player,timeline,policy===undefined?{}:{authorizeSeek:policy});
+  mapping=createMapping();
+  const coordinates=()=>mapping;
+  const playlist=createVideoPlaylist(player,['a','b'].map(id=>({id,source:{kind:'custom',src:id}})),{initialIndex:0});
+  const history=createVideoHistory(player,playlist,{key:'content',storage,now:()=>++time,coordinates});
+  const resume=createVideoResume(player,{key:'content',storage,minPosition:1,endThreshold:0,coordinates});
+  const skip=createSegmentSkip(player,segments,{coordinates}),nav=createChapterNavigation(player,chapters,{coordinates});
+  return {player,timeline,playlist,history,resume,skip,nav,calls,writes,values,storage,coordinates,emit,
+    state:()=>state,mapping:()=>mapping,replaceMapping(value){mapping=value;emit()},remap(){mapping=createMapping();emit()},
+    update(patch){state={...state,...patch};emit()},reader(fn){reader=fn;emit()},timelineReader(fn){rangeReader=fn},ranges(value){ranges=value},
+    destroy(){skip.destroy();nav.destroy();playlist.destroy();player.destroy()}};
+}
+const key=id=>'video.history.v1:'+JSON.stringify(['content',id]);
+
+test('stitched coordinates exclude advertising and preserve exact content boundary and duration',async()=>{
+  const f=fixture(),m=f.mapping();
+  assert.equal(m.project(await f.player.getState()).currentTime,1);
+  assert.equal(m.project(await f.player.getState()).duration,20);
+  f.update({currentTime:17});assert.equal(m.project(await f.player.getState()),null);
+  for(const patch of [{currentTime:6,duration:39},{duration:40,live:true},{live:false,loading:true},{loading:false,seeking:true},{seeking:false,currentTime:null},{currentTime:41}]){
+    f.update(patch);assert.equal(m.project(await f.player.getState()),null);
+  }
+  f.update({currentTime:40,ended:true});
+  const end=m.project(await f.player.getState());assert.equal(end.currentTime,20);assert.equal(end.ended,true);
+  assert.equal(m.resolveSeek(12,await f.player.getState()),null);
+  await f.playlist.next();assert.equal(m.project(await f.player.getState()),null);
+  f.destroy();
+});
+
+test('default stitched seek policy never bypasses an inserted forward ad interval',async()=>{
+  const f=fixture(),m=f.mapping(),state=await f.player.getState();
+  assert.equal(m.resolveSeek(4,state),9);
+  assert.equal(m.resolveSeek(10,state),15); // Earliest boundary: start of midroll.
+  assert.equal(m.resolveSeek(12,state),null);
+  for(const value of [-1,21,Infinity,NaN])assert.equal(m.resolveSeek(value,state),null);
+  f.update({currentTime:22});
+  assert.equal(m.resolveSeek(13,await f.player.getState()),23);
+  assert.equal(m.resolveSeek(4,await f.player.getState()),9);
+  f.destroy();
+});
+
+test('explicit host authorization receives exact immutable crossed intervals and cannot outlive its revision',async()=>{
+  const contexts=[],f=fixture({policy:ctx=>{contexts.push(ctx);return true}});
+  const m=f.mapping();assert.equal(m.resolveSeek(12,await f.player.getState()),22);
+  assert.equal(contexts[0].from,6);assert.equal(contexts[0].to,22);assert.equal(contexts[0].contentTime,12);
+  assert.deepEqual(contexts[0].crossedBreaks.map(x=>x.id),['mid']);
+  assert.ok(Object.isFrozen(contexts[0]));assert.ok(Object.isFrozen(contexts[0].crossedBreaks));
+  const denied=createStitchedContentCoordinates(f.player,f.timeline,{authorizeSeek:()=>false});
+  assert.equal(denied.resolveSeek(4,await f.player.getState()),null);
+  const malformed=createStitchedContentCoordinates(f.player,f.timeline,{authorizeSeek:()=>1});
+  assert.throws(()=>malformed.resolveSeek(4,f.state()),TypeError);
+  const stale=createStitchedContentCoordinates(f.player,f.timeline,{authorizeSeek(){void f.player.loadSource({kind:'custom',src:'next'});return true}});
+  assert.equal(stale.resolveSeek(4,await f.player.getState()),null);
+  await flush();f.destroy();
+});
+
+test('watch history persists content positions and only completes after the stitched stream ends',async()=>{
+  const f=fixture();f.player.use(f.history.plugin);
+  f.update({currentTime:22});assert.equal((await f.history.save()).position,12);
+  assert.equal(f.history.get('a').duration,20);
+  for(const currentTime of [2,17,35]){
+    f.update({currentTime});assert.equal(await f.history.save(),null);
+    assert.equal(f.history.get('a').completed,false);assert.equal(f.history.get('a').position,12);
+  }
+  f.update({currentTime:40,ended:true});
+  assert.equal((await f.history.save()).completed,true);assert.equal(f.history.get('a').position,20);
+  assert.equal(f.history.getContinueItem().id,'b');
+  await f.playlist.next();f.update({currentTime:8});assert.equal(await f.history.save(),null);
+  f.remap();assert.equal((await f.history.save()).position,3);
+  assert.equal(f.history.get('b').duration,20);assert.equal(f.history.get('a').completed,true);
+  f.destroy();
+});
+
+test('mapped history restore validates the raw seekable range and fresh content ownership',async()=>{
+  const f=fixture({policy:()=>true});f.player.use(f.history.plugin);
+  f.update({currentTime:22});await f.history.save();f.update({currentTime:6});
+  f.ranges([[0,15]]);assert.equal(await f.history.restore(),null);
+  f.ranges([[0,40]]);assert.equal(await f.history.restore(),12);assert.deepEqual(f.calls,[22]);
+  f.update({currentTime:6});const hold=deferred();f.timelineReader(()=>hold.promise);
+  const pending=f.history.restore();await flush();
+  f.update({currentTime:16});hold.resolve({buffered:[],seekable:[[0,40]]});
+  assert.equal(await pending,null);assert.deepEqual(f.calls,[22]);
+  f.timelineReader(null);f.update({currentTime:6,paused:false});assert.equal(await f.history.restore(),null);
+  f.destroy();
+});
+
+test('equal history observation invalidates an older write without rewriting storage',async()=>{
+  const f=fixture();f.player.use(f.history.plugin);
+  f.update({currentTime:22});await f.history.save();
+  const held=deferred();f.reader(()=>held.promise);
+  const older=f.history.save();f.reader(null);
+  const before=f.writes.length;assert.equal((await f.history.save()).position,12);assert.equal(f.writes.length,before);
+  held.resolve({...f.state(),currentTime:25});assert.equal(await older,null);await flush();
+  assert.equal(f.history.get('a').position,12);f.destroy();
+});
+
+test('mapping replacement and absence invalidate observations and never fall back to raw time',async()=>{
+  const f=fixture();f.player.use(f.history.plugin);
+  const hold=deferred();f.reader(()=>hold.promise);
+  const old=f.history.save();f.replaceMapping(null);f.reader(null);f.update({currentTime:24});
+  assert.equal(await f.history.save(),null);assert.equal(await f.history.restore(),null);
+  assert.equal(await f.resume.save(),null);assert.equal(await f.skip.getCandidate(),null);assert.equal(await f.nav.getCurrent(),null);
+  f.remap();await f.history.save();
+  hold.resolve({...f.state(),currentTime:29});assert.equal(await old,null);
+  assert.equal(f.history.get('a').position,14);f.destroy();
+});
+
+test('segment skip uses content endpoints, denies unapproved ad crossings and checks latest position',async()=>{
+  const f=fixture();
+  assert.equal((await f.skip.getCandidate()).id,'intro');assert.equal(await f.skip.skip('recap'),false);
+  assert.equal(await f.skip.skip('intro'),true);assert.deepEqual(f.calls,[9]);
+  f.update({currentTime:10});assert.equal(await f.skip.getCandidate(),null);assert.equal(await f.skip.skip('recap'),false);
+  f.update({currentTime:21});assert.equal((await f.skip.getCandidate()).id,'recap');
+  const held=deferred();f.timelineReader(()=>held.promise);
+  const old=f.skip.skip('recap');await flush();f.update({currentTime:17});held.resolve({buffered:[],seekable:[[0,40]]});
+  assert.equal(await old,false);assert.deepEqual(f.calls,[9]);
+  f.timelineReader(null);f.update({currentTime:21});assert.equal(await f.skip.skip('recap'),true);assert.deepEqual(f.calls,[9,22]);
+  f.destroy();
+});
+
+test('chapter navigation uses content time, exact chapter starts and a source-bound seek policy',async()=>{
+  const f=fixture({policy:()=>true});
+  assert.equal((await f.nav.getCurrent()).title,'Opening');
+  assert.equal(await f.nav.seek(4),true);assert.equal((await f.nav.getCurrent()).title,'Scene 1');
+  assert.equal(await f.nav.seek(12),true);assert.deepEqual(f.calls,[9,22]);
+  assert.equal((await f.nav.getCurrent()).title,'Scene 2');
+  assert.equal(await f.nav.seek(3),false);await assert.rejects(f.nav.seek(NaN),RangeError);
+  f.update({currentTime:16});assert.equal(await f.nav.getCurrent(),null);assert.equal(await f.nav.seek(4),false);
+  f.update({currentTime:22});
+  const hold=deferred();f.timelineReader(()=>hold.promise);const pending=f.nav.seek(4);await flush();
+  assert.equal(await f.nav.seek(0),false);
+  await f.playlist.next();hold.resolve({buffered:[],seekable:[[0,40]]});
+  assert.equal(await pending,false);assert.equal(await f.nav.getCurrent(),null);assert.deepEqual(f.calls,[9,22]);
+  f.destroy();
+});
+
+test('single-source resume stores and restores content coordinates, excluding ad intervals',async()=>{
+  const f=fixture({policy:()=>true});f.update({currentTime:22});
+  assert.equal(await f.resume.save(),12);assert.equal(f.values.get('video.resume.v1:content'),'12');
+  f.update({currentTime:16});assert.equal(await f.resume.save(),null);assert.equal(await f.resume.restore(),null);
+  f.update({currentTime:6,paused:false});assert.equal(await f.resume.restore(),null);
+  f.update({paused:true});assert.equal(await f.resume.restore(),12);assert.deepEqual(f.calls,[22]);
+  f.update({currentTime:40,ended:true});await f.resume.save();assert.equal(f.values.has('video.resume.v1:content'),false);
+  f.destroy();
+});
+
+test('coordinate consumers reject foreign/invalid mappings and work without optional timeline',async()=>{
+  const f=fixture({withTimeline:false}),other=fixture();
+  f.replaceMapping(other.mapping());await assert.rejects(f.nav.getCurrent(),TypeError);
+  f.replaceMapping({player:f.player,sourceRevision:f.player.sourceRevision});await assert.rejects(f.skip.getCandidate(),TypeError);
+  f.replaceMapping({player:f.player,sourceRevision:999,project:state=>state,resolveSeek:time=>time});
+  assert.equal(await f.nav.getCurrent(),null);
+  f.remap();assert.equal(await f.nav.seek(4),true);
+  assert.equal(f.calls[0],9);
+  assert.throws(()=>createStitchedContentCoordinates(null,f.timeline),TypeError);
+  assert.throws(()=>createStitchedContentCoordinates(f.player,{}),TypeError);
+  assert.throws(()=>createStitchedContentCoordinates(f.player,f.timeline,{authorizeSeek:null}),TypeError);
+  assert.throws(()=>createChapterNavigation(f.player,chapters,{coordinates:null}),TypeError);
+  assert.throws(()=>createSegmentSkip(f.player,segments,{coordinates:null}),TypeError);
+  assert.throws(()=>createVideoResume(f.player,{key:'x',storage:f.storage,coordinates:null}),TypeError);
+  assert.throws(()=>createVideoHistory(f.player,f.playlist,{key:'x',storage:f.storage,coordinates:null}),TypeError);
+  f.destroy();other.destroy();
+});

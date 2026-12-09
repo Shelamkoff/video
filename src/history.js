@@ -46,7 +46,12 @@ export function createVideoHistory(player,playlist,{
     const selection=playlist.getState();
     if(selection.pendingIndex!==null||!selection.current||selection.currentSourceRevision!==player.sourceRevision)return null;
     const mapping=resolveContentCoordinates(player,coordinates);
-    if(mapping===null||player.sourceLoading||player.destroyed||selection.currentSourceRevision!==player.sourceRevision)return null;
+    if(mapping===null)return null;
+    if(coordinates!==undefined){
+      const fresh=playlist.getState();
+      if(!active||disposed||player.destroyed||player.sourceLoading||fresh.revision!==selection.revision||
+        fresh.pendingIndex!==null||fresh.currentSourceRevision!==player.sourceRevision)return null;
+    }
     return {itemId:selection.current.id,revision:selection.revision,sourceRevision:player.sourceRevision,mapping};
   }
   function same(a,b){
@@ -88,9 +93,8 @@ export function createVideoHistory(player,playlist,{
     if(!valid()||!usable(state)||state.paused!==true||state.ended===true||record.position>=state.duration)return null;
     if(binding.mapping!==undefined){
       const target=await planContentSeek(player,binding.mapping,record.position,valid,
-        fresh=>usable(fresh)&&fresh.paused===true&&fresh.ended!==true&&record.position<fresh.duration);
+        fresh=>usable(fresh)&&fresh.paused===true&&fresh.ended!==true&&record.position<fresh.duration,false,true);
       if(target===null||!valid())return null;
-      await player.seek(target);
       return valid()?record.position:null;
     }
     if(player.capabilities.timeline){

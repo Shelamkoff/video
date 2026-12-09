@@ -1,4 +1,5 @@
 import type { VideoPlayer, VideoPlugin } from './index.js';
+import type {VideoContentCoordinatesResolver} from './content-time.js';
 export interface VideoResumeStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -10,6 +11,8 @@ export interface VideoResumeOptions {
   readonly minPosition?: number;
   readonly endThreshold?: number;
   readonly intervalSeconds?: number;
+  /** Optional content-coordinate policy; mapped restoration requires paused content. */
+  readonly coordinates?:VideoContentCoordinatesResolver;
   readonly onError?: (error: unknown) => void;
 }
 export interface VideoResume {

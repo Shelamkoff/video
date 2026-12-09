@@ -1,3 +1,5 @@
+import {resolveContentCoordinates,projectContentState,planContentSeek} from './content-time.js';
+
 /**
  * A resume session owns one logical media key and one player source revision.
  * Create a new session after changing sources. Storage is synchronous (e.g.
@@ -5,7 +7,7 @@
  */
 export function createVideoResume(player, {
   key, storage, minPosition = 5, endThreshold = 10, intervalSeconds = 5,
-  onError = error => console.error(error)
+  onError = error => console.error(error),coordinates
 }) {
   if (!player?.capabilities?.seek) throw new TypeError('Resume requires a seek-capable player');
   if (typeof key !== 'string' || !key.trim()) throw new TypeError('Resume key must be nonempty');
@@ -16,15 +18,19 @@ export function createVideoResume(player, {
     if (!Number.isFinite(value) || value < 0 || (name === 'intervalSeconds' && value === 0)) throw new RangeError('Invalid '+name);
   }
   if (typeof onError !== 'function') throw new TypeError('onError must be a function');
+  if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   const revision = player.sourceRevision;
   const storageKey = 'video.resume.v1:' + key;
   const current = () => !player.destroyed && player.sourceRevision === revision;
   let observationSequence=0,lastWrite=0,restoreSequence=0;
-  const validDuration = state => state.live !== true && state.loading !== true && Number.isFinite(state.duration) && state.duration > 0;
+  const validDuration = state => !!state && state.live !== true && state.loading !== true && Number.isFinite(state.duration) && state.duration > 0;
   const validPosition = (seconds,duration) => Number.isFinite(seconds) && seconds >= minPosition && seconds > 0 && seconds < duration && duration-seconds > endThreshold;
 
-  function persist(state, sequence) {
-    if (!current() || sequence<=lastWrite || !validDuration(state)) return null;
+  const capture=()=>resolveContentCoordinates(player,coordinates);
+  const validMapping=mapping=>current()&&capture()===mapping;
+
+  function persist(state, sequence,mapping) {
+    if (!validMapping(mapping) || sequence<=lastWrite || !validDuration(state)) return null;
     if (state.ended === true || (Number.isFinite(state.currentTime) && state.duration-state.currentTime <= endThreshold)) {
       storage.removeItem(storageKey);
       lastWrite=sequence;
@@ -39,20 +45,28 @@ export function createVideoResume(player, {
 
   async function save() {
     if (!current()) return null;
+    const mapping=capture();if(mapping===null)return null;
     const sequence=++observationSequence;
-    const state=await player.getState();
-    return persist(state,sequence);
+    const state=projectContentState(await player.getState(),mapping);
+    return persist(state,sequence,mapping);
   }
 
   async function restore() {
     if (!current()) return null;
+    const mapping=capture();if(mapping===null)return null;
     const ticket=++restoreSequence,write=lastWrite;
-    const restorable=()=>current()&&ticket===restoreSequence&&write===lastWrite;
+    const restorable=()=>validMapping(mapping)&&ticket===restoreSequence&&write===lastWrite;
     const raw=storage.getItem(storageKey);
     if (typeof raw !== 'string' || !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(raw)) return null;
     const time=Number(raw);
-    const state=await player.getState();
+    const state=projectContentState(await player.getState(),mapping);
     if (!restorable() || !validDuration(state) || !validPosition(time,state.duration)) return null;
+    if(mapping!==undefined){
+      if(state.paused!==true||state.ended===true)return null;
+      const target=await planContentSeek(player,mapping,time,restorable,
+        fresh=>validDuration(fresh)&&fresh.paused===true&&fresh.ended!==true&&validPosition(time,fresh.duration),false,true);
+      return target!==null&&restorable()?time:null;
+    }
     if (player.capabilities.timeline) {
       const timeline=await player.getTimeline();
       if (!restorable() || !timeline.seekable.some(([start,end])=>time>=start&&time<end)) return null;
@@ -82,10 +96,11 @@ export function createVideoResume(player, {
         try{
           while(active&&current()&&dirty){
             dirty=false;
+            const mapping=capture();if(mapping===null)continue;
             const sequence=++observationSequence;
-            const state=await player.getState();
+            const state=projectContentState(await player.getState(),mapping);
             if(!active||!current())break;
-            if(!validDuration(state))continue;
+            if(!validMapping(mapping)||!validDuration(state))continue;
             const ended=state.ended===true;
             const paused=state.paused===true;
             const time=state.currentTime;
@@ -93,7 +108,7 @@ export function createVideoResume(player, {
               Number.isFinite(time)&&(previousTime===null||Math.abs(time-previousTime)>=intervalSeconds);
             previousPaused=paused;previousEnded=ended;
             if(shouldSave){
-              persist(state,sequence);
+              persist(state,sequence,mapping);
               if(Number.isFinite(time))previousTime=time;
             }
           }

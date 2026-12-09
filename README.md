@@ -676,7 +676,7 @@ import { createStitchedContentCoordinates } from '@shelamkoff/video/ads/ssai';
 
 const mapping = createStitchedContentCoordinates(player, timeline);
 const coordinates = revision => revision === mapping.sourceRevision ? mapping : null;
-// Pass coordinates to createVideoHistory, createSegmentSkip or createChapterNavigation.
+// Pass coordinates to createVideoHistory, createVideoResume, createSegmentSkip or createChapterNavigation.
 ```
 
-These consumers use content time when explicitly configured. Supply authoritative metadata for each media revision and return null while it is unavailable. Ads and mismatched observations do not produce content positions. The default policy denies forward seeks that cross inserted ads; an explicit service-aware authorization callback can delegate to the advertising provider's own seek policy. Actual commands are still issued on the original player in raw stream coordinates. Use a separate storage namespace for content-time history. Native controls, generic resume and other unadapted consumers still use stream time.
+These consumers use content time when explicitly configured. Supply authoritative metadata for each media revision and return null while it is unavailable. Ads and mismatched observations do not produce content positions. The default policy denies forward seeks that cross inserted ads; an explicit service-aware authorization callback can delegate to the advertising provider's own seek policy. Actual commands are still issued on the original player in raw stream coordinates. Use a separate storage namespace for content-time history. Native controls and other unadapted consumers still use stream time.

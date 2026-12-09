@@ -1231,6 +1231,41 @@ const mutants=[
     "const value=transportError??Object.freeze",
     "const value=Object.freeze",
     "test/dai.test.js"
+  ],
+  [
+    "stitched content excludes ad periods",
+    "src/ads/ssai.js",
+    "if(value.phase!=='content')return null;",
+    "if(false)return null;",
+    "test/content-time.test.js"
+  ],
+  [
+    "stitched content denies forward ad bypass by default",
+    "src/ads/ssai.js",
+    "if(authorizeSeek===undefined)return crossed.length?null:target;",
+    "if(authorizeSeek===undefined)return target;",
+    "test/content-time.test.js"
+  ],
+  [
+    "stitched history equal save supersedes older observation",
+    "src/history.js",
+    "{lastWrite=ticket;return old}",
+    "{return old}",
+    "test/content-time.test.js"
+  ],
+  [
+    "content coordinate mapping must match media revision",
+    "src/content-time.js",
+    "value.sourceRevision===revision&&player.sourceRevision===revision?value:null",
+    "value",
+    "test/content-time.test.js"
+  ],
+  [
+    "mapped seek validates raw seekable range",
+    "src/content-time.js",
+    "if(timeline&&!timeline.seekable.some",
+    "if(false&&timeline&&!timeline.seekable.some",
+    "test/content-time.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

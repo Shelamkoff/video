@@ -168,9 +168,8 @@ export function createChapterNavigation(player,index,{blocked=()=>false,coordina
         const mapping=resolveContentCoordinates(player,coordinates);
         if(mapping===null)return false;
         const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping;
-        const target=await planContentSeek(player,mapping,start,valid,state=>usable(state)&&start<state.duration);
-        if(target===null||!valid())return false;
-        await player.seek(target);return valid();
+        const target=await planContentSeek(player,mapping,start,valid,state=>usable(state)&&start<state.duration,false,true);
+        return target!==null&&valid();
       }finally{busy=false}
     },
     destroy(){disposed=true}

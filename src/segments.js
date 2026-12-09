@@ -41,7 +41,7 @@ export function createSegmentSkip(player,index,{blocked=()=>false,coordinates}={
     const segment=segments.at(state.currentTime);
     return segment&&segment.end<=state.duration?segment:null;
   }
-  async function read(){
+  async function read(skipId){
     if(!current())return null;
     const mapping=resolveContentCoordinates(player,coordinates);
     const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping;
@@ -49,10 +49,10 @@ export function createSegmentSkip(player,index,{blocked=()=>false,coordinates}={
     const state=projectContentState(await player.getState(),mapping);
     if(!valid())return null;
     const segment=candidate(state);
-    if(!segment)return null;
+    if(!segment||skipId!==undefined&&segment.id!==skipId)return null;
     if(mapping!==undefined){
-      const target=await planContentSeek(player,mapping,segment.end,valid,fresh=>candidate(fresh)?.id===segment.id,true);
-      return target===null||!valid()?null:{segment,target,valid};
+      const target=await planContentSeek(player,mapping,segment.end,valid,fresh=>candidate(fresh)?.id===segment.id,true,skipId!==undefined);
+      return target===null||!valid()?null:{segment,target,valid,executed:skipId!==undefined};
     }
     if(player.capabilities.timeline){
       const timeline=await player.getTimeline();
@@ -72,9 +72,9 @@ export function createSegmentSkip(player,index,{blocked=()=>false,coordinates}={
       if(busy||!current())return false;
       busy=true;
       try{
-        const result=await read();
+        const result=await read(id);
         if(!result||result.segment.id!==id||!result.valid())return false;
-        await player.seek(result.target);
+        if(!result.executed)await player.seek(result.target);
         return result.valid();
       }finally{busy=false}
     },

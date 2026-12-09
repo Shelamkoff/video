@@ -13,7 +13,7 @@ export function projectContentState(raw,coordinates){
 }
 
 /** Resolve an authorized content seek against a fresh raw observation. */
-export async function planContentSeek(player,coordinates,seconds,valid,accept,allowEnd=false){
+export async function planContentSeek(player,coordinates,seconds,valid,accept,allowEnd=false,execute=false){
   if(!valid())return null;
   const timeline=player.capabilities.timeline?await player.getTimeline():null;
   if(!valid())return null;
@@ -25,5 +25,6 @@ export async function planContentSeek(player,coordinates,seconds,valid,accept,al
   if(!valid()||target===null)return null;
   if(!Number.isFinite(target)||target<0||!Number.isFinite(raw.duration)||target>raw.duration)return null;
   if(timeline&&!timeline.seekable.some(([start,end])=>target>=start&&(target<end||allowEnd&&target===end&&target===raw.duration)))return null;
+  if(execute){await player.seek(target);if(!valid())return null}
   return target;
 }
