@@ -25,7 +25,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,options={}){
   return createDaiFactory(api,{format:'hls',supported:()=>Hls.isSupported(),create:()=>new Hls(options.hlsConfig)},options);
 }
 
-/** Full-service DASH VOD, with an independent, manually integrated Shaka player. */
+/** Full-service DASH, with an independent, manually integrated Shaka player. */
 export function createImaDaiShakaSourceFactory(api,Player,options={}){
   if(typeof Player!=='function'||options.configure!==undefined&&typeof options.configure!=='function')throw new TypeError('Expected Shaka constructor and optional configuration callback');
   return createDaiFactory(api,{format:'dash',supported:()=>typeof Player.isBrowserSupported!=='function'||Player.isBrowserSupported(),create:()=>new Player(),configure:options.configure},options);
@@ -33,11 +33,14 @@ export function createImaDaiShakaSourceFactory(api,Player,options={}){
 
 function createDaiFactory(api,transport,{
   createRequest,adUiElement,timeoutMs=20000,enableVodSeeking=false,
+  streamMode=transport.format==='dash'?'vod':'auto',
   onState=()=>{},onError=error=>console.error(error),onSession=()=>{}
 }){
   if(typeof api?.StreamManager!=='function')throw new TypeError('Expected DAI StreamManager constructor');
   const dash=transport.format==='dash';
   if(typeof enableVodSeeking!=='boolean')throw new TypeError('enableVodSeeking must be boolean');
+  if(!['auto','vod','live'].includes(streamMode))throw new TypeError('Invalid DAI stream mode');
+  if(streamMode==='live'&&enableVodSeeking)throw new TypeError('VOD seeking is not available in DAI live mode');
   const subscribedNames=enableVodSeeking?[...names,'CUEPOINTS_CHANGED']:names;
   const types=Object.fromEntries(subscribedNames.map(name=>[name,api.StreamEvent?.Type?.[name]]));
   if(Object.values(types).some(value=>typeof value!=='string'||!value.trim())||new Set(Object.values(types)).size!==subscribedNames.length)throw new TypeError('Expected distinct DAI event constants');
@@ -57,11 +60,12 @@ function createDaiFactory(api,transport,{
     let manager,engine,closed=false,settled=false,opened=false,failed=false,issued=false,requested=false;
     let adBreak=false,adPeriod=false,streamId=null,progress=null,skippable=false;
     let phase='requesting',timer=null,resolveOpening,rejectOpening,seekPolicy=null,lastSeekReady=null;
+    let observedMode='unknown',manifestParsed=false;
     const saved={controls:video.controls,autoplay:video.autoplay,playbackRate:video.playbackRate};
     let controlsOwned=false;
     function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Observer isolation. */}}
     function call(fn,...args){try{Promise.resolve(fn(...args)).catch(report)}catch(error){report(error)}}
-    const snapshot=()=>Object.freeze({phase,streamId,inAd:adBreak||adPeriod,progress,skippable,seek:seekPolicy?.getState()??null});
+    const snapshot=()=>Object.freeze({phase,streamId,streamMode:observedMode,inAd:adBreak||adPeriod,progress,skippable,seek:seekPolicy?.getState()??null});
     function publish(){
       const value=snapshot();lastSeekReady=value.seek?.ready??null;
       call(onState,value,source);
@@ -72,6 +76,24 @@ function createDaiFactory(api,transport,{
       settled=true;clearTimeout(timer);
       signal?.removeEventListener('abort',cancelOpening);
       if(error!==undefined)rejectOpening?.(error);else resolveOpening?.();
+    }
+    function observeMode(){
+      // Bind the kind of logical stream to the first confirmed transport
+      // observation. A live playlist ending later is not a new VOD session.
+      if(observedMode!=='unknown'||!requested)return false;
+      const live=dash?engine.isLive():engine.latestLevelDetails?.live;
+      if(typeof live!=='boolean')return false;
+      observedMode=live?'live':'vod';
+      return true;
+    }
+    function acceptManifest(){
+      if(closed||failed||settled||!requested||!manifestParsed)return;
+      observeMode();
+      if(observedMode==='unknown'&&(dash||streamMode!=='auto'))return;
+      if(streamMode!=='auto'&&observedMode!==streamMode){
+        fail(new ImaDaiStreamError('Expected confirmed DAI '+streamMode+' stream'));return;
+      }
+      finishOpening();
     }
     function cancelOpening(){failed=true;finishOpening(aborted(signal))}
     function fail(error){
@@ -155,7 +177,7 @@ function createDaiFactory(api,transport,{
         if(typeof manager.previousCuePointForStreamTime!=='function'||typeof manager.streamTimeForContentTime!=='function')throw new TypeError('DAI SDK does not expose VOD seeking methods');
         seekPolicy=createDaiSeekPolicy({
           getDuration:()=>video.duration,getPosition:()=>video.currentTime,
-          isVod:()=>dash?engine.isLive()===false:engine.latestLevelDetails?.live===false,
+          isVod:()=>observedMode==='vod'&&(dash?engine.isLive()===false:engine.latestLevelDetails?.live===false),
           isSeeking:()=>video.seeking===true,isAd:()=>adBreak||adPeriod,
           isUsable:()=>opened&&!closed&&!failed&&video.readyState>=1,
           isSeekable:time=>{
@@ -196,8 +218,7 @@ function createDaiFactory(api,transport,{
             // source acceptance boundary. Observe late rejections too.
             Promise.resolve(engine.load(url,undefined,'application/dash+xml')).then(()=>{
               if(closed||failed||settled)return;
-              if(engine.isLive()!==false){fail(new ImaDaiStreamError('Shaka DAI requires a confirmed VOD stream'));return}
-              finishOpening();
+              manifestParsed=true;acceptManifest();
             }).catch(error=>fail(error instanceof Error?error:new ImaDaiStreamError(String(error))));
           }else engine.loadSource(url);
         }else if(name==='ERROR')fail(new ImaDaiStreamError(event.getStreamData()?.errorMessage||'DAI stream request failed'));
@@ -235,7 +256,18 @@ function createDaiFactory(api,transport,{
               manager.processMetadata('ID3',sample.data,sample.pts);
           }
         }),'on','off');
-        listen(engine,'hlsManifestParsed',guard(()=>{if(requested&&!settled)finishOpening()}),'on','off');
+        listen(engine,'hlsManifestParsed',guard(()=>{
+          if(!requested||settled)return;
+          manifestParsed=true;acceptManifest();
+        }),'on','off');
+        // Explicit live/VOD modes need media-playlist evidence, not just
+        // successful parsing of a multivariant master playlist.
+        for(const name of ['hlsLevelLoaded','hlsLevelUpdated'])listen(engine,name,guard(()=>{
+          if(!requested)return;
+          const changed=observeMode();
+          if(!settled)acceptManifest();
+          else if(opened&&changed)publish();
+        }),'on','off');
         listen(engine,'hlsError',guard((_event,data)=>{
           if(data?.fatal===true&&!opened)fail(new ImaDaiStreamError('HLS DAI initialization failed'));
         }),'on','off');

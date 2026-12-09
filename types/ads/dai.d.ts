@@ -39,6 +39,8 @@ export interface ImaDaiSeekState {
 export interface ImaDaiState {
   readonly phase:'requesting'|'stream'|'ad'|'failed'|'disposed';
   readonly streamId:string|null;
+  /** First confirmed transport classification; unknown until observed. */
+  readonly streamMode:'unknown'|'vod'|'live';
   /** SDK-observed advertising/slate period, not proof of ad eligibility. */
   readonly inAd:boolean;
   readonly progress:Readonly<{currentTime:number;duration:number}>|null;
@@ -47,7 +49,7 @@ export interface ImaDaiState {
 }
 export interface ImaDaiSession {
   getState():ImaDaiState;
-  /** SDK's read-only mapping; not permission to seek. Null for unknown time. */
+  /** SDK's read-only mapping; live returns stream time, not ad-excluded content time. Null for unknown time. */
   toContentTime(streamTime:number):number|null;
   /** Read-only mapping when VOD seeking is enabled and metadata is ready. */
   toStreamTime(contentTime:number):number|null;
@@ -60,6 +62,8 @@ export interface ImaDaiHlsOptions<Request extends object,Config> {
   readonly adUiElement:HTMLElement;
   readonly hlsConfig?:Config;
   readonly timeoutMs?:number;
+  /** Explicit mode verifies manifest metadata before acceptance. Defaults: HLS auto, Shaka vod. */
+  readonly streamMode?:'auto'|'vod'|'live';
   /** Opt-in VOD stream-time seek with SDK-confirmed snapback; default false. */
   readonly enableVodSeeking?:boolean;
   readonly onState?:(state:ImaDaiState,source:VideoSource)=>void|Promise<void>;
@@ -97,7 +101,7 @@ export interface ImaDaiShakaOptions<Request extends object,Engine> extends Omit<
   /** Cooperative configuration of the owned player before attachment. */
   readonly configure?:(engine:Engine)=>void|Promise<void>;
 }
-/** Full-service MPEG-DASH VOD, with manual IMA metadata integration. */
+/** Full-service MPEG-DASH VOD/live, with manual IMA metadata integration. */
 export function createImaDaiShakaSourceFactory<Request extends object,E extends DaiShakaTrackReader>(
   api:ImaDaiDashApi<Request>,
   Player:(new()=>E & DaiCompatibleShaka<NoInfer<E>>) & {isBrowserSupported?():boolean},

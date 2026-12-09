@@ -45,7 +45,7 @@ function fixture(options={}){
   }
   class Hls{
     static isSupported(){return !options.unsupported}
-    constructor(){this.boundary=target();this.levels=[];this.manualLevel=-1;this.currentLevel=-1;this.latestLevelDetails={live:false};this.audioTracks=[{name:'English',lang:'en'}];this.audioTrack=0;this.subtitleTracks=[{name:'French',lang:'fr'}];this.subtitleTrack=0;this.subtitleDisplay=true;engines.push(this);calls.push('engine')}
+    constructor(){this.boundary=target();this.levels=[];this.manualLevel=-1;this.currentLevel=-1;this.latestLevelDetails=options.unknownLive?null:{live:options.live??false};this.audioTracks=[{name:'English',lang:'en'}];this.audioTrack=0;this.subtitleTracks=[{name:'French',lang:'fr'}];this.subtitleTrack=0;this.subtitleDisplay=true;engines.push(this);calls.push('engine')}
     on(...args){this.boundary.add(...args)}
     off(...args){this.boundary.remove(...args)}
     attachMedia(element){assert.equal(element,video);calls.push('attach')}
@@ -422,4 +422,82 @@ test('Shaka configuration, browser support and asynchronous cleanup failures are
   await assert.rejects(session.destroy(),AggregateError);
   await assert.rejects(cleanup.open(),/already owns/);
   assert.ok(cleanup.calls.includes('clear:src'));
+});
+
+
+test('explicit HLS live mode waits for confirmed media playlist and never exposes VOD seek',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true,unknownLive:true,factory:{streamMode:'live'}});
+  let accepted=false;
+  const opening=f.open().then(value=>{accepted=true;return value});
+  await flush();assert.equal(accepted,false);assert.equal(f.handles.length,0);
+  f.engine().latestLevelDetails={live:true};
+  f.engine().boundary.emit('hlsLevelLoaded','hlsLevelLoaded',{});
+  const session=await opening,handle=f.handles[0];
+  assert.equal(handle.getState().streamMode,'live');
+  assert.equal((await session.player.getState()).live,true);
+  assert.equal(session.player.capabilities.seek,false);assert.equal(session.player.capabilities.goLive,false);
+  assert.equal(handle.getState().seek,null);
+  await assert.rejects(session.player.seek(10),{name:'UnsupportedOperationError'});
+  f.manager().contentTimeForStreamTime=value=>value;
+  assert.equal(handle.toContentTime(14),14);
+  f.manager().emit('AD_PERIOD_STARTED');
+  assert.equal(handle.getState().inAd,true);
+  await assert.rejects(session.player.setQuality('auto'),ImaDaiStreamError);
+  f.manager().emit('AD_PERIOD_ENDED');assert.equal(handle.getState().inAd,false);
+  // A finite ended playlist does not become a seek-authorized VOD.
+  f.engine().latestLevelDetails.live=false;
+  f.engine().boundary.emit('hlsLevelUpdated','hlsLevelUpdated',{});
+  assert.equal(handle.getState().streamMode,'live');assert.equal(session.player.capabilities.seek,false);
+  await session.destroy();assert.equal(f.engine().boundary.count(),0);
+});
+
+test('HLS default auto preserves early acceptance and publishes late mode evidence once',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true,unknownLive:true}),session=await f.open();
+  const handle=f.handles[0],notices=f.states.length;
+  assert.equal(handle.getState().streamMode,'unknown');
+  f.engine().latestLevelDetails={live:true};
+  f.engine().boundary.emit('hlsLevelLoaded','hlsLevelLoaded',{});
+  assert.equal(handle.getState().streamMode,'live');assert.equal(f.states.length,notices+1);
+  f.engine().boundary.emit('hlsLevelUpdated','hlsLevelUpdated',{});
+  assert.equal(f.states.length,notices+1);
+  await session.destroy();
+});
+
+test('explicit live Shaka accepts full-service DASH and preserves manifest metadata processing',async()=>{
+  const f=fixture({dash:true,live:true,syncLoad:true,factory:{streamMode:'live'}}),session=await f.open();
+  assert.equal(f.handles[0].getState().streamMode,'live');assert.equal((await session.player.getState()).live,true);
+  assert.equal(session.player.capabilities.seek,false);assert.equal(session.player.capabilities.goLive,false);
+  f.engine().region({schemeIdUri:'urn:google:dai:2018',startTime:8,eventNode:{attributes:{messageData:'google_live'}}});
+  assert.deepEqual(f.calls.filter(x=>Array.isArray(x)&&x[0]==='metadata'),[['metadata','urn:google:dai:2018','google_live',8]]);
+  await session.player.play();f.manager().emit('AD_PERIOD_STARTED');
+  assert.equal(f.handles[0].getState().phase,'ad');
+  f.manager().emit('AD_PERIOD_ENDED');assert.equal(f.handles[0].getState().phase,'stream');
+  await session.destroy();
+  assert.equal(f.manager().boundary.count(),0);assert.equal(f.engine().boundary.count(),0);
+});
+
+test('explicit mode mismatch cannot accept an ordinary source as live or a live source as VOD',async()=>{
+  for(const dash of [false,true]){
+    for(const [streamMode,live] of [['vod',true],['live',false]]){
+      const f=fixture({dash,live,syncLoad:true,syncManifest:true,factory:{streamMode}});
+      await assert.rejects(f.open(),/Expected confirmed DAI/);
+      assert.equal(f.handles.length,0);assert.ok(f.calls.includes('engine-destroy'));
+    }
+  }
+  const f=fixture();
+  for(const factory of [{streamMode:'invalid'},{streamMode:'live',enableVodSeeking:true}]){
+    assert.throws(()=>createImaDaiHlsSourceFactory(f.api,f.Hls,{adUiElement:f.adUiElement,createRequest:()=>({}),...factory}),TypeError);
+  }
+});
+
+test('explicit live HLS with unknown playlist mode aborts or times out without accepting',async t=>{
+  const f=fixture({syncLoad:true,syncManifest:true,unknownLive:true,factory:{streamMode:'live'}});
+  const opening=f.open(),rejected=assert.rejects(opening,{name:'AbortError'});
+  await flush();f.controller.abort();await rejected;
+  assert.equal(f.handles.length,0);assert.equal(f.engine().boundary.count(),0);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const timed=fixture({syncLoad:true,syncManifest:true,unknownLive:true,factory:{streamMode:'live',timeoutMs:100}});
+  const pending=timed.open(),failure=assert.rejects(pending,/timed out/);
+  await flush();t.mock.timers.tick(100);await failure;
+  assert.equal(timed.handles.length,0);assert.ok(timed.calls.includes('engine-destroy'));
 });

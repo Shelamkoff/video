@@ -1184,10 +1184,10 @@ const mutants=[
     "test/dai.test.js"
   ],
   [
-    "DAI DASH requires confirmed VOD",
+    "DAI explicit mode requires confirmed matching stream",
     "src/ads/dai.js",
-    "if(engine.isLive()!==false){fail(new ImaDaiStreamError('Shaka DAI requires a confirmed VOD stream'));return}",
-    "if(false){fail(new ImaDaiStreamError('Shaka DAI requires a confirmed VOD stream'));return}",
+    "if(streamMode!=='auto'&&observedMode!==streamMode){",
+    "if(false){",
     "test/dai.test.js"
   ],
   [
@@ -1195,6 +1195,27 @@ const mutants=[
     "src/ads/dai.js",
     "await engine.destroy()",
     "engine.destroy()",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI explicit HLS mode waits for media playlist",
+    "src/ads/dai.js",
+    "if(observedMode==='unknown'&&(dash||streamMode!=='auto'))return;",
+    "if(false)return;",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI live mode cannot enable VOD seek",
+    "src/ads/dai.js",
+    "if(streamMode==='live'&&enableVodSeeking)",
+    "if(false)",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI stream classification is stable",
+    "src/ads/dai.js",
+    "if(observedMode!=='unknown'||!requested)return false;",
+    "if(!requested)return false;",
     "test/dai.test.js"
   ]
 ];

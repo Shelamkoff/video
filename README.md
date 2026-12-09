@@ -641,7 +641,7 @@ const session = await openVideoSource({kind: 'dai', src: 'movie-id'}, {
 await session.player.play();
 ```
 
-The optional transport owns a DAI StreamManager and HLS.js instance, forwards timed ID3 to the SDK and observes ad/slate periods. Host supplies authorized stream requests, a dedicated empty video, visible SDK UI and play/pause controls. The public player's time is stream time; the optional session handle maps it to content time. Default DAI mode has no seek, rate, native transport controls, fullscreen or PiP. Enable VOD seeking explicitly as described below. SDK skip UI remains available where supported. No implicit unmonetized fallback. Do not use client-side ad scheduling on the same inventory. Await `session.destroy()` to release resources. Live DASH, native-only HLS and Pod Serving are not implemented in this slice.
+The optional transport owns a DAI StreamManager and HLS.js instance, forwards timed ID3 to the SDK and observes ad/slate periods. Host supplies authorized stream requests, a dedicated empty video, visible SDK UI and play/pause controls. The public player's time is stream time; the optional session handle maps it to content time. Default DAI mode has no seek, rate, native transport controls, fullscreen or PiP. Enable VOD seeking explicitly as described below. SDK skip UI remains available where supported. No implicit unmonetized fallback. Do not use client-side ad scheduling on the same inventory. Await `session.destroy()` to release resources. Native-only HLS and Pod Serving are not implemented in this slice.
 
 
 #### DAI VOD seek policy
@@ -661,4 +661,9 @@ const dai = createImaDaiShakaSourceFactory(google.ima.dai.api, shaka.Player, {
 });
 ```
 
-Use the same `openVideoSource({kind: 'dai', src: movieId}, {video, factories: {dai}})` flow. The independent Shaka engine forwards DASH timeline metadata to the same DAI SDK and uses the same ad ownership/seek policy. Configure only a fresh engine; do not attach/load or initialize a second advertising manager. Opening waits for Shaka load and confirmed VOD; asynchronous engine cleanup is awaited. Live DASH is not implemented by this mode.
+Use the same `openVideoSource({kind: 'dai', src: movieId}, {video, factories: {dai}})` flow. The independent Shaka engine forwards DASH timeline metadata to the same DAI SDK and uses the same ad ownership/seek policy. Configure only a fresh engine; do not attach/load or initialize a second advertising manager. Opening waits for Shaka load and confirmed mode (VOD by default); asynchronous engine cleanup is awaited.
+
+
+#### Full-service live DAI
+
+Use the HLS or Shaka factory with `streamMode: 'live'`, an authorized SDK LiveStreamRequest and the corresponding HLS/DASH format. Explicit mode waits for actual stream-type metadata and rejects mismatches. The default HLS auto mode and Shaka VOD mode remain compatible. Live sessions never enable VOD snapback; raw native controls, DVR seek, goLive and rate changes remain unavailable. Read the player's live state, timeline and diagnostics; `handle.getState().streamMode` reports the first confirmed session type. The SDK's live time conversion uses stream coordinates. Do not combine with client-side advertising for the same inventory.
