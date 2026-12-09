@@ -48,7 +48,8 @@ function playerBoundary(player,blocked,signal){
   if(typeof blocked!=='function')throw new TypeError('Expected a synchronous preference gate');
   if(signal!==undefined&&typeof signal?.aborted!=='boolean')throw new TypeError('Expected an AbortSignal');
   const revision=player.sourceRevision;
-  return ()=>!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision&&!signal?.aborted&&!blocked();
+  const alive=()=>!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision&&!signal?.aborted;
+  return ()=>alive()&&!blocked()&&alive();
 }
 function activeChoice(choices){
   const active=choices.filter(choice=>choice.active===true);
@@ -132,14 +133,16 @@ export function createVideoPreferences({key,storage}={}){
   async function apply(player,{fields:requested,signal,blocked=()=>false}={}){
     const names=selectedFields(requested),bound=playerBoundary(player,blocked,signal);
     if(applying)throw new Error('A preference application is already pending');
-    const preferences=get(),version=generation;
-    const current=()=>bound()&&generation===version;
-    const applied=[],skipped=[];
-    const skip=(field,reason)=>skipped.push(Object.freeze({field,reason}));
-    const result=()=>Object.freeze({applied:Object.freeze(applied),skipped:Object.freeze(skipped),cancelled:!current()});
-    if(!current())return result();
+    // Storage and admission policies are application code. Reserve before
+    // either callback and bind the version before reading stored settings.
     applying=true;
     try{
+      const version=generation,preferences=get();
+      const current=()=>bound()&&generation===version;
+      const applied=[],skipped=[];
+      const skip=(field,reason)=>skipped.push(Object.freeze({field,reason}));
+      const result=()=>Object.freeze({applied:Object.freeze(applied),skipped:Object.freeze(skipped),cancelled:!current()});
+      if(!current())return result();
       const c=player.capabilities;
       for(const field of names){
         if(!current())break;

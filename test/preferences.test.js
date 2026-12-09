@@ -167,3 +167,84 @@ test('command failures propagate and release the application reservation',async(
   assert.throws(()=>f.preferences.get(),/storage failed/);
   f.player.destroy();
 });
+
+test('preference application reserves before reading storage or invoking host admission policy',async()=>{
+  for(const phase of ['storage','gate']){
+    const f=fixture();f.preferences.update({volume:.3,muted:true});
+    let entered=false,nested;
+    const reenter=()=>{
+      if(entered)return;
+      entered=true;
+      nested=f.preferences.apply(f.player).then(value=>({value}),error=>({error}));
+    };
+    const get=f.data.getItem;
+    if(phase==='storage')f.data.getItem=key=>{reenter();return get(key)};
+    const result=await f.preferences.apply(f.player,{blocked(){if(phase==='gate')reenter();return false}});
+    assert.equal(entered,true);
+    assert.match((await nested).error?.message??'',/already pending/);
+    assert.deepEqual(result,{applied:['volume','muted'],skipped:[],cancelled:false});
+    assert.deepEqual(f.calls,[['volume',.3],['muted',true]]);
+    f.player.destroy();
+  }
+});
+
+test('a concurrent edit during storage read invalidates the sampled preference record',async()=>{
+  const f=fixture();
+  f.preferences.update({volume:.3,muted:true});
+  const get=f.data.getItem;
+  let changed=false;
+  f.data.getItem=key=>{
+    const sampled=get(key);
+    if(!changed){
+      changed=true;
+      f.preferences.update({volume:.8,muted:false});
+    }
+    return sampled;
+  };
+  assert.deepEqual(await f.preferences.apply(f.player),{applied:[],skipped:[],cancelled:true});
+  assert.deepEqual(f.calls,[]);
+  assert.equal(f.preferences.get().volume,.8);
+  assert.deepEqual(await f.preferences.apply(f.player),{applied:['volume','muted'],skipped:[],cancelled:false});
+  assert.deepEqual(f.calls,[['volume',.8],['muted',false]]);
+  f.player.destroy();
+});
+
+test('preference capture rechecks source identity and cancellation after the final host gate',async()=>{
+  for(const action of ['source','abort','destroy']){
+    const f=fixture(),controller=new AbortController();
+    f.preferences.update({volume:.2});
+    let checks=0,replacement;
+    const result=await f.preferences.capture(f.player,{fields:['volume'],signal:controller.signal,blocked(){
+      if(++checks===4){
+        if(action==='source')replacement=f.player.loadSource({kind:'custom',src:'replacement'});
+        else if(action==='abort')controller.abort();
+        else f.player.destroy();
+      }
+      return false;
+    }});
+    if(replacement)await replacement;
+    assert.equal(checks,4);
+    assert.equal(result,null);assert.equal(f.preferences.get().volume,.2);
+    f.player.destroy();
+  }
+});
+
+test('preference application refuses a command when its final host gate cancels ownership',async()=>{
+  for(const action of ['source','abort','destroy']){
+    const f=fixture(),controller=new AbortController();
+    f.preferences.update({volume:.3,muted:true});
+    let checks=0,replacement;
+    const result=await f.preferences.apply(f.player,{signal:controller.signal,blocked(){
+      if(++checks===3){
+        if(action==='source')replacement=f.player.loadSource({kind:'custom',src:'replacement'});
+        else if(action==='abort')controller.abort();
+        else f.player.destroy();
+      }
+      return false;
+    }});
+    if(replacement)await replacement;
+    assert.deepEqual(result,{applied:[],skipped:[],cancelled:true});
+    assert.deepEqual(f.calls,[]);
+    f.player.destroy();
+  }
+});
