@@ -88,6 +88,28 @@ function normalizeRanges(ranges){
   return Object.freeze(normalized.map(range=>Object.freeze(range)));
 }
 
+function normalizeState(state){
+  if(!state||typeof state!=="object")throw new TypeError("Provider must return a video state object");
+  return Object.freeze({
+    currentTime:observedNumber(state.currentTime,0),
+    duration:observedNumber(state.duration,0,Infinity,true),
+    paused:observedBoolean(state.paused),
+    ended:observedBoolean(state.ended),
+    seeking:observedBoolean(state.seeking),
+    volume:observedNumber(state.volume,0,1),
+    muted:observedBoolean(state.muted),
+    playbackRate:observedNumber(state.playbackRate,Number.MIN_VALUE),
+    buffering:observedBoolean(state.buffering),
+    loading:observedBoolean(state.loading),
+    live:observedBoolean(state.live)??(state.duration===Infinity?true:null)
+  });
+}
+
+function normalizeTimeline(timeline){
+  if(!timeline||typeof timeline!=="object")throw new TypeError("Provider must return a timeline object");
+  return Object.freeze({buffered:normalizeRanges(timeline.buffered),seekable:normalizeRanges(timeline.seekable)});
+}
+
 function ensureSyncCleanup(result, name){
   if(result&&typeof result.then==="function"){
     // Consume a foreign rejection before reporting the unsupported contract.
@@ -164,10 +186,24 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
   const invalidateState=()=>{
     for(const notify of [...stateListeners])if(stateListeners.has(notify))notify();
   };
-  const readSource=async(name,fallback)=>{
+  const readSource=async(name,fallback,normalize)=>{
     assertActive();
-    if(typeof provider[name]!=="function")throw new UnsupportedOperationError(name);
-    return loadingSource?fallback:await provider[name]();
+    const revision=sourceRevision;
+    const method=provider[name];
+    if(typeof method!=="function")throw new UnsupportedOperationError(name);
+    const current=()=>!destroyed&&!loadingSource&&revision===sourceRevision;
+    const unavailable=()=>normalize(fallback());
+    if(!current())return unavailable();
+    try{
+      const value=await method.call(provider);
+      // Do not inspect results from a replaced source or destroyed player.
+      if(!current())return unavailable();
+      const result=normalize(value);
+      return current()?result:unavailable();
+    }catch(error){
+      if(!current())return unavailable();
+      throw error;
+    }
   };
   const subscribeOwned=(register,listener,localListeners=null)=>{
     assertActive();
@@ -227,60 +263,41 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
     get contentRevision(){return contentRevision},
     get sourceLoading(){return loadingSource&&!destroyed},
     get destroyed(){return destroyed},
-    async getState(){
-      assertActive();
-      const state=await readSource("getState",{loading:true});
-      if(!state||typeof state!=="object")throw new TypeError("Provider must return a video state object");
-      return Object.freeze({
-        currentTime:observedNumber(state.currentTime,0),
-        duration:observedNumber(state.duration,0,Infinity,true),
-        paused:observedBoolean(state.paused),
-        ended:observedBoolean(state.ended),
-        seeking:observedBoolean(state.seeking),
-        volume:observedNumber(state.volume,0,1),
-        muted:observedBoolean(state.muted),
-        playbackRate:observedNumber(state.playbackRate,Number.MIN_VALUE),
-        buffering:observedBoolean(state.buffering),
-        loading:observedBoolean(state.loading),
-        live:observedBoolean(state.live)??(state.duration===Infinity?true:null)
-      });
+    getState(){
+      return readSource("getState",()=>loadingSource&&!destroyed?{loading:true}:{},normalizeState);
     },
-    async getPlaybackRates(){
-      return normalizeRates(await readSource("getPlaybackRates",[]));
+    getPlaybackRates(){
+      return readSource("getPlaybackRates",()=>[],normalizeRates);
     },
-    async getAudioTracks(){
-      return normalizeChoices(await readSource("getAudioTracks",[]),"audio");
+    getAudioTracks(){
+      return readSource("getAudioTracks",()=>[],value=>normalizeChoices(value,"audio"));
     },
     async setAudioTrack(id){
       assertActive();
       if(!isIdentifier(id))throw new TypeError("Audio track id must be a nonblank string");
       await invokeSourceCommand("setAudioTrack",id);
     },
-    async getTextTracks(){
-      return normalizeChoices(await readSource("getTextTracks",[]),"text");
+    getTextTracks(){
+      return readSource("getTextTracks",()=>[],value=>normalizeChoices(value,"text"));
     },
     async setTextTrack(id){
       assertActive();
       if(id!==null&&!isIdentifier(id))throw new TypeError("Text track id must be a nonblank string or null");
       await invokeSourceCommand("setTextTrack",id);
     },
-    async getQualities(){
-      return normalizeChoices(await readSource("getQualities",[]),"quality");
+    getQualities(){
+      return readSource("getQualities",()=>[],value=>normalizeChoices(value,"quality"));
     },
     async setQuality(id){
       assertActive();
       if(!isIdentifier(id))throw new TypeError("Quality id must be a nonblank string");
       await invokeSourceCommand("setQuality",id);
     },
-    async getTimeline(){
-      const timeline=await readSource("getTimeline",{buffered:[],seekable:[]});
-      if(!timeline||typeof timeline!=="object")throw new TypeError("Provider must return a timeline object");
-      return Object.freeze({buffered:normalizeRanges(timeline.buffered),seekable:normalizeRanges(timeline.seekable)});
+    getTimeline(){
+      return readSource("getTimeline",()=>({buffered:[],seekable:[]}),normalizeTimeline);
     },
-    async getPlaybackDiagnostics(){
-      const revision=sourceRevision;
-      const value=await readSource("getPlaybackDiagnostics",{});
-      return normalizePlaybackDiagnostics(revision===sourceRevision&&!destroyed&&!loadingSource?value:{});
+    getPlaybackDiagnostics(){
+      return readSource("getPlaybackDiagnostics",()=>({}),normalizePlaybackDiagnostics);
     },
     async getDisplayState(){
       const state=await invoke("getDisplayState");

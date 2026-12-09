@@ -444,11 +444,14 @@ const mutants=[
     "        loadingSource=false;",
     "test/source.test.js"
   ],
+  ["source reads do not inspect obsolete provider results","src/index.js","      // Do not inspect results from a replaced source or destroyed player.\n      if(!current())return unavailable();","      // Do not inspect results from a replaced source or destroyed player.","test/source-observation-ownership.test.js"],
+  ["source normalization cannot publish after invalidation","src/index.js","      return current()?result:unavailable();","      return result;","test/source-observation-ownership.test.js"],
+  ["obsolete provider read failures cannot escape current source","src/index.js","    }catch(error){\n      if(!current())return unavailable();\n      throw error;","    }catch(error){\n      throw error;","test/source-observation-ownership.test.js"],
   [
     "source pending observation isolation",
     "src/index.js",
-    "return loadingSource?fallback:await provider[name]();",
-    "return await provider[name]();",
+    "    if(!current())return unavailable();\n    try{\n      const value=await method.call(provider);",
+    "    try{\n      const value=await method.call(provider);",
     "test/source.test.js"
   ],
   [
