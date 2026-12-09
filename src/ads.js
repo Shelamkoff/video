@@ -129,7 +129,15 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
     // and completion transaction. A new read follows explicit settlement.
     if(mode!=='auto'){readToken=null;dirty=true}
     const op={revision,contentRevision,controller:new AbortController(),break:null,attempt:null};
-    operation=op;notify();return op;
+    operation=op;
+    // Publish the reservation before aborting the previous decision: abort
+    // listeners are application code and can synchronously reenter commands.
+    if(mode!=='auto'&&completion){
+      const previousCompletion=completion;completion=null;armed=false;
+      if(mode==='play')previousCompletion.abort(cancellation('Content replayed'));
+      else previousCompletion.abort(cancellation('Manual advertising break requested'));
+    }
+    notify();return op;
   }
   async function execute(op,adBreak){
     if(!current(op))return 'cancelled';
@@ -282,12 +290,6 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
     },
     async play(){
       requireIdle();
-      // A replay of this source supersedes any outstanding end-of-content
-      // decision. Detach the old observation even if the host ignores abort.
-      if(completion){
-        const previousCompletion=completion;completion=null;readToken=null;armed=false;dirty=false;
-        previousCompletion.abort(cancellation('Content replayed'));
-      }
       const selected=currentSchedule().pre.filter(value=>!attempted.has(value.id));
       const result=await operate(selected,'play');
       if(result==='cancelled')throw cancellation('Content playback cancelled');

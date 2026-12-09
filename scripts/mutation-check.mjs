@@ -626,6 +626,8 @@ const mutants=[
   ["ads revalidate completion after postroll cleanup","src/ads.js","if(!valid()||operation||completion||fresh.ended!==true||fresh.loading===true||","if(!valid()||operation||completion||fresh.loading===true||","test/ads.test.js"],
   ["ads preserve cancelled provider aggregate failure diagnostics","src/ads.js","if(error instanceof AggregateError)report(error,op,provider);","if(false)report(error,op,provider);","test/ads.test.js"],
   ["ads capture observer error context before dispatch","src/ads.js","Promise.resolve(fn(value)).catch(error=>reportContext(error,context))","Promise.resolve(fn(value)).catch(error=>report(error,op,provider))","test/ads.test.js"],
+  ["manual ad cancels pending next-episode decision","src/ads.js","else previousCompletion.abort(cancellation('Manual advertising break requested'));","else {}","test/ad-playlist.test.js"],
+  ["advertising publishes reservation before aborting previous completion","src/ads.js","operation=op;\n    // Publish the reservation before aborting the previous decision: abort\n    // listeners are application code and can synchronously reenter commands.\n    if(mode!=='auto'&&completion){\n      const previousCompletion=completion;completion=null;armed=false;\n      if(mode==='play')previousCompletion.abort(cancellation('Content replayed'));\n      else previousCompletion.abort(cancellation('Manual advertising break requested'));\n    }\n    notify();return op;","// Publish the reservation before aborting the previous decision: abort\n    // listeners are application code and can synchronously reenter commands.\n    if(mode!=='auto'&&completion){\n      const previousCompletion=completion;completion=null;armed=false;\n      if(mode==='play')previousCompletion.abort(cancellation('Content replayed'));\n      else previousCompletion.abort(cancellation('Manual advertising break requested'));\n    }\n    operation=op;notify();return op;","test/ad-playlist.test.js"],
   [
     "ads started waterfall boundary",
     "src/ads.js",
@@ -685,8 +687,8 @@ const mutants=[
   [
     "ad replay cancels previous end decision",
     "src/ads.js",
-    "previousCompletion.abort(cancellation('Content replayed'));",
-    "",
+    "if(mode==='play')previousCompletion.abort(cancellation('Content replayed'));",
+    "if(mode==='play'){}",
     "test/ad-playlist.test.js"
   ],
   [

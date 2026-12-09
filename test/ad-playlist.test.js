@@ -256,3 +256,52 @@ test('removing advertising while its navigation is pending prevents source admis
   assert.equal(f.series.getCurrentEpisode().id,'a');assert.equal(f.series.getState().pendingIndex,null);
   f.player.destroy();f.series.destroy();
 });
+
+test('a manually admitted advertising break cancels an outstanding next-episode decision',async()=>{
+  const f=fixture(),countdown=createNextItemCountdown(),hold=deferred(),errors=[];
+  const ads=createAdController(f.player,{schedule:[{id:'manual',position:90}],
+    providers:[{id:'direct',async playBreak(ctx){
+      f.calls.push(ctx.break.id);ctx.markStarted();await hold.promise;return 'completed';
+    }}],onContentEnded:createAdPlaylistCompletion(f.player,f.series,()=>ads.play(),{beforeNext:countdown.wait}),
+    onError:error=>errors.push(error)});
+  f.player.use(ads.plugin);await ads.play();await flush();f.end();await flush();
+  assert.equal(countdown.getState().phase,'waiting');
+  // Invalid requests must not cancel an otherwise valid completion decision.
+  await assert.rejects(ads.runBreak('unknown'),RangeError);
+  assert.equal(countdown.getState().phase,'waiting');
+  const manual=ads.runBreak('manual');await flush();
+  assert.equal(ads.getState().phase,'playing');
+  assert.equal(countdown.getState().phase,'idle');assert.equal(countdown.advance(),false);
+  assert.deepEqual(f.calls,['play','manual']);
+  hold.resolve();assert.equal(await manual,'completed');await flush();
+  assert.equal(f.series.getCurrentEpisode().id,'a');assert.deepEqual(errors,[]);
+  assert.deepEqual(f.calls,['play','manual']);
+  // A new actual playback-to-end transition can offer another decision.
+  await ads.play();await flush();f.end();await flush();
+  assert.equal(countdown.getState().phase,'waiting');
+  countdown.advance();await flush();
+  assert.deepEqual(f.calls,['play','manual','play','load:b','play']);
+  countdown.destroy();f.player.destroy();f.series.destroy();
+});
+
+test('completion abort observers cannot reenter an admitted replay or manual ad',async()=>{
+  for(const mode of ['play','manual']){
+    const f=fixture(),gate=deferred(),errors=[],nested=[];
+    const ads=createAdController(f.player,{schedule:[{id:'manual',position:90}],
+      providers:[{id:'direct',playBreak(ctx){ctx.markStarted();f.calls.push(ctx.break.id);return 'completed'}}],
+      async onContentEnded({signal}){
+        signal.addEventListener('abort',()=>{
+          const attempt=ads.play();
+          nested.push(attempt.then(()=>null,error=>error));
+        },{once:true});
+        await gate.promise;
+      },onError:error=>errors.push(error)});
+    f.player.use(ads.plugin);await ads.play();await flush();f.end();await flush();
+    if(mode==='play')await ads.play();else assert.equal(await ads.runBreak('manual'),'completed');
+    assert.equal(nested.length,1);assert.equal((await nested[0]).name,'AdBreakInProgressError');
+    gate.resolve();await flush();
+    assert.deepEqual(f.calls,mode==='play'?['play','play']:['play','manual']);
+    assert.deepEqual(errors,[]);assert.equal(ads.getState().busy,false);
+    f.player.destroy();f.series.destroy();
+  }
+});
