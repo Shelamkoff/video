@@ -17,3 +17,5 @@ References: [W3C Media Session](https://www.w3.org/TR/mediasession/), [MDN Media
 The metadata factory result is committed only if the same metadata update, logical content and bridge lifetime still own the platform. Nested metadata updates, logical source changes and teardown during factory execution invalidate the obsolete result; transport-only reloads still retain logical metadata.
 
 Failed non-unsupported action registrations disable their callbacks and attempt immediate rollback. If that rollback fails, the bridge retains the cleanup obligation until removal, without advertising the rejected action as registered. Both errors are reported together. A genuinely unsupported action remains excluded from the registered action set.
+
+Content action admission and observation publication recheck their source, lifetime and gate epoch after invoking the host gate. If that callback synchronously removes the bridge or changes the source, the obsolete command or observation is not committed. Explicit ad skip remains independent of the content gate.

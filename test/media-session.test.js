@@ -331,3 +331,72 @@ test('partially registered system actions are rolled back without disabling succ
     f.player.destroy();
   }
 });
+
+test('system play cannot invoke host playback after a gate invalidates its action',async()=>{
+  for(const action of ['source','remove']){
+    const f=fixture(),p=platform(),calls=[];
+    let armed=false,checks=0,off,replacement;
+    const controller=bridge(f,p,{
+      blocked(){
+        if(armed&&++checks===2){
+          if(action==='source')replacement=f.player.loadSource(source('b'));
+          else off();
+        }
+        return false;
+      },
+      onPlay(){calls.push('host-play')}
+    });
+    off=f.player.use(controller.plugin);await flush();
+    armed=true;p.action('play');
+    if(replacement)await replacement;
+    await flush();
+    assert.ok(checks>=2);
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(f.calls,action==='source'?['load:b']:[]);
+    if(action==='remove'){
+      assert.equal(p.handlers.size,0);assert.equal(f.listeners.size,0);
+    }
+    f.player.destroy();
+  }
+});
+
+test('system seek rechecks ownership after the final host gate',async()=>{
+  const f=fixture(),p=platform();let armed=false,off,removed=false;
+  const controller=bridge(f,p,{blocked(){
+    if(armed&&!removed){removed=true;off()}
+    return false;
+  }});
+  off=f.player.use(controller.plugin);await flush();
+  p.action('seekto',{get seekTime(){armed=true;return 75}});
+  await flush();
+  assert.equal(removed,true);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(p.handlers.size,0);assert.equal(f.listeners.size,0);
+  assert.equal(f.player.destroyed,false);
+  f.player.destroy();
+});
+
+test('a gate-triggered source switch cannot publish a playback observation for the old source',async()=>{
+  const f=fixture(),p=platform();
+  let armed=false,triggered=false,replacement;
+  const controller=bridge(f,p,{blocked(){
+    if(armed&&!triggered){
+      triggered=true;
+      replacement=f.player.loadSource(source('b'));
+    }
+    return false;
+  }});
+  f.player.use(controller.plugin);await flush();
+  const before=p.playbackWrites.length;
+  f.reader(()=>{
+    if(triggered)return {currentTime:0,duration:100,paused:true,ended:false,playbackRate:1};
+    armed=true;return {currentTime:42,duration:100,paused:false,ended:false,playbackRate:1};
+  });
+  await flush();await replacement;await flush();
+  assert.equal(triggered,true);
+  assert.equal(p.session.playbackState,'paused');
+  assert.deepEqual(p.position.at(-1),{duration:100,position:0,playbackRate:1});
+  assert.equal(p.playbackWrites.slice(before).includes('playing'),false);
+  assert.equal(p.position.some(value=>value?.position===42),false);
+  f.player.destroy();
+});

@@ -853,6 +853,8 @@ const mutants=[
   ["media session rolls back partially registered system actions","src/media-session.js","try{session.setActionHandler(name,null);cleanupActions.delete(name)}","try{cleanupActions.delete(name)}","test/media-session.test.js"],
   ["media session disables rejected system callbacks","src/media-session.js","          enabled=false;\n          if(error?.name","          if(error?.name","test/media-session.test.js"],
   ["media session retains failed rollback ownership","src/media-session.js","for(const name of cleanupActions)cleanup","for(const name of registered)cleanup","test/media-session.test.js"],
+  ["media session rechecks action lifetime after host gate","src/media-session.js","const valid=()=>alive()&&(ad||!blocked())&&alive()&&(ad||token.epoch===gateEpoch);","const valid=()=>alive()&&(ad||!blocked())&&(ad||token.epoch===gateEpoch);","test/media-session.test.js"],
+  ["media session rechecks observation lifetime after host gate","src/media-session.js","const valid=()=>alive()&&!blocked()&&alive();","const valid=()=>alive()&&!blocked();","test/media-session.test.js"],
   [
     "media session logical metadata identity",
     "src/media-session.js",
@@ -863,15 +865,15 @@ const mutants=[
   [
     "media session gate-aware ad skip isolation",
     "src/media-session.js",
-    "(ad||(token.epoch===gateEpoch&&!blocked()))",
-    "(token.epoch===gateEpoch&&!blocked())",
+    "(ad||!blocked())",
+    "(!blocked())",
     "test/media-session.test.js"
   ],
   [
     "media session invalidates reads at gate changes",
     "src/media-session.js",
-    "token.epoch===gateEpoch&&!blocked()",
-    "!blocked()",
+    "&&(ad||token.epoch===gateEpoch);",
+    ";",
     "test/media-session.test.js"
   ],
   [

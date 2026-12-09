@@ -94,11 +94,13 @@ export function createVideoMediaSession(player,{
   function refresh(){
     if(!current())return;
     try{sync()}catch(error){report(error);return}
+    if(!current())return;
     if(gate||player.sourceLoading){clearObservation();return}
     dirty=true;
     if(readToken)return;
     const token={revision,epoch:gateEpoch};readToken=token;dirty=false;
-    const valid=()=>current()&&readToken===token&&player.sourceRevision===token.revision&&gateEpoch===token.epoch&&!player.sourceLoading&&!blocked();
+    const alive=()=>current()&&readToken===token&&player.sourceRevision===token.revision&&gateEpoch===token.epoch&&!player.sourceLoading;
+    const valid=()=>alive()&&!blocked()&&alive();
     void (async()=>{
       try{
         const state=await player.getState();
@@ -114,12 +116,14 @@ export function createVideoMediaSession(player,{
     if(!current())return;
     const ad=name==='skipad';
     try{sync()}catch(error){report(error);return}
-    if(player.sourceLoading||(!ad&&gate)||(ad?adAction:contentAction))return;
+    if(!current()||player.sourceLoading||(!ad&&gate)||(ad?adAction:contentAction))return;
     const token={revision,epoch:gateEpoch,controller:new AbortController()};
     if(ad)adAction=token;else contentAction=token;
-    const valid=()=>current()&&(ad?adAction:contentAction)===token&&
-      token.revision===player.sourceRevision&&!player.sourceLoading&&!token.controller.signal.aborted&&
-      (ad||(token.epoch===gateEpoch&&!blocked()));
+    const alive=()=>current()&&(ad?adAction:contentAction)===token&&
+      token.revision===player.sourceRevision&&!player.sourceLoading&&!token.controller.signal.aborted;
+    // The host gate may synchronously invalidate this action. Check its
+    // ownership and epoch again after the callback, not just before it.
+    const valid=()=>alive()&&(ad||!blocked())&&alive()&&(ad||token.epoch===gateEpoch);
     const context=Object.freeze({sourceRevision:revision,contentRevision,signal:token.controller.signal});
     void (async()=>{
       try{
