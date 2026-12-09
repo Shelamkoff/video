@@ -361,10 +361,18 @@ export function createPlaybackRecovery(player,{
     const valid=()=>active&&readToken===token&&!job&&!player.sourceLoading&&player.sourceRevision===token.revision;
     void (async()=>{
       try{
-        if(blocked())return;
-        const raw=await player.getState();
-        if(!valid()||blocked())return;
-        if(resolveContentCoordinates(player,coordinates)!==mapping){checkpoint=null;return}
+        if(blocked()||!valid())return;
+        let raw;
+        try{raw=await player.getState()}
+        catch(error){
+          // A rejected read can belong to a replaced mapping even without a new event.
+          if(valid()&&(coordinates===undefined||resolveContentCoordinates(player,coordinates)===mapping&&valid()))report(error);
+          return;
+        }
+        if(!valid()||blocked()||!valid())return;
+        const observedMapping=resolveContentCoordinates(player,coordinates);
+        if(!valid())return;
+        if(observedMapping!==mapping){checkpoint=null;return}
         const state=projectContentState(raw,mapping);
         if(!valid()||resolveContentCoordinates(player,coordinates)!==mapping||!valid())return;
         if(!state||state.ended===true||state.seeking===true){checkpoint=null;return}
