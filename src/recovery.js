@@ -30,6 +30,10 @@ export class VideoRecoveryExhaustedError extends AggregateError {
 class InvalidRecoverySessionError extends TypeError {
   constructor(){super('Invalid owned recovery session');this.name='InvalidRecoverySessionError'}
 }
+function validateRecoverySession(session,source){
+  if(!session?.player||session.player.destroyed||typeof session.destroy!=='function'||
+    session.source?.kind!==source.kind||session.source?.src!==source.src)throw new InvalidRecoverySessionError();
+}
 
 /**
  * Decorate a cooperative owned-session opener. The host defines the finite
@@ -55,11 +59,15 @@ export function createRecoveringSessionOpener(openSource,{plan,shouldRetry,verif
       let session;
       try{
         session=await openSource(attempt.source,signal);
-        if(!session?.player||session.player.destroyed||typeof session.destroy!=='function'||
-          session.source?.kind!==attempt.source.kind||session.source?.src!==attempt.source.src)throw new InvalidRecoverySessionError();
+        validateRecoverySession(session,attempt.source);
+        const verifiedPlayer=session.player;
         assertCurrent(signal);
         await verify(session,signal);
         assertCurrent(signal);
+        // Verification is application code and can outlive the candidate.
+        // Never publish a destroyed or replaced controller as a verified result.
+        validateRecoverySession(session,attempt.source);
+        if(session.player!==verifiedPlayer)throw new InvalidRecoverySessionError();
         const resolvedSource=normalizeVideoSource(session.resolvedSource??attempt.source);
         return Object.freeze({
           source:logical,resolvedSource,player:session.player,

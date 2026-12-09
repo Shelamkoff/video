@@ -769,3 +769,47 @@ test('automatic recovery refuses replacement coordinates introduced by a pending
   assert.deepEqual(results,[{status:'cancelled',restoredPosition:null,resumed:false}]);
   f.player.destroy();f.series.destroy();
 });
+
+test('recovery opener never returns a destroyed or changed source after successful verification',async()=>{
+  for(const mode of ['destroyed','source']){
+    const log=[],hold=deferred();let candidate,verifying=false;
+    const opener=createRecoveringSessionOpener(request=>{
+      log.push('open:'+request.src);
+      candidate=fixture(request,log).session;
+      return candidate;
+    },{
+      plan:attempts('a','b'),
+      shouldRetry(){log.push('retry');return true},
+      async verify(){verifying=true;await hold.promise}
+    });
+    const pending=opener(source('movie'),signal());
+    const rejected=assert.rejects(pending,/Invalid owned recovery session/);
+    await flush();assert.equal(verifying,true);
+    if(mode==='destroyed')candidate.player.destroy();
+    else candidate.source=source('unverified');
+    hold.resolve();await rejected;
+    assert.deepEqual(log,['open:a','close:a']);
+    assert.equal(candidate.player.destroyed,true);
+  }
+});
+
+test('verification cannot substitute a different controller without verifying it',async()=>{
+  const log=[],hold=deferred();let session,original,replacement;
+  const opener=createRecoveringSessionOpener(request=>{
+    log.push('open:'+request.src);
+    original=fixture(request,[]).session;
+    replacement=fixture(request,[]).session;
+    session={source:request,player:original.player,async destroy(){
+      await original.destroy();await replacement.destroy();log.push('disposed');
+    }};
+    return session;
+  },{
+    plan:attempts('a','b'),shouldRetry(){log.push('retry');return true},
+    verify:()=>hold.promise
+  });
+  const pending=opener(source('movie'),signal());
+  const rejected=assert.rejects(pending,/Invalid owned recovery session/);
+  await flush();session.player=replacement.player;hold.resolve();await rejected;
+  assert.equal(original.player.destroyed,true);assert.equal(replacement.player.destroyed,true);
+  assert.deepEqual(log,['open:a','disposed']);
+});
