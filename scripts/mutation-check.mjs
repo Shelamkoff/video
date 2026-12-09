@@ -827,7 +827,10 @@ const mutants=[
     "test/recovery.test.js"
   ],
   ["recovery rejects mixed coordinate spaces","src/recovery.js","if(mapped!==(coordinates!==undefined)||mapped&&checkpoint.position===null)","if(false)","test/recovery.test.js"],
-  ["recovery captures projected content time","src/recovery.js","const state=projectContentState(await player.getState(),mapping);","const state=await player.getState();","test/recovery.test.js"],
+  ["recovery captures projected content time","src/recovery.js","  const state=projectContentState(raw,mapping);\n  if(!state||!valid()","  const state=raw;\n  if(!state||!valid()","test/recovery.test.js"],
+  ["checkpoint rechecks player after coordinate resolution","src/recovery.js","  if(mapping===null||!current())return null;","  if(mapping===null)return null;","test/recovery-ownership.test.js"],
+  ["checkpoint discards obsolete state before projection","src/recovery.js","  if(mapping!==undefined&&!valid())return null;","","test/recovery-ownership.test.js"],
+  ["readiness rechecks fresh projection before seek authorization","src/recovery.js","if(!fresh||!validMapping()||fresh.live!==false||fresh.loading===true||fresh.seeking===true||fresh.ended===true||!Number.isFinite(fresh.duration)||position>=fresh.duration)return;","if(!fresh||fresh.live!==false||fresh.loading===true||fresh.seeking===true||fresh.ended===true||!Number.isFinite(fresh.duration)||position>=fresh.duration)return;","test/recovery-ownership.test.js"],
   ["recovery waits for mapped raw seekable range","src/recovery.js","!timeline.seekable.some(([start,end])=>target>=start&&target<end))return;","false)return;","test/recovery.test.js"],
   ["mapped recovery cannot restore raw checkpoint time","src/recovery.js","await planContentSeek(player,mapping,position,valid,","await planContentSeek(player,undefined,position,valid,","test/recovery.test.js"],
   ["explicit recovery reserves before consulting host policy","src/recovery.js","if(!alive(sourceRevision))return result('cancelled');\n  if(recoveringPlayers.has(player))","if(!current(sourceRevision))return result('cancelled');\n  if(recoveringPlayers.has(player))","test/recovery.test.js"],

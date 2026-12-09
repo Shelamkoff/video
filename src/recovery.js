@@ -158,7 +158,7 @@ export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}
               const freshRaw=await player.getState();
               if(!validMapping())return;
               const fresh=projectContentState(freshRaw,mapping);
-              if(!fresh||fresh.live!==false||fresh.loading===true||fresh.seeking===true||fresh.ended===true||!Number.isFinite(fresh.duration)||position>=fresh.duration)return;
+              if(!fresh||!validMapping()||fresh.live!==false||fresh.loading===true||fresh.seeking===true||fresh.ended===true||!Number.isFinite(fresh.duration)||position>=fresh.duration)return;
               const target=mapping.resolveSeek(position,freshRaw);
               if(!validMapping()||!Number.isFinite(target)||target<0||!Number.isFinite(freshRaw.duration)||target>=freshRaw.duration||
                 !timeline.seekable.some(([start,end])=>target>=start&&target<end))return;
@@ -202,11 +202,14 @@ export async function capturePlaybackCheckpoint(player,{coordinates}={}){
   if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   if(player.destroyed||player.sourceLoading)return null;
   const sourceRevision=player.sourceRevision,contentRevision=player.contentRevision;
+  const current=()=>!player.destroyed&&!player.sourceLoading&&player.sourceRevision===sourceRevision&&player.contentRevision===contentRevision;
   const mapping=resolveContentCoordinates(player,coordinates);
-  if(mapping===null)return null;
-  const state=projectContentState(await player.getState(),mapping);
-  if(!state||resolveContentCoordinates(player,coordinates)!==mapping||player.destroyed||player.sourceLoading||
-    player.sourceRevision!==sourceRevision||state.loading===true||state.seeking===true||state.ended===true)return null;
+  if(mapping===null||!current())return null;
+  const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping&&current();
+  const raw=await player.getState();
+  if(mapping!==undefined&&!valid())return null;
+  const state=projectContentState(raw,mapping);
+  if(!state||!valid()||state.loading===true||state.seeking===true||state.ended===true)return null;
   return checkpointOf(state,sourceRevision,contentRevision,mapping!==undefined);
 }
 function checkpointOf(state,sourceRevision,contentRevision,mapped=false){
