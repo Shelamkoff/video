@@ -237,3 +237,55 @@ test('source changes or reentrant play during synchronous schedule resolution do
   assert.deepEqual(f.calls,['load:b']);
   await ads.play();assert.deepEqual(f.calls,['load:b','content-play']);f.player.destroy();
 });
+
+test('an explicit replay detaches a stalled pre-replay end observation and rearms from current playback',async()=>{
+  let state={currentTime:0,duration:100,paused:true,ended:false},reader=()=>state;
+  const listeners=new Set(),calls=[],completed=[];
+  const emit=()=>{for(const fn of [...listeners])fn()};
+  const player=createVideoPlayer({
+    getState:()=>reader(),
+    subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    play(){calls.push('play');state={...state,currentTime:0,paused:false,ended:false}},
+    pause(){calls.push('pause');state={...state,paused:true}}
+  });
+  const ads=createAdController(player,{schedule:[{id:'post',position:'post'}],providers:[
+    provider('direct',ctx=>{calls.push(ctx.break.id);ctx.markStarted();return 'completed'})
+  ],onContentEnded:ctx=>completed.push(ctx.sourceRevision)});
+  player.use(ads.plugin);
+  await ads.play();await flush();
+  const old=deferred();reader=()=>old.promise;emit();await flush();
+  reader=()=>state;
+  await ads.play();await flush();
+  // The actual replay finishes while the previous observation is still held.
+  // Its current state must be observed even without a play notification.
+  old.resolve({currentTime:100,duration:100,paused:true,ended:true});await flush();
+  assert.deepEqual(calls,['play','play']);assert.deepEqual(completed,[]);
+  state={...state,currentTime:100,paused:true,ended:true};emit();await flush();
+  assert.deepEqual(calls,['play','play','post']);assert.deepEqual(completed,[0]);
+  player.destroy();
+});
+
+test('a manually requested break supersedes older pending mid-roll observations',async()=>{
+  let state={currentTime:1,duration:100,paused:false,ended:false},reader=()=>state;
+  const listeners=new Set(),calls=[];
+  const emit=()=>{for(const fn of [...listeners])fn()};
+  const player=createVideoPlayer({
+    getState:()=>reader(),
+    subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    play(){calls.push('play');state={...state,paused:false};emit()},
+    pause(){calls.push('pause');state={...state,paused:true};emit()}
+  });
+  const ads=createAdController(player,{schedule:[{id:'manual',position:50},{id:'mid',position:20}],providers:[
+    provider('direct',ctx=>{calls.push(ctx.break.id);ctx.markStarted();return 'completed'})
+  ]});
+  player.use(ads.plugin);await flush();
+  const old=deferred();reader=()=>old.promise;emit();await flush();
+  reader=()=>state;
+  assert.equal(await ads.runBreak('manual'),'completed');await flush();
+  old.resolve({currentTime:25,duration:100,paused:false,ended:false});await flush();
+  assert.deepEqual(calls,['pause','manual','play']);
+  assert.deepEqual(ads.getState().attemptedBreakIds,['manual']);
+  state={...state,currentTime:21};emit();await flush();
+  assert.deepEqual(calls,['pause','manual','play','pause','mid','play']);
+  player.destroy();
+});

@@ -109,8 +109,12 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
     if(operation)throw new AdBreakInProgressError();
     if(player.sourceLoading)throw new SourceLoadInProgressError();
   }
-  function begin(){
+  function begin(mode){
     requireIdle();
+    // An explicit operation supersedes any observation taken before it.
+    // Automatic operations retain their observation to finish the post-roll
+    // and completion transaction. A new read follows explicit settlement.
+    if(mode!=='auto'){readToken=null;dirty=true}
     const op={revision,contentRevision,controller:new AbortController(),break:null,attempt:null};
     operation=op;notify();return op;
   }
@@ -154,7 +158,7 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
     return result;
   }
   async function operate(selected,mode,observed){
-    const op=begin();
+    const op=begin(mode);
     let result='no-fill',resume=false;
     try{
       if(!current(op))return 'cancelled';
