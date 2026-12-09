@@ -32,8 +32,18 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
     }
   }
   function snapshot(){resetIfChanged();return Object.freeze({...metrics})}
-  const report=error=>{try{onError(error)}catch{/* Observer errors do not own playback. */}};
-  const publish=()=>{try{onSnapshot(snapshot())}catch(error){report(error)}};
+  const report=error=>{
+    try{
+      const result=onError(error);
+      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});
+    }catch{/* Observer errors do not own playback. */}
+  };
+  const publish=()=>{
+    try{
+      const result=onSnapshot(snapshot());
+      if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);
+    }catch(error){report(error)}
+  };
   function observe(state,time){
     if(!Number.isFinite(time))throw new TypeError('Analytics clock must return finite milliseconds');
     const phase=phaseOf(state);
