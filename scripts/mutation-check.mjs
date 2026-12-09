@@ -1063,6 +1063,62 @@ const mutants=[
     "current()&&state.phase==='content'",
     "current()&&state.phase!=='ad'",
     "test/ssai.test.js"
+  ],
+  [
+    "DAI shared SDK UI ownership",
+    "src/ads/dai.js",
+    "if(occupied||reservedUi.has(adUiElement))",
+    "if(occupied)",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI manifest load is one-shot",
+    "src/ads/dai.js",
+    "if(requested||settled)return;",
+    "if(settled)return;",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI abort prevents stream request",
+    "src/ads/dai.js",
+    "checkAbort(signal);if(!settled)manager.requestStream(request)",
+    "manager.requestStream(request)",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI repeat ad periods remain gated",
+    "src/ads/dai.js",
+    "phase=adBreak||adPeriod?'ad':'stream'",
+    "phase=adBreak?'ad':'stream'",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI ad period setting ownership",
+    "src/ads/dai.js",
+    "if(adBreak||adPeriod)throw new ImaDaiStreamError('DAI ad period owns playback settings')",
+    "if(false)throw new ImaDaiStreamError('DAI ad period owns playback settings')",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI metadata timestamp validation",
+    "src/ads/dai.js",
+    "&&Number.isFinite(sample.pts)",
+    "",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI raw metadata forwarded to SDK",
+    "src/ads/dai.js",
+    "manager.processMetadata('ID3',sample.data,sample.pts);",
+    "void sample;",
+    "test/dai.test.js"
+  ],
+  [
+    "DAI cleanup resets SDK polling",
+    "src/ads/dai.js",
+    "if(manager)cleanup(()=>manager.reset());",
+    "",
+    "test/dai.test.js"
   ]
 ];
 const root=fileURLToPath(new URL('../',import.meta.url));

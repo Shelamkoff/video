@@ -18,7 +18,8 @@ function target(){
   };
 }
 function fixture(options={}){
-  const calls=[],managers=[],engines=[],states=[],errors=[],handles=[],doc={};
+  const calls=[],managers=[],engines=[],states=[],errors=[],handles=[],documentEvents=target();
+  const doc={addEventListener:(...args)=>documentEvents.add(...args),removeEventListener:(...args)=>documentEvents.remove(...args)};
   const media=target();
   const video={ownerDocument:doc,paused:true,controls:true,autoplay:true,playbackRate:1.5,srcObject:null,
     currentTime:0,duration:20,ended:false,seeking:false,volume:1,muted:false,readyState:4,
@@ -41,7 +42,7 @@ function fixture(options={}){
   }
   class Hls{
     static isSupported(){return !options.unsupported}
-    constructor(){this.boundary=target();this.levels=[];this.manualLevel=-1;this.currentLevel=-1;engines.push(this);calls.push('engine')}
+    constructor(){this.boundary=target();this.levels=[];this.manualLevel=-1;this.currentLevel=-1;this.audioTracks=[{name:'English',lang:'en'}];this.audioTrack=0;this.subtitleTracks=[{name:'French',lang:'fr'}];this.subtitleTrack=0;this.subtitleDisplay=true;engines.push(this);calls.push('engine')}
     on(...args){this.boundary.add(...args)}
     off(...args){this.boundary.remove(...args)}
     attachMedia(element){assert.equal(element,video);calls.push('attach')}
@@ -68,7 +69,7 @@ test('DAI accepts a manifest once, forwards raw ID3 and preserves SDK ownership 
   f.engine().metadata([{data:bytes,pts:1.25},{data:'text',pts:2},{data:bytes,pts:NaN},{data:new Uint8Array(),pts:0}]);
   f.engine().manifest();const session=await pending;
   assert.equal(f.calls.filter(x=>Array.isArray(x)&&x[0]==='load').length,1);
-  assert.deepEqual(f.calls.find(x=>Array.isArray(x)&&x[0]==='metadata'),['metadata','ID3',bytes,1.25]);
+  assert.deepEqual(f.calls.filter(x=>Array.isArray(x)&&x[0]==='metadata'),[['metadata','ID3',bytes,1.25]]);
   const handle=f.handles[0];assert.equal(handle.toContentTime(8),6);
   assert.equal(handle.getState().phase,'stream');assert.equal(Object.isFrozen(handle.getState()),true);
   assert.equal(session.player.capabilities.seek,false);assert.equal(session.player.capabilities.playbackRate,false);
@@ -183,4 +184,71 @@ test('a stream request aborted during SDK attach is never issued',async()=>{
   await assert.rejects(f.open(),{name:'AbortError'});
   assert.equal(f.calls.some(x=>Array.isArray(x)&&x[0]==='request'),false);
   assert.equal(f.manager().boundary.count(),0);assert.ok(f.calls.includes('engine-destroy'));
+});
+
+
+test('SDK state notifications and settings remain scoped to ad ownership and unsubscribe correctly',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true}),session=await f.open();
+  const player=session.player,handle=f.handles[0];
+  const audio=(await player.getAudioTracks())[0].id,text=(await player.getTextTracks())[0].id;
+  let notices=0;
+  const stop=player.subscribe(()=>notices++);
+  f.manager().emit('AD_PERIOD_STARTED');
+  assert.equal(notices,1);
+  await assert.rejects(player.setAudioTrack(audio),ImaDaiStreamError);
+  await assert.rejects(player.setTextTrack(null),ImaDaiStreamError);
+  f.manager().skippable=true;f.manager().emit('SKIPPABLE_STATE_CHANGED');
+  assert.equal(handle.getState().skippable,true);
+  f.manager().emit('AD_PERIOD_ENDED');
+  await player.setAudioTrack(audio);await player.setTextTrack(text);await player.setTextTrack(null);
+  assert.equal(f.engine().subtitleTrack,-1);assert.equal(notices,3);
+  assert.throws(()=>handle.toContentTime(-1),RangeError);
+  f.manager().contentTimeForStreamTime=()=>NaN;assert.equal(handle.toContentTime(2),null);
+  stop();f.manager().emit('AD_PERIOD_STARTED');assert.equal(notices,3);
+  await player.pause();await session.destroy();
+  assert.equal(f.manager().boundary.count(),0);assert.equal(f.engine().boundary.count(),0);
+});
+
+test('metadata errors stop the DAI session instead of silently continuing without SDK tracking',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true}),session=await f.open(),seen=[];
+  const stop=session.player.subscribeErrors(error=>seen.push(error));
+  f.manager().processMetadata=()=>{throw Error('metadata processing failed')};
+  await session.player.play();
+  f.engine().metadata([{data:new Uint8Array([73,68,51]),pts:1}]);
+  assert.equal(f.video.paused,true);assert.equal(f.handles[0].getState().phase,'failed');
+  assert.equal(seen.length,1);assert.equal(seen[0].message,'metadata processing failed');
+  await assert.rejects(session.player.play(),ImaDaiStreamError);
+  stop();await session.destroy();
+});
+
+test('only the correct source kind and dedicated empty media can start DAI',async()=>{
+  const f=fixture();
+  await assert.rejects(f.factory({source:{kind:'native',src:'movie'},video:f.video}),TypeError);
+  await assert.rejects(f.factory({source:f.source,video:undefined}),TypeError);
+  const external={...f.video,ownerDocument:{}};
+  await assert.rejects(f.factory({source:f.source,video:external}),/share a document/);
+  for(const video of [{...f.video,srcObject:{}},{...f.video,getAttribute:()=>'/old.mp4'},{...f.video,querySelector:()=>({})}])
+    await assert.rejects(f.factory({source:f.source,video}),/empty, paused/);
+  assert.equal(f.managers.length,0);
+});
+
+test('ad-state observers cannot own the SDK transaction',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true,factory:{
+    onState(){throw Error('observer failed')},
+    onSession(){return Promise.reject(Error('session observer failed'))},
+    onError(){return Promise.reject(Error('report failed'))}
+  }});
+  const session=await f.open();
+  await session.player.play();f.manager().emit('AD_PERIOD_STARTED');
+  await session.destroy();await flush();
+  assert.equal(f.manager().boundary.count(),0);
+});
+
+test('a fatal attach error does not send a DAI stream request',async()=>{
+  const f=fixture();
+  const attach=f.Hls.prototype.attachMedia;
+  f.Hls.prototype.attachMedia=function(video){attach.call(this,video);this.fail()};
+  await assert.rejects(f.open(),/HLS DAI initialization failed/);
+  assert.equal(f.calls.some(x=>Array.isArray(x)&&x[0]==='request'),false);
+  assert.equal(f.engine().boundary.count(),0);
 });
