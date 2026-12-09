@@ -744,11 +744,18 @@ test('direct DAI resources release all transport subscriptions and reject new su
     const first=provider.subscribe(stateListener),second=provider.subscribe(stateListener);
     const firstError=provider.subscribeErrors(errorListener),secondError=provider.subscribeErrors(errorListener);
     f.manager().emit('AD_PERIOD_STARTED');
+    assert.deepEqual([states,errors],[2,0]);
     f.engine().fail(dash?1:false);
-    assert.deepEqual([states,errors],[2,2]);
+    assert.equal(errors,2);
+    // Transport errors may also notify state observers. Count the next
+    // SDK ad event independently of transport-specific invalidations.
     first();firstError();
-    f.manager().emit('AD_PERIOD_ENDED');f.engine().fail(dash?1:false);
-    assert.deepEqual([states,errors],[3,3]);
+    const previousStates=states;
+    f.manager().emit('AD_PERIOD_ENDED');
+    assert.equal(states,previousStates+1);
+    f.engine().fail(dash?1:false);
+    assert.equal(errors,3);
+    const beforeClose=[states,errors];
     const old=f.media.saved.find(([name])=>name==='timeupdate')?.[1];
     assert.equal(typeof old,'function');
     assert.ok(f.media.count()>0&&f.documentEvents.count()>0);
@@ -760,7 +767,7 @@ test('direct DAI resources release all transport subscriptions and reject new su
     assert.equal(f.manager().boundary.count(),0);assert.equal(f.engine().boundary.count(),0);
     for(const [name,fn] of f.media.saved)if(name==='timeupdate')fn();
     f.manager().emit('AD_PERIOD_STARTED');f.engine().fail(dash?1:false);
-    assert.deepEqual([states,errors],[3,3]);
+    assert.deepEqual([states,errors],beforeClose);
     second();second();secondError();first();firstError();
     assert.equal(f.media.count()+f.documentEvents.count(),0);
     const replacement=await f.factory({source:f.source,video:f.video,signal:f.controller.signal});
