@@ -10,6 +10,7 @@ on:
       - 'src/native.js'
       - 'src/media-events.js'
       - 'browser/player.spec.mjs'
+      - 'browser/view-lifetime.spec.mjs'
       - 'browser/native-chapter-baseline.*'
       - 'playwright.config.mjs'
       - 'scripts/browser-fixture.mjs'
@@ -37,6 +38,9 @@ jobs:
       - name: Isolate native and managed chapter loading on the same demo page
         if: always()
         run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native chapter isolation on demo surface'
+      - name: Repeat sprite previews and lazy video-preview lifecycle
+        if: always()
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'WebVTT sprites crop the correct image region|unused preview metadata changes|changing preview metadata releases assigned media'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

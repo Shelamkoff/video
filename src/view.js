@@ -779,9 +779,13 @@ export function mountVideoView(root, player, options) {
     if (source !== previewSource) {
       hidePreview();
       previewSource = source;
-      loadedPreviewSource = null;
-      previewVideo.removeAttribute('src');
-      previewVideo.load();
+      // Metadata alone must not start a resource-selection cycle for an
+      // unused preview. Reset only a video source we actually assigned.
+      if (loadedPreviewSource !== null) {
+        loadedPreviewSource = null;
+        previewVideo.removeAttribute('src');
+        previewVideo.load();
+      }
     }
     if (automatic && !stopChapters) {
       stopChapters = observeNativeChapters(video, index => {

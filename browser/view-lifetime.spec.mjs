@@ -335,3 +335,82 @@ test('a failed dynamic error subscription leaves native fallback and is not retr
     fallback:'Video could not be loaded',replacement:'New SDK error',attempts:2,removals:1,released:true
   });
 });
+
+
+test('unused preview metadata changes do not start native media load cycles',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');
+    root.append(video);document.body.append(root);
+    const player=createVideoPlayer({
+      getState:()=>({paused:true,ended:false,currentTime:0,duration:12}),
+      subscribe:()=>()=>{},play(){},pause(){},seek(){}
+    });
+    const nativeLoad=HTMLMediaElement.prototype.load,calls=[];
+    let view;
+    HTMLMediaElement.prototype.load=function(){
+      if(this.matches('[data-vp=preview-video]'))calls.push(this.getAttribute('src'));
+      return nativeLoad.call(this);
+    };
+    try{
+      view=mountVideoView(root,player,{video,autoChapters:false,previewSource:'/test-media/sintel/trailer.mp4'});
+      const preview=root.querySelector('[data-vp=preview-video]');
+      view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4'});
+      view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4',thumbnails:{at:()=>null}});
+      view.setMetadata({previewSource:'/test-media/sintel/trailer.mp4'});
+      return {loads:[...calls],src:preview.getAttribute('src'),preload:preview.preload};
+    }finally{
+      try{view?.destroy()}finally{
+        HTMLMediaElement.prototype.load=nativeLoad;player.destroy();root.remove();
+      }
+    }
+  });
+  expect(result).toEqual({loads:[],src:null,preload:'none'});
+});
+
+test('changing preview metadata releases assigned media once and preserves lazy replacement',async({page})=>{
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');
+    root.id='preview-ownership';root.style.width='640px';
+    video.style.width='640px';video.style.height='360px';
+    root.append(video);document.body.append(root);
+    const player=createVideoPlayer({
+      getState:()=>({paused:true,ended:false,currentTime:0,duration:12}),
+      subscribe:()=>()=>{},play(){},pause(){},seek(){}
+    });
+    const view=mountVideoView(root,player,{video,autoChapters:false,previewSource:'/test-media/sintel/trailer.mp4'});
+    const preview=root.querySelector('[data-vp=preview-video]');
+    const nativeLoad=preview.load,calls=[];
+    preview.load=function(){calls.push(this.getAttribute('src'));return nativeLoad.call(this)};
+    window.previewOwnership={view,player,preview,calls,destroy(){try{view.destroy()}finally{player.destroy();root.remove()}}};
+  });
+  const root=page.locator('#preview-ownership'),seek=root.getByRole('slider',{name:'Seek'});
+  try{
+    await expect(seek).toBeEnabled();
+    await seek.hover();
+    await expect(root.locator('[data-vp=preview-video]')).toHaveAttribute('src','/test-media/sintel/trailer.mp4');
+    const result=await page.evaluate(()=>{
+      const {view,preview,calls}=window.previewOwnership;
+      view.setMetadata({title:'Same source',previewSource:'/test-media/sintel/trailer.mp4'});
+      const unchanged={src:preview.getAttribute('src'),loads:calls.length};
+      view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4'});
+      const released={src:preview.getAttribute('src'),loads:calls.length};
+      view.setMetadata({previewSource:'/test-media/sintel/trailer.mp4',thumbnails:{at:()=>null}});
+      view.setMetadata({previewSource:'/test-media/bunny/trailer.mp4'});
+      return {unchanged,released,replacement:{src:preview.getAttribute('src'),loads:calls.length}};
+    });
+    expect(result).toEqual({
+      unchanged:{src:'/test-media/sintel/trailer.mp4',loads:0},
+      released:{src:null,loads:1},
+      replacement:{src:null,loads:1}
+    });
+    // Move away before a fresh hover to prove the new resource is still lazy.
+    await root.locator('.vp-title').hover();
+    await seek.hover();
+    await expect(root.locator('[data-vp=preview-video]')).toHaveAttribute('src','/test-media/bunny/trailer.mp4');
+  }finally{await page.evaluate(()=>window.previewOwnership.destroy())}
+});
