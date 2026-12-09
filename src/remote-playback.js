@@ -143,7 +143,10 @@ export function createRemotePlaybackPlugin(video,slot,options) {
         // Swallow cancellation; report other failures to the application.
         remote.prompt().catch(error=>{
           if(active&&error?.name!=='NotAllowedError'&&error?.name!=='AbortError'){
-            try{(options?.onError??console.error)(error)}catch{/* UI callbacks do not own playback. */}
+            try{
+              const result=(options?.onError??console.error)(error);
+              if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});
+            }catch{/* UI callbacks do not own playback. */}
           }
         });
       };
