@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 
 // Google's public test inventory (full-service HLS VOD).
 // https://developers.google.com/ad-manager/dynamic-ad-insertion/streams
-test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
+for(const format of ['hls','dash'])test('real DAI SDK opens, plays and seeks through official '+format.toUpperCase()+' VOD sample',async({page})=>{
   test.setTimeout(240000);
   const failures=[];
   page.on('requestfailed',request=>{
@@ -13,11 +13,13 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
   try{
     await page.goto('/browser/streaming.html');
     await page.addScriptTag({url:'https://imasdk.googleapis.com/js/sdkloader/ima3_dai.js'});
-    await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});
+    if(format==='hls')await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});
+    else await page.addScriptTag({url:'/node_modules/shaka-player/dist/shaka-player.compiled.js'});
     await page.waitForFunction(()=>typeof window.google?.ima?.dai?.api?.StreamManager==='function',null,{timeout:20000});
-    await page.evaluate(async()=>{
+    await page.evaluate(async format=>{
       const {openVideoSource}=await import('/src/browser.js');
-      const {createImaDaiHlsSourceFactory}=await import('/src/ads/dai.js');
+      const {createImaDaiHlsSourceFactory,createImaDaiShakaSourceFactory}=await import('/src/ads/dai.js');
+      if(format==='dash')window.shaka.polyfill.installAll();
       const wrapper=document.createElement('div'),ui=document.createElement('div'),button=document.createElement('button');
       const video=document.querySelector('#media');
       wrapper.style.cssText='position:relative;width:640px;height:360px;background:#111';
@@ -27,15 +29,19 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
       video.muted=true;button.textContent='Start DAI sample';
       const api=window.google.ima.dai.api;
       const controller=new AbortController();
-      const evidence={phase:null,states:[],error:null,streamIdPresent:false,playing:false,contentTime:null};
+      const evidence={format,phase:null,states:[],error:null,streamIdPresent:false,playing:false,contentTime:null};
       const data={controller,evidence,session:null,handle:null};
       window.daiTest=data;
-      const factory=createImaDaiHlsSourceFactory(api,window.Hls,{
-        adUiElement:ui,timeoutMs:45000,hlsConfig:{enableWorker:false},enableVodSeeking:true,
+      const createFactory=format==='hls'?createImaDaiHlsSourceFactory:createImaDaiShakaSourceFactory;
+      const engine=format==='hls'?window.Hls:window.shaka.Player;
+      const factory=createFactory(api,engine,{
+        adUiElement:ui,timeoutMs:45000,enableVodSeeking:true,
+        ...(format==='hls'?{hlsConfig:{enableWorker:false}}:{}),
         createRequest(){
           const request=new api.VODStreamRequest();
-          request.contentSourceId='2548831';request.videoId='tears-of-steel';request.networkCode='21775744923';
-          request.format='hls';
+          request.contentSourceId=format==='hls'?'2548831':'2559737';
+          request.videoId=format==='hls'?'tears-of-steel':'tos-dash';request.networkCode='21775744923';
+          request.format=format;
           return request;
         },
         onSession(handle){data.handle=handle},
@@ -52,7 +58,7 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
           await data.session.player.play();evidence.playing=true;
         }catch(error){evidence.error={name:error?.name,message:String(error?.message??error).slice(0,500)}}
       },{once:true});
-    });
+    },format);
     await page.getByRole('button',{name:'Start DAI sample'}).click();
     await page.waitForFunction(()=>window.daiTest.evidence.playing||window.daiTest.evidence.error,null,{timeout:60000});
     expect(await page.evaluate(()=>window.daiTest.evidence.error)).toBeNull();
@@ -97,14 +103,15 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
     expect(sought.pending).toBe(false);
     await expect.poll(()=>page.locator('#media').evaluate(el=>el.currentTime),{timeout:10000}).toBeCloseTo(sought.target,0);
     await expect.poll(()=>page.locator('#media').evaluate(el=>el.seeking),{timeout:10000}).toBe(false);
-    // The published VOD sample contains multiple unplayed mid-roll cues.
-    // Ask to move beyond the second; the policy must land on the first.
-    const redirected=await page.evaluate(async()=>{
+    // Verify two upcoming HLS mid-rolls and one DASH mid-roll. The
+    // requested destination must not bypass the SDK-owned advertising.
+    const redirected=await page.evaluate(async format=>{
       const t=window.daiTest,video=document.querySelector('#media');
       const points=t.handle.getState().seek.cuePoints.filter(point=>!point.played&&point.start>video.currentTime);
-      if(points.length<2)throw Error('Sample no longer has two upcoming ad breaks');
-      const [first,second]=points,target=second.end+2;
-      t.evidence.snapback={first:first.start,second:second.start,target,observed:[]};
+      const count=format==='hls'?2:1;
+      if(points.length<count)throw Error('Sample no longer has the required upcoming ad breaks');
+      const [first,second]=points.slice(0,count),target=(second??first).end+2;
+      t.evidence.snapback={first:first.start,second:second?.start??null,target,observed:[]};
       t.observeSnapback=()=>{
         const state=t.handle.getState(),seek=state.seek;
         const entry={phase:state.phase,pending:seek.pending,break:seek.break?.start??null};
@@ -113,15 +120,15 @@ test('real DAI SDK opens and plays the official HLS VOD sample',async({page})=>{
       };
       t.stopSnapback=t.session.player.subscribe(t.observeSnapback);
       await t.session.player.seek(target);
-      return {first:first.start,second:second.start,target,break:t.handle.getState().seek.break?.start,paused:video.paused};
-    });
+      return {first:first.start,second:second?.start??null,target,break:t.handle.getState().seek.break?.start,paused:video.paused};
+    },format);
     expect(redirected.break).toBe(redirected.first);
     expect(redirected.paused).toBe(true);
     await expect.poll(()=>page.locator('#media').evaluate(el=>el.currentTime),{timeout:10000}).toBeCloseTo(redirected.first,0);
     await expect.poll(()=>page.locator('#media').evaluate(el=>el.seeking),{timeout:15000}).toBe(false);
     await page.evaluate(()=>window.daiTest.session.player.play());
     await page.waitForFunction(()=>window.daiTest.evidence.snapback.observed.some(entry=>entry.phase==='ad'&&entry.break===window.daiTest.evidence.snapback.first),null,{timeout:30000});
-    await page.waitForFunction(()=>window.daiTest.evidence.snapback.observed.some(entry=>entry.phase==='ad'&&entry.break===window.daiTest.evidence.snapback.second),null,{timeout:60000});
+    if(format==='hls')await page.waitForFunction(()=>window.daiTest.evidence.snapback.observed.some(entry=>entry.phase==='ad'&&entry.break===window.daiTest.evidence.snapback.second),null,{timeout:60000});
     await page.waitForFunction(()=>{
       const t=window.daiTest;
       return !t.handle.getState().seek.pending&&t.handle.getState().phase==='stream'&&
