@@ -691,6 +691,7 @@ const mutants=[
     "if(manager||acquiringManager)return;",
     "test/ima-ads.test.js"
   ],
+  ["linear ads discard cancelled resolver data before inspection","src/ads/linear.js","        aborted(context.signal);\n        const list=clips(resolved);","        const list=clips(resolved);","test/linear-resolution-ownership.test.js"],
   ["linear ad end requires current resource identity","src/ads/linear.js","task.requested&&video.currentSrc===video.src&&video.readyState>=1&&video.ended===true","task.requested&&video.readyState>=1&&video.ended===true","test/linear-ads.test.js"],
   ["linear ad end requires replacement metadata","src/ads/linear.js","task.requested&&video.currentSrc===video.src&&video.readyState>=1&&video.ended===true","task.requested&&video.currentSrc===video.src&&video.ended===true","test/linear-ads.test.js"],
   ["linear ad outcome observes cancellation after terminal cleanup","src/ads/linear.js","        aborted(context.signal);\n        return skipped?'skipped':'completed';","        return skipped?'skipped':'completed';","test/linear-ads.test.js"],

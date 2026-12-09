@@ -80,7 +80,10 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
       const session={context,task:null};
       active=session;reservedElements.add(video);
       try{
-        const list=clips(await resolveAds(context));
+        const resolved=await resolveAds(context);
+        // Cancellation invalidates the resolver result before reading its clips.
+        aborted(context.signal);
+        const list=clips(resolved);
         aborted(context.signal);
         if(!list.length)return 'no-fill';
         let skipped=false;
