@@ -768,6 +768,11 @@ const mutants=[
     "if(false)return;",
     "test/recovery.test.js"
   ],
+  ["recovery rejects mixed coordinate spaces","src/recovery.js","if(mapped!==(coordinates!==undefined)||mapped&&checkpoint.position===null)","if(false)","test/recovery.test.js"],
+  ["recovery captures projected content time","src/recovery.js","const state=projectContentState(await player.getState(),mapping);","const state=await player.getState();","test/recovery.test.js"],
+  ["recovery waits for mapped raw seekable range","src/recovery.js","!timeline.seekable.some(([start,end])=>target>=start&&target<end))return;","false)return;","test/recovery.test.js"],
+  ["mapped recovery cannot restore raw checkpoint time","src/recovery.js","await planContentSeek(player,mapping,position,valid,","await planContentSeek(player,undefined,position,valid,","test/recovery.test.js"],
+  ["mapped automatic recovery excludes ad observations","src/recovery.js","if(!state||state.ended===true||state.seeking===true){checkpoint=null;return}","if(!state)return;\n        if(state.ended===true||state.seeking===true){checkpoint=null;return}","test/recovery.test.js"],
   [
     "automatic recovery per-content budget",
     "src/recovery.js",

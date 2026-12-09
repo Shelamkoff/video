@@ -6,6 +6,7 @@ import {createRecoveringSessionOpener,VideoRecoveryExhaustedError,waitForVideoRe
 
 import {createVideoSeries} from '../src/series.js';
 import {createAdController} from '../src/ads.js';
+import {createStitchedTimeline,createStitchedContentCoordinates} from '../src/ads/ssai.js';
 
 const source=src=>({kind:'native',src});
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
@@ -451,4 +452,94 @@ test('a classifier reentering the playback error channel cannot recursively admi
   assert.equal(classified,1);assert.equal(recovery.getState().attempts,1);
   assert.deepEqual(f.calls,['load:a','play','load:a','seek:20','play']);
   f.player.destroy();f.series.destroy();
+});
+
+function mappedFixture(){
+  const f=playbackFixture();
+  let mapping=null;
+  function bind(start,end){
+    mapping=createStitchedContentCoordinates(f.player,createStitchedTimeline(100,[{id:'preroll',start,end}]));
+    return mapping;
+  }
+  return {...f,bind,coordinates:()=>mapping,clearMapping(){mapping=null}};
+}
+
+test('recovery saves content time and resolves it against the replacement stream ad layout',async()=>{
+  const f=mappedFixture();await f.series.selectEpisode('a');f.bind(0,10);
+  await f.player.play();f.update({currentTime:40,live:false});
+  const checkpoint=await capturePlaybackCheckpoint(f.player,{coordinates:f.coordinates});
+  assert.deepEqual(checkpoint,{sourceRevision:1,contentRevision:1,position:30,resume:true,coordinateSpace:'content'});
+  await assert.rejects(recoverVideoPlayback(f.player,{checkpoint,timeoutMs:1000}),/coordinate spaces/);
+  const raw=await capturePlaybackCheckpoint(f.player);
+  await assert.rejects(recoverVideoPlayback(f.player,{checkpoint:raw,coordinates:f.coordinates,timeoutMs:1000}),/coordinate spaces/);
+  const pending=recoverVideoPlayback(f.player,{checkpoint,playlist:f.series,coordinates:f.coordinates,timeoutMs:1000});
+  await flush();assert.deepEqual(f.calls,['load:a','play','load:a']);
+  f.bind(0,20);f.update({currentTime:21,live:false});f.ranges([[20,45]]);await flush();
+  assert.deepEqual(f.calls,['load:a','play','load:a']);
+  f.ranges([[20,100]]);
+  assert.deepEqual(await pending,{status:'recovered',restoredPosition:30,resumed:true});
+  assert.deepEqual(f.calls,['load:a','play','load:a','seek:50','play']);
+  f.series.destroy();f.player.destroy();
+});
+
+test('missing replacement metadata never falls back to raw seek or starts playback',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=mappedFixture();await f.series.selectEpisode('a');f.bind(0,10);
+  await f.player.play();f.update({currentTime:40,live:false});
+  const checkpoint=await capturePlaybackCheckpoint(f.player,{coordinates:f.coordinates});
+  f.clearMapping();
+  const pending=recoverVideoPlayback(f.player,{checkpoint,coordinates:f.coordinates,timeoutMs:100});
+  const failure=assert.rejects(pending,/timeout/);
+  await flush();f.update({currentTime:35,live:false});await flush();
+  t.mock.timers.tick(100);await failure;
+  assert.deepEqual(f.calls,['load:a','play','load:a']);
+  f.series.destroy();f.player.destroy();
+});
+
+test('checkpoint capture excludes stitched ad observations and obsolete mappings',async()=>{
+  const f=mappedFixture();await f.series.selectEpisode('a');const old=f.bind(0,10);
+  f.update({currentTime:5,live:false});
+  assert.equal(await capturePlaybackCheckpoint(f.player,{coordinates:f.coordinates}),null);
+  f.update({currentTime:40,live:false});
+  const pending=capturePlaybackCheckpoint(f.player,{coordinates:f.coordinates});
+  f.bind(0,20);
+  assert.equal(await pending,null);
+  assert.equal((await capturePlaybackCheckpoint(f.player,{coordinates:f.coordinates})).position,20);
+  await f.series.selectEpisode('b');
+  f.update({currentTime:40,live:false});
+  assert.equal(await capturePlaybackCheckpoint(f.player,{coordinates:()=>old}),null);
+  f.series.destroy();f.player.destroy();
+});
+
+test('automatic mapped recovery waits for the replacement policy and preserves a paused viewer',async()=>{
+  const f=mappedFixture(),results=[],checkpoints=[];
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:2,coordinates:f.coordinates,
+    shouldRecover(error,checkpoint){checkpoints.push(checkpoint);return true},onResult:value=>results.push(value)});
+  f.player.use(recovery.plugin);await f.series.selectEpisode('a');f.bind(0,10);
+  f.update({currentTime:40,live:false});await flush();f.fail();await flush();
+  assert.equal(recovery.getState().busy,true);
+  f.bind(0,20);f.update({currentTime:21,live:false});await flush();
+  assert.equal(recovery.getState().busy,false);
+  assert.equal(checkpoints[0].coordinateSpace,'content');assert.equal(checkpoints[0].position,30);
+  assert.deepEqual(results,[{status:'recovered',restoredPosition:30,resumed:false}]);
+  assert.deepEqual(f.calls,['load:a','load:a','seek:50']);
+  f.series.destroy();f.player.destroy();
+});
+
+test('automatic mapped recovery discards saved positions during ads or metadata loss',async()=>{
+  const f=mappedFixture();let classified=0;
+  const recovery=createPlaybackRecovery(f.player,{playlist:f.series,timeoutMs:1000,maxRecoveries:2,coordinates:f.coordinates,
+    shouldRecover(){classified++;return true}});
+  f.player.use(recovery.plugin);await f.series.selectEpisode('a');f.bind(0,10);
+  f.update({currentTime:40,live:false});await flush();
+  f.update({currentTime:5});await flush();f.fail();await flush();
+  assert.equal(classified,0);
+  f.update({currentTime:40});await flush();
+  f.clearMapping();f.fail();await flush();
+  assert.equal(classified,0);
+  f.bind(0,20);f.update({currentTime:40});await flush();
+  f.bind(0,30);f.fail();await flush();
+  assert.equal(classified,0);assert.equal(recovery.getState().attempts,0);
+  assert.deepEqual(f.calls,['load:a']);
+  f.series.destroy();f.player.destroy();
 });

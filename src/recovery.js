@@ -1,3 +1,4 @@
+import {resolveContentCoordinates,projectContentState,planContentSeek} from './content-time.js';
 import {normalizeVideoSource} from './source.js';
 import {VideoSessionCleanupError} from './session.js';
 import {PlaylistReloadConflictError} from './playlist.js';
@@ -86,7 +87,8 @@ export function createRecoveringSessionOpener(openSource,{plan,shouldRetry,verif
 }
 
 /** Wait for positive duration or confirmed live metadata; not decoder readiness. */
-export function waitForVideoReady(player,{timeoutMs,signal,position}={}){
+export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}={}){
+  if(coordinates!==undefined&&typeof coordinates!=='function')return Promise.reject(new TypeError('Expected content coordinate resolver'));
   if(!player||typeof player.getState!=='function'||typeof player.subscribe!=='function')return Promise.reject(new TypeError('Expected a video player'));
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>2147483647)return Promise.reject(new RangeError('Invalid readiness timeout'));
   if(position!==undefined&&(!Number.isFinite(position)||position<0))return Promise.reject(new RangeError('Invalid readiness position'));
@@ -121,14 +123,29 @@ export function waitForVideoReady(player,{timeoutMs,signal,position}={}){
       running=true;dirty=false;
       void (async()=>{
         try{
-          const state=await player.getState();
+          const mapping=resolveContentCoordinates(player,coordinates);
+          if(mapping===null||!checkCurrent())return;
+          const raw=await player.getState();
           if(!checkCurrent())return;
-          if(player.sourceLoading||state.loading===true||!(state.live===true||Number.isFinite(state.duration)&&state.duration>0))return;
+          const state=projectContentState(raw,mapping);
+          const validMapping=()=>checkCurrent()&&resolveContentCoordinates(player,coordinates)===mapping&&checkCurrent();
+          if(!state||!validMapping()||player.sourceLoading||state.loading===true||!(state.live===true||Number.isFinite(state.duration)&&state.duration>0))return;
           if(position!==undefined){
             if(state.live===true||!Number.isFinite(state.duration)||position>=state.duration){finish(new RangeError('Saved position is outside the recovered VOD'));return}
             if(!player.capabilities.seek||!player.capabilities.timeline){finish(new Error('Recovered source does not expose a seekable timeline'));return}
             const timeline=await player.getTimeline();
-            if(!checkCurrent())return;
+            if(!validMapping())return;
+            if(mapping!==undefined){
+              // Check the fresh content observation and its mapped raw range.
+              const freshRaw=await player.getState();
+              if(!validMapping())return;
+              const fresh=projectContentState(freshRaw,mapping);
+              if(!fresh||fresh.live!==false||fresh.loading===true||fresh.seeking===true||fresh.ended===true||!Number.isFinite(fresh.duration)||position>=fresh.duration)return;
+              const target=mapping.resolveSeek(position,freshRaw);
+              if(!validMapping()||!Number.isFinite(target)||target<0||!Number.isFinite(freshRaw.duration)||target>=freshRaw.duration||
+                !timeline.seekable.some(([start,end])=>target>=start&&target<end))return;
+              finish(undefined,fresh);return;
+            }
             if(!timeline.seekable.some(([start,end])=>position>=start&&position<end))return;
           }
           finish(undefined,state);
@@ -157,16 +174,22 @@ export function waitForVideoReady(player,{timeoutMs,signal,position}={}){
 const recoveringPlayers=new WeakSet();
 
 /** Capture playback intent and position for precisely one media generation. */
-export async function capturePlaybackCheckpoint(player){
+export async function capturePlaybackCheckpoint(player,{coordinates}={}){
+  if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   if(player.destroyed||player.sourceLoading)return null;
   const sourceRevision=player.sourceRevision,contentRevision=player.contentRevision;
-  const state=await player.getState();
-  if(player.destroyed||player.sourceLoading||player.sourceRevision!==sourceRevision||state.loading===true||state.seeking===true||state.ended===true)return null;
-  return checkpointOf(state,sourceRevision,contentRevision);
+  const mapping=resolveContentCoordinates(player,coordinates);
+  if(mapping===null)return null;
+  const state=projectContentState(await player.getState(),mapping);
+  if(!state||resolveContentCoordinates(player,coordinates)!==mapping||player.destroyed||player.sourceLoading||
+    player.sourceRevision!==sourceRevision||state.loading===true||state.seeking===true||state.ended===true)return null;
+  return checkpointOf(state,sourceRevision,contentRevision,mapping!==undefined);
 }
-function checkpointOf(state,sourceRevision,contentRevision){
-  const position=state.live!==true&&Number.isFinite(state.duration)&&state.duration>0&&Number.isFinite(state.currentTime)&&state.currentTime>=0&&state.currentTime<state.duration?state.currentTime:null;
-  return Object.freeze({sourceRevision,contentRevision,position,resume:state.paused===false&&state.ended===false});
+function checkpointOf(state,sourceRevision,contentRevision,mapped=false){
+  const position=(mapped?state.live===false:state.live!==true)&&Number.isFinite(state.duration)&&state.duration>0&&Number.isFinite(state.currentTime)&&state.currentTime>=0&&state.currentTime<state.duration?state.currentTime:null;
+  if(mapped&&position===null)return null;
+  return Object.freeze({sourceRevision,contentRevision,position,resume:state.paused===false&&state.ended===false,
+    ...(mapped?{coordinateSpace:'content'}:{})});
 }
 
 /**
@@ -174,18 +197,22 @@ function checkpointOf(state,sourceRevision,contentRevision){
  * playback command and excludes ad/countdown ownership via blocked().
  */
 export async function recoverVideoPlayback(player,{
-  checkpoint,playlist,timeoutMs,signal,blocked=()=>false,resume=()=>player.play()
+  checkpoint,playlist,timeoutMs,signal,blocked=()=>false,resume=()=>player.play(),coordinates
 }={}){
   if(!player||typeof player.reloadSource!=='function'||typeof blocked!=='function'||typeof resume!=='function')throw new TypeError('Expected a reload-capable player and recovery callbacks');
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>2147483647)throw new RangeError('Invalid recovery readiness timeout');
   if(!checkpoint||!Number.isSafeInteger(checkpoint.sourceRevision)||checkpoint.sourceRevision<0||
     !Number.isSafeInteger(checkpoint.contentRevision)||checkpoint.contentRevision<0||
-    typeof checkpoint.resume!=='boolean'||(checkpoint.position!==null&&(!Number.isFinite(checkpoint.position)||checkpoint.position<0)))throw new TypeError('Invalid playback checkpoint');
+    typeof checkpoint.resume!=='boolean'||(checkpoint.position!==null&&(!Number.isFinite(checkpoint.position)||checkpoint.position<0))||
+    checkpoint.coordinateSpace!==undefined&&checkpoint.coordinateSpace!=='content')throw new TypeError('Invalid playback checkpoint');
+  if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
+  const mapped=checkpoint.coordinateSpace==='content';
+  if(mapped!==(coordinates!==undefined)||mapped&&checkpoint.position===null)throw new TypeError('Checkpoint and recovery coordinate spaces must match');
   if(playlist&&(typeof playlist.reload!=='function'||typeof playlist.getState!=='function'))throw new TypeError('Expected a reload-capable playlist');
   const {sourceRevision,contentRevision,position,resume:shouldResume}=checkpoint;
   let restored=null,resumed=false;
   const result=status=>Object.freeze({status,restoredPosition:restored,resumed});
-  const current=revision=>!player.destroyed&&!signal?.aborted&&!blocked()&&!player.sourceLoading&&player.sourceRevision===revision&&player.contentRevision===contentRevision;
+  const current=revision=>!player.destroyed&&!signal?.aborted&&!blocked()&&!player.sourceLoading&&!player.destroyed&&!signal?.aborted&&player.sourceRevision===revision&&player.contentRevision===contentRevision;
   if(!current(sourceRevision))return result('cancelled');
   if(recoveringPlayers.has(player))throw new Error('Playback recovery is already in progress');
   recoveringPlayers.add(player);
@@ -195,7 +222,7 @@ export async function recoverVideoPlayback(player,{
       const selection=playlist.getState();
       if(!selection.current||selection.pendingIndex!==null||selection.currentSourceRevision!==sourceRevision)return result('cancelled');
       let accepted;
-      try{accepted=await playlist.reload({expectedRevision:selection.revision,play:false})}
+      try{accepted=await playlist.reload({expectedRevision:selection.revision,expectedSourceRevision:sourceRevision,play:false})}
       catch(error){if(error instanceof PlaylistReloadConflictError)return result('cancelled');throw error}
       expected=sourceRevision+1;
       const fresh=playlist.getState();
@@ -208,10 +235,25 @@ export async function recoverVideoPlayback(player,{
     if(!current(expected))return result('cancelled');
     const seek=position!==null&&position>0;
     try{
-      await waitForVideoReady(player,{timeoutMs,signal,...(seek?{position}:{})});
+      await waitForVideoReady(player,{timeoutMs,signal,coordinates,...(seek?{position}:{})});
     }catch(error){if(!current(expected))return result('cancelled');throw error}
     if(!current(expected))return result('cancelled');
-    if(seek){
+    if(seek&&mapped){
+      const mapping=resolveContentCoordinates(player,coordinates);
+      const valid=()=>current(expected)&&resolveContentCoordinates(player,coordinates)===mapping&&current(expected);
+      if(mapping===null||!valid()){
+        if(!current(expected))return result('cancelled');
+        throw new Error('Recovered content coordinates are unavailable');
+      }
+      const target=await planContentSeek(player,mapping,position,valid,
+        state=>state.live===false&&state.loading!==true&&state.seeking!==true&&state.ended!==true&&
+          Number.isFinite(state.duration)&&position<state.duration,false,true);
+      if(target===null){
+        if(!current(expected))return result('cancelled');
+        throw new RangeError('Recovered content position is no longer seekable');
+      }
+      restored=position;
+    }else if(seek){
       // A newer range observation may invalidate readiness before admission.
       const timeline=await player.getTimeline();
       if(!current(expected))return result('cancelled');
@@ -237,16 +279,17 @@ export async function recoverVideoPlayback(player,{
  * the maximum number of recovery admissions per logical content generation.
  */
 export function createPlaybackRecovery(player,{
-  playlist,timeoutMs,maxRecoveries,shouldRecover,blocked=()=>false,
+  playlist,timeoutMs,maxRecoveries,shouldRecover,blocked=()=>false,coordinates,
   resume=()=>player.play(),onError=error=>console.error(error),onResult=()=>{}
 }={}){
   if(!player?.capabilities?.errors||typeof player.reloadSource!=='function')throw new TypeError('Automatic recovery requires a reload-capable player with playback errors');
   if(!Number.isSafeInteger(maxRecoveries)||maxRecoveries<1)throw new RangeError('maxRecoveries must be a positive safe integer');
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>2147483647)throw new RangeError('Invalid recovery readiness timeout');
   if([shouldRecover,blocked,resume,onError,onResult].some(fn=>typeof fn!=='function'))throw new TypeError('Expected recovery callbacks');
+  if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   if(playlist&&(typeof playlist.reload!=='function'||typeof playlist.getState!=='function'))throw new TypeError('Expected a reload-capable playlist');
   let active=false,disposed=false,sourceRevision=player.sourceRevision,contentRevision=player.contentRevision;
-  let attempts=0,job=null,checkpoint=null,readToken=null,dirty=false,lastOutcome=null,classifying=false,publication=0;
+  let attempts=0,job=null,checkpoint=null,checkpointMapping,readToken=null,dirty=false,lastOutcome=null,classifying=false,publication=0;
   const listeners=new Set();
   function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Host observers do not own recovery. */}}
   function call(fn,value){try{Promise.resolve(fn(value)).catch(report)}catch(error){report(error)}}
@@ -263,7 +306,7 @@ export function createPlaybackRecovery(player,{
     if(sourceRevision===player.sourceRevision&&contentRevision===player.contentRevision)return;
     const changedContent=contentRevision!==player.contentRevision;
     sourceRevision=player.sourceRevision;contentRevision=player.contentRevision;
-    checkpoint=null;readToken=null;dirty=false;
+    checkpoint=null;checkpointMapping=undefined;readToken=null;dirty=false;
     if(changedContent){attempts=0;lastOutcome=null}
     if(job&&(changedContent||sourceRevision>job.checkpoint.sourceRevision+1))job.controller.abort();
     notify();
@@ -273,19 +316,33 @@ export function createPlaybackRecovery(player,{
     sync();
     if(job||player.sourceLoading)return;
     dirty=true;
-    if(readToken)return;
-    const token={revision:sourceRevision};readToken=token;dirty=false;
+    let mapping;
+    try{
+      mapping=resolveContentCoordinates(player,coordinates);
+      if(coordinates!==undefined){
+        if(checkpointMapping!==mapping){checkpoint=null;checkpointMapping=mapping}
+        if(readToken&&readToken.mapping!==mapping)readToken=null;
+        if(mapping===null||blocked()){checkpoint=null;readToken=null;dirty=false;return}
+      }
+    }catch(error){checkpoint=null;readToken=null;report(error);return}
+    if(readToken||!active||job||player.sourceLoading||player.sourceRevision!==sourceRevision)return;
+    const token={revision:sourceRevision,mapping};readToken=token;dirty=false;
     const valid=()=>active&&readToken===token&&!job&&!player.sourceLoading&&player.sourceRevision===token.revision;
     void (async()=>{
       try{
         if(blocked())return;
-        const state=await player.getState();
+        const raw=await player.getState();
         if(!valid()||blocked())return;
-        if(state.ended===true||state.seeking===true){checkpoint=null;return}
-        // Retain the last usable snapshot during buffering/unknown metadata.
+        if(resolveContentCoordinates(player,coordinates)!==mapping){checkpoint=null;return}
+        const state=projectContentState(raw,mapping);
+        if(!valid()||resolveContentCoordinates(player,coordinates)!==mapping||!valid())return;
+        if(!state||state.ended===true||state.seeking===true){checkpoint=null;return}
+        // Retain the last usable raw snapshot during buffering/unknown metadata.
+        // Mapped observations must never silently revert to raw media time.
         if(state.loading===true||state.ended!==false||state.paused===null)return;
-        const candidate=checkpointOf(state,token.revision,contentRevision);
-        if(candidate.position!==null||state.live===true)checkpoint=candidate;
+        const candidate=checkpointOf(state,token.revision,contentRevision,mapping!==undefined);
+        if(candidate&&(candidate.position!==null||state.live===true)){checkpoint=candidate;checkpointMapping=mapping}
+        else if(mapping!==undefined)checkpoint=null;
       }catch(error){if(valid())report(error)}
       finally{if(readToken===token){readToken=null;if(dirty&&!job&&active)observe()}}
     })();
@@ -299,11 +356,13 @@ export function createPlaybackRecovery(player,{
     let permitted;
     classifying=true;
     try{
-      if(blocked())return;
+      if(blocked()||coordinates!==undefined&&resolveContentCoordinates(player,coordinates)!==checkpointMapping)return;
       // The classifier is synchronous and must explicitly authorize the error.
       permitted=shouldRecover(error,saved);
       if(typeof permitted!=='boolean')throw new TypeError('Recovery classifier must return a boolean');
-      if(!permitted||!active||player.sourceRevision!==saved.sourceRevision||job||blocked())return;
+      if(!permitted||!active||player.sourceRevision!==saved.sourceRevision||job||blocked()||
+        coordinates!==undefined&&resolveContentCoordinates(player,coordinates)!==checkpointMapping||
+        !active||player.sourceRevision!==saved.sourceRevision)return;
     }catch(error){report(error);return}
     finally{classifying=false}
     const controller=new AbortController(),operation={checkpoint:saved,controller};
@@ -312,7 +371,7 @@ export function createPlaybackRecovery(player,{
     void (async()=>{
       try{
         const result=await recoverVideoPlayback(player,{
-          checkpoint:saved,playlist,timeoutMs,signal:controller.signal,blocked,resume
+          checkpoint:saved,playlist,timeoutMs,signal:controller.signal,blocked,resume,coordinates
         });
         if(active&&job===operation&&player.contentRevision===saved.contentRevision){
           lastOutcome=result.status;call(onResult,result);

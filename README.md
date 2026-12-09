@@ -181,6 +181,8 @@ if (checkpoint) {
 
 `reloadSource()` reopens a previously accepted logical source; `playlist.reload()` retains the current item and updates its source binding. The technical media revision advances while the logical content revision and consumed ad breaks remain unchanged. Recovery restores a known positive position only within the new seekable VOD range, resumes only previously playing content, and discards stale work after a source change. Use a recovering opener for bounded retry/fallback during the reload. For opt-in automatic error recovery, install the separate controller below.
 
+For stitched VOD, capture with `capturePlaybackCheckpoint(player, {coordinates})` and pass the same resolver to `recoverVideoPlayback` or `createPlaybackRecovery`. Content checkpoints are tagged and cannot be restored as raw media positions. The resolver must provide the replacement session's own mapping after reload; missing metadata or unavailable seek destinations never trigger a raw seek or a restart from zero. Recovery waits for confirmed content, and may time out if the new session requires playback of an initial ad before mapping is available. The host owns that advertising/recovery decision.
+
 ### Automatic runtime recovery
 
 ```js
