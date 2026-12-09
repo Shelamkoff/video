@@ -29,7 +29,7 @@ export function createVideoQoE(player,{
   if(!Number.isFinite(maxGapMs)||maxGapMs<=0)throw new RangeError('QoE maximum gap must be positive and finite');
   if(!Number.isFinite(diagnosticIntervalMs)||diagnosticIntervalMs<0)throw new RangeError('QoE diagnostic interval must be nonnegative and finite');
   if([now,blocked,onSnapshot,onError].some(fn=>typeof fn!=='function'))throw new TypeError('Expected QoE callbacks');
-  let metrics=initial(player),active=false,disposed=false,gate=null,epoch=0;
+  let metrics=initial(player),active=false,disposed=false,gate=null,epoch=0,marking=false;
   let previous=null,progressed=false,startup=null,stateRead=null,stateDirty=false;
   let diagnosticRead=null,lastDiagnosticRequest=null,diagnosticBaseline=null;
   function clock(){
@@ -65,8 +65,9 @@ export function createVideoQoE(player,{
     if(gate)metrics.phase='blocked';
     if(changed)publish();
   }
-  const current=token=>active&&!player.destroyed&&token.epoch===epoch&&
-    token.sourceRevision===player.sourceRevision&&token.contentRevision===player.contentRevision&&!blocked();
+  const alive=token=>active&&!player.destroyed&&token.epoch===epoch&&
+    token.sourceRevision===player.sourceRevision&&token.contentRevision===player.contentRevision;
+  const current=token=>alive(token)&&!blocked()&&alive(token);
   function ticket(){return {epoch,sourceRevision:metrics.sourceRevision,contentRevision:metrics.contentRevision}}
   function usableGap(start,end){return end>=start&&end-start<=maxGapMs}
   function observeState(state,time){
@@ -129,7 +130,9 @@ export function createVideoQoE(player,{
       try{
         const value=await player.getPlaybackDiagnostics();
         if(diagnosticRead!==token||!current(token)||player.sourceLoading)return;
-        observeDiagnostics(value,clock());publish();
+        const observedAt=clock();
+        if(diagnosticRead!==token||!current(token)||player.sourceLoading)return;
+        observeDiagnostics(value,observedAt);publish();
       }catch(error){if(diagnosticRead===token&&active&&token.epoch===epoch){diagnosticBaseline=null;metrics.diagnostics=null;report(error)}}
       finally{if(diagnosticRead===token)diagnosticRead=null}
     })();
@@ -146,6 +149,7 @@ export function createVideoQoE(player,{
         const state=await player.getState();
         if(stateRead!==token||!current(token))return;
         const time=clock();
+        if(stateRead!==token||!current(token))return;
         observeState(state,time);publish();
         if(stateRead===token&&current(token)&&!player.sourceLoading&&
           metrics.phase!=='loading'&&metrics.phase!=='seeking'&&metrics.phase!=='unknown')refreshDiagnostics(time);
@@ -176,11 +180,17 @@ export function createVideoQoE(player,{
   return Object.freeze({
     plugin,getMetrics:snapshot,refresh,
     markPlayRequested(){
-      if(!active)return false;
-      sync();
-      if(!active||gate||player.sourceLoading||progressed||startup||metrics.startupSeconds!==null)return false;
-      startup={time:clock(),position:metrics.lastPosition};
-      return true;
+      if(!active||marking)return false;
+      // Reserve marker admission before either host callback can reenter.
+      marking=true;
+      try{
+        sync();
+        if(!active||gate||player.sourceLoading||progressed||startup||metrics.startupSeconds!==null)return false;
+        const token=ticket(),time=clock();
+        if(!current(token)||player.sourceLoading||progressed||startup||metrics.startupSeconds!==null)return false;
+        startup={time,position:metrics.lastPosition};
+        return true;
+      }finally{marking=false}
     },
     cancelPlayRequest(){if(!startup)return false;startup=null;return true}
   });

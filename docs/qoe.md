@@ -17,3 +17,5 @@ The series demonstration exposes an optional local diagnostic panel, excluding a
 Verification: unit tests for startup, bounded timing, phase/gate separation, reload/content identity, frame deltas, throttling, unknown observations, stale work and cleanup; native and streaming browser fixtures verify actual media telemetry.
 
 References: [HTMLVideoElement.getVideoPlaybackQuality](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/getVideoPlaybackQuality), [HLS.js Hls API](https://hlsjs.video-dev.org/api-docs/hls.js.hls), [Shaka Stats](https://shaka-project.github.io/shaka-player/docs/api/shaka.extern.html#.Stats).
+
+State and diagnostic observations are validated again after reading the host clock. A synchronous source change, gate transition or removal during that callback cannot publish obsolete measurements. Startup marker admission also reserves its operation before host callbacks and refuses a marker invalidated before it is committed.

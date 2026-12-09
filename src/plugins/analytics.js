@@ -83,7 +83,10 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
         const current=()=>active&&readToken===token&&revision===player.sourceRevision;
         try{
           const state=await player.getState();
-          if(current())observe(state,now());
+          if(!current())return;
+          const time=now();
+          // Host clocks can synchronously switch sources or remove the plugin.
+          if(current())observe(state,time);
         }catch(error){if(current())report(error)}
         finally{
           if(readToken===token){

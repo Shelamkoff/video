@@ -189,6 +189,11 @@ const mutants=[
     "const handler=()=>listener();",
     "test/media-events.test.js"
   ],
+  ["analytics checks source ownership after clock","src/plugins/analytics.js","if(current())observe(state,time);","observe(state,time);","test/analytics.test.js"],
+  ["QoE rechecks state observation after clock","src/plugins/qoe.js","        const time=clock();\n        if(stateRead!==token||!current(token))return;","        const time=clock();","test/qoe.test.js"],
+  ["QoE rechecks diagnostic observation after clock","src/plugins/qoe.js","        const observedAt=clock();\n        if(diagnosticRead!==token||!current(token)||player.sourceLoading)return;","        const observedAt=clock();","test/qoe.test.js"],
+  ["QoE rechecks startup marker after clock","src/plugins/qoe.js","        if(!current(token)||player.sourceLoading||progressed||startup||metrics.startupSeconds!==null)return false;","        if(false)return false;","test/qoe.test.js"],
+  ["QoE reserves startup marker before callbacks","src/plugins/qoe.js","if(!active||marking)return false;","if(!active)return false;","test/qoe.test.js"],
   [
     "analytics long-gap exclusion",
     "src/plugins/analytics.js",

@@ -214,3 +214,113 @@ test('paired frame counters decreasing at different rates must not produce negat
   assert.equal(f.qoe.getMetrics().observedDroppedFrames,9);
   f.player.destroy();
 });
+
+test('QoE discards a state sample when its clock changes the source, gate or lifetime',async()=>{
+  for(const action of ['source','block','remove']){
+    let armed=false,triggered=false,off,replacement;
+    const f=fixture({now(){
+      if(armed&&!triggered){
+        triggered=true;
+        if(action==='source')replacement=f.player.loadSource(source('next'));
+        else if(action==='block')f.block(true);
+        else off();
+      }
+      return 100;
+    }},false);
+    off=f.player.use(f.qoe.plugin);await flush();
+    const published=f.snapshots.length,before=f.qoe.getMetrics();
+    armed=true;f.update(100,{currentTime:42,paused:false});await flush();
+    assert.equal(triggered,true);
+    if(action==='source'){
+      await replacement;await flush();
+      assert.equal(f.qoe.getMetrics().sourceRevision,1);
+      assert.equal(f.qoe.getMetrics().lastPosition,0);
+    }else if(action==='block'){
+      assert.equal(f.qoe.getMetrics().phase,'blocked');
+      assert.equal(f.qoe.getMetrics().samples,before.samples);
+      assert.equal(f.qoe.getMetrics().lastPosition,null);
+    }else{
+      assert.equal(f.qoe.getMetrics().samples,before.samples);
+      assert.equal(f.snapshots.length,published);
+      assert.equal(f.listeners.size,0);assert.equal(f.errors.size,0);
+    }
+    assert.ok(f.snapshots.slice(published).every(value=>value.lastPosition!==42));
+    f.player.destroy();
+  }
+});
+
+test('QoE discards diagnostic results if the clock switches the ownership epoch',async()=>{
+  for(const action of ['source','block','remove']){
+    let armed=false,triggered=false,off,replacement;
+    const f=fixture({now(){
+      if(armed&&!triggered){
+        triggered=true;
+        if(action==='source'){
+          f.diagReader(null);
+          replacement=f.player.loadSource(source('next'));
+        }else if(action==='block')f.block(true);
+        else off();
+      }
+      return 100;
+    }});
+    off=f.player.use(f.qoe.plugin);await flush();
+    const hold=deferred();
+    f.diagReader(()=>hold.promise);await flush();
+    const published=f.snapshots.length;
+    armed=true;
+    hold.resolve({width:9999,height:4000,renditionId:'obsolete',totalVideoFrames:500,droppedVideoFrames:20});
+    await flush();assert.equal(triggered,true);
+    if(action==='source'){
+      await replacement;await flush();
+      assert.equal(f.qoe.getMetrics().sourceRevision,1);
+      assert.equal(f.qoe.getMetrics().diagnostics?.width,640);
+    }else assert.equal(f.qoe.getMetrics().diagnostics,null);
+    assert.ok(f.snapshots.slice(published).every(value=>value.diagnostics?.width!==9999));
+    assert.equal(f.qoe.getMetrics().renditionSwitches,0);
+    f.player.destroy();
+  }
+});
+
+test('QoE startup marker cannot be admitted after clock-triggered invalidation',async()=>{
+  for(const action of ['source','block','remove']){
+    let armed=false,triggered=false,off,replacement;
+    const f=fixture({now(){
+      if(armed&&!triggered){
+        triggered=true;
+        if(action==='source')replacement=f.player.loadSource(source('next'));
+        else if(action==='block')f.block(true);
+        else off();
+      }
+      return 100;
+    }},false);
+    off=f.player.use(f.qoe.plugin);await flush();
+    armed=true;
+    assert.equal(f.qoe.markPlayRequested(),false);
+    assert.equal(triggered,true);
+    assert.equal(f.qoe.cancelPlayRequest(),false);
+    if(replacement)await replacement;
+    await flush();
+    if(action==='block')f.block(false);
+    if(action!=='remove'){
+      await flush();
+      assert.equal(f.qoe.markPlayRequested(),true);
+      assert.equal(f.qoe.cancelPlayRequest(),true);
+    }
+    f.player.destroy();
+  }
+});
+
+test('QoE reserves a startup marker before invoking its host clock',async()=>{
+  let armed=false,entered=false,nested;
+  const f=fixture({now(){
+    if(armed&&!entered){entered=true;nested=f.qoe.markPlayRequested()}
+    return 0;
+  }},false);
+  f.player.use(f.qoe.plugin);await flush();
+  armed=true;
+  assert.equal(f.qoe.markPlayRequested(),true);
+  assert.equal(nested,false);
+  assert.equal(f.qoe.markPlayRequested(),false);
+  assert.equal(f.qoe.cancelPlayRequest(),true);
+  f.player.destroy();
+});

@@ -184,3 +184,34 @@ test('analytics default clock and observers allow standalone operation',async()=
   assert.equal(analytics.getMetrics().phase,'playing');
   player.destroy();
 });
+
+test('analytics does not commit a clock sample after synchronous source replacement or removal',async()=>{
+  for(const action of ['source','remove']){
+    const f=fixture(),snapshots=[];
+    let triggered=false,armed=false,replacement,off;
+    const analytics=createVideoAnalytics(f.player,{now(){
+      if(armed&&!triggered){
+        triggered=true;
+        if(action==='source')replacement=f.player.loadSource({kind:'custom',src:'next'});
+        else off();
+      }
+      return 100;
+    },onSnapshot:value=>snapshots.push(value)});
+    off=f.player.use(analytics.plugin);await flush();
+    const before=analytics.getMetrics(),published=snapshots.length;
+    armed=true;f.update(100,{currentTime:42,paused:false});await flush();
+    assert.equal(triggered,true);
+    if(action==='source'){
+      await replacement;await flush();
+      assert.equal(analytics.getMetrics().sourceRevision,1);
+      assert.equal(analytics.getMetrics().lastPosition,0);
+      assert.equal(analytics.getMetrics().playingTransitions,0);
+      assert.ok(snapshots.slice(published).every(value=>value.lastPosition!==42));
+    }else{
+      assert.deepEqual(analytics.getMetrics(),before);
+      assert.equal(snapshots.length,published);
+      assert.equal(f.listeners.size,0);assert.equal(f.errors.size,0);
+    }
+    f.player.destroy();
+  }
+});
