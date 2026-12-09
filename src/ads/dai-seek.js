@@ -2,8 +2,10 @@ function time(value){
   return Number.isFinite(value)&&value>=0;
 }
 function cue(value){
-  if(!value||!time(value.start)||!time(value.end)||value.end<=value.start||typeof value.played!=='boolean')throw new TypeError('Invalid DAI cue point');
-  return Object.freeze({start:value.start,end:value.end,played:value.played});
+  if(!value)throw new TypeError('Invalid DAI cue point');
+  const {start,end,played}=value;
+  if(!time(start)||!time(end)||end<=start||typeof played!=='boolean')throw new TypeError('Invalid DAI cue point');
+  return Object.freeze({start,end,played});
 }
 function same(a,b){return !!a&&!!b&&a.start===b.start&&a.end===b.end}
 

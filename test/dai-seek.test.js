@@ -199,3 +199,36 @@ test('cancellation during the final SDK query cannot resurrect a deferred contin
   p.advance();assert.deepEqual(f.calls,[20]);
   p.dispose();
 });
+
+
+function changingCuePoint(){
+  const reads={start:0,end:0,played:0};
+  return {reads,value:{
+    get start(){return ++reads.start===1?20:NaN},
+    get end(){return ++reads.end===1?25:Infinity},
+    get played(){return ++reads.played===1?false:true}
+  }};
+}
+
+test('DAI announces exactly the cue snapshot that passed validation',()=>{
+  const f=fixture(),p=f.policy,point=changingCuePoint();
+  p.updateCuePoints([point.value]);
+  assert.equal(p.getState().ready,true);
+  assert.deepEqual(p.getState().cuePoints,[{start:20,end:25,played:false}]);
+  assert.deepEqual(point.reads,{start:1,end:1,played:1});
+  assert.deepEqual(f.errors,[]);
+  p.dispose();
+});
+
+test('DAI planning uses the validated geometry and played flag from each SDK cue query',()=>{
+  const f=fixture(),p=f.policy,observations=[];
+  f.replace([{start:20,end:25,played:false}]);
+  f.query(()=>{const point=changingCuePoint();observations.push(point);return point.value});
+  p.request(40);
+  assert.deepEqual(f.calls,[20]);
+  assert.equal(p.getState().pending,true);
+  assert.deepEqual(p.getState().break,{start:20,end:25,played:false});
+  assert.ok(observations.length>0);
+  for(const point of observations)assert.deepEqual(point.reads,{start:1,end:1,played:1});
+  p.dispose();
+});

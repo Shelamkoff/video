@@ -1243,6 +1243,7 @@ const mutants=[
     "",
     "test/dai.test.js"
   ],
+  ["DAI validates the actual immutable cue snapshot","src/ads/dai-seek.js","  if(!value)throw new TypeError('Invalid DAI cue point');\n  const {start,end,played}=value;\n  if(!time(start)||!time(end)||end<=start||typeof played!=='boolean')throw new TypeError('Invalid DAI cue point');\n  return Object.freeze({start,end,played});","  if(!value||!time(value.start)||!time(value.end)||value.end<=value.start||typeof value.played!=='boolean')throw new TypeError('Invalid DAI cue point');\n  return Object.freeze({start:value.start,end:value.end,played:value.played});","test/dai-seek.test.js"],
   ["DAI reserves seek planning before SDK callbacks","src/ads/dai-seek.js","if(writing||planning||pending)throw new DaiSeekUnavailableError('A DAI seek is already pending');","if(writing||pending)throw new DaiSeekUnavailableError('A DAI seek is already pending');","test/dai-seek.test.js"],
   ["DAI commits only against the planned cue list","src/ads/dai-seek.js","if(isAd()||isSeeking()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||closed||pending!==expected)","test/dai-seek.test.js"],
   ["DAI continuation cannot restore a cancelled operation","src/ads/dai-seek.js","if(isAd()||isSeeking()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||closed||points!==announced)","test/dai-seek.test.js"],
