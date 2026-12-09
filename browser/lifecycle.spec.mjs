@@ -60,6 +60,17 @@ test('100 repeated native view mounts restore DOM, listeners and bounded retaine
 });
 
 
+// This is additional evidence, not a second attempt at any acceptance gate.
+// All values are primitive IDs; collecting the report holds no media objects.
+function survivalEvidence(samples,afterIdle){
+  const stages=[...samples,afterIdle].map(sample=>sample.retained.alive);
+  const remaining=stages.at(-1),firstIds=new Set(stages[0].map(entry=>entry.id));
+  const persistent=remaining.filter(entry=>firstIds.has(entry.id)&&
+    stages.every(stage=>stage.some(item=>item.id===entry.id)));
+  return {stages,persistent};
+}
+
+
 test('24 complete native sessions adopt prepared media and release views and installed plugins',async({page})=>{
   test.setTimeout(120000);
   await page.goto('/browser/streaming.html');
@@ -91,16 +102,21 @@ test('24 complete native sessions adopt prepared media and release views and ins
     });
     let completed=0,adoptions=0;
     const tracked=[];
-    function track(kind,value){tracked.push({kind,ref:new WeakRef(value)})}
+    function track(kind,value){
+      // Primitive diagnostic identities distinguish a persistent survivor
+      // from a succession of briefly retained, recently destroyed objects.
+      tracked.push({kind,cycle:completed,id:tracked.length,ref:new WeakRef(value)});
+    }
     function retained(){
-      const counts={},connected=[];
-      for(const {kind,ref} of tracked){
+      const counts={},connected=[],alive=[];
+      for(const {kind,cycle,id,ref} of tracked){
         const value=ref.deref();
         if(!value)continue;
         counts[kind]=(counts[kind]??0)+1;
+        alive.push({kind,cycle,id,ageCycles:completed-cycle});
         if(value instanceof Node&&value.isConnected)connected.push(kind);
       }
-      return {tracked:tracked.length,counts,connected};
+      return {tracked:tracked.length,counts,connected,alive};
     }
     function trackView(view,root){
       track('view',view);track('layer',root.querySelector('.vp-layer'));
@@ -215,6 +231,11 @@ test('24 complete native sessions adopt prepared media and release views and ins
       }catch(error){failures.push(error)}
     }
     console.log('complete native session lifecycle evidence',JSON.stringify({cycles:24,warmup:1,baseline,samples}));
+    await page.evaluate(()=>window.fullLifecycle.settle());
+    const afterIdle=await evidence();
+    console.log('complete native session survivor identities',JSON.stringify({
+      ...survivalEvidence(samples,afterIdle),afterIdle
+    }));
     expect(samples.at(-1).memory.nodes).toBeLessThanOrEqual(samples[0].memory.nodes+32);
     if(failures.length)throw new AggregateError(failures,'Native lifecycle retention bounds failed');
   }finally{await session.detach()}
@@ -250,16 +271,21 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
       }
     }
     const tracked=[];
-    function track(kind,value){tracked.push({kind,ref:new WeakRef(value)})}
+    function track(kind,value){
+      // Primitive diagnostic identities distinguish a persistent survivor
+      // from a succession of briefly retained, recently destroyed objects.
+      tracked.push({kind,cycle:completed,id:tracked.length,ref:new WeakRef(value)});
+    }
     function retained(){
-      const counts={},connected=[];
-      for(const {kind,ref} of tracked){
+      const counts={},connected=[],alive=[];
+      for(const {kind,cycle,id,ref} of tracked){
         const value=ref.deref();
         if(!value)continue;
         counts[kind]=(counts[kind]??0)+1;
+        alive.push({kind,cycle,id,ageCycles:completed-cycle});
         if(value.isConnected)connected.push(kind);
       }
-      return {tracked:tracked.length,counts,connected};
+      return {tracked:tracked.length,counts,connected,alive};
     }
     function surface(source,prepared){
       const root=document.createElement('div'),video=document.createElement('video');
@@ -320,7 +346,7 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
       require(host.children.length===0,'Native baseline left a surface');
       completed++;
     }
-    window.nativeLifecycleBaseline={host,retained,async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return completed}};
+    window.nativeLifecycleBaseline={host,retained,settle,async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return completed}};
   });
   const session=await page.context().newCDPSession(page);
   async function evidence(){
@@ -341,6 +367,11 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
       console.log('native-only lifecycle batch',JSON.stringify({batch:i+1,completed,sample}));
     }
     console.log('native-only lifecycle evidence',JSON.stringify({cycles:24,warmup:1,baseline,samples}));
+    await page.evaluate(()=>window.nativeLifecycleBaseline.settle());
+    const afterIdle=await evidence();
+    console.log('native-only survivor identities',JSON.stringify({
+      ...survivalEvidence(samples,afterIdle),afterIdle
+    }));
     for(const sample of samples){
       expect(sample.retained.connected).toEqual([]);
       expect(sample.documents).toBeLessThanOrEqual(baseline.documents+1);
