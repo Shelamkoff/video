@@ -99,3 +99,41 @@ test('native audio selection preserves the latest nested command',async()=>{
     assert.deepEqual((await p.getAudioTracks()).filter(t=>t.active).map(t=>t.id),[before[2].id]);
   }finally{p.destroy()}
 });
+
+
+function countedTrackList(){
+  const listeners=new Map();
+  return Object.assign([],{
+    addEventListener(name,fn){if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(fn)},
+    removeEventListener(name,fn){listeners.get(name)?.delete(fn)},
+    emit(name){for(const fn of [...(listeners.get(name)??[])])fn()},
+    count(){return [...listeners.values()].reduce((sum,set)=>sum+set.size,0)}
+  });
+}
+
+for(const action of ['replace','remove']){
+  test('native subscription releases its original track lists after '+action,()=>{
+    const audio=countedTrackList(),text=countedTrackList();
+    const nextAudio=countedTrackList(),nextText=countedTrackList();
+    const video={...media(),audioTracks:audio,textTracks:text};
+    const provider=createNativeProvider(video);
+    let notifications=0;
+    const unsubscribe=provider.subscribe(()=>notifications++);
+    try{
+      audio.emit('change');text.emit('change');
+      assert.equal(notifications,2);
+      assert.equal(audio.count(),3);
+      assert.equal(text.count(),3);
+      video.audioTracks=action==='replace'?nextAudio:null;
+      video.textTracks=action==='replace'?nextText:null;
+      unsubscribe();
+      unsubscribe();
+      assert.equal(audio.count(),0);
+      assert.equal(text.count(),0);
+      assert.equal(nextAudio.count(),0);
+      assert.equal(nextText.count(),0);
+      audio.emit('change');text.emit('change');video.emit('timeupdate');
+      assert.equal(notifications,2);
+    }finally{unsubscribe()}
+  });
+}

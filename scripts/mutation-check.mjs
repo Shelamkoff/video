@@ -221,6 +221,7 @@ const mutants=[
   ],
   ["native nested text selection supersedes remaining writes","src/native.js","        if(command!==selection)return;\n        track.mode=","        track.mode=","test/tracks.test.js"],
   ["native nested audio selection supersedes remaining writes","src/native.js","        if(command!==selection)return;\n        track.enabled=","        track.enabled=","test/audio-tracks.test.js"],
+  ["native cleanup retains the original track event targets","src/native.js","      const trackEvents=[\"change\",\"addtrack\",\"removetrack\"];\n      // Cleanup must use the same event targets as registration.\n      const textTracks=video.textTracks,audioTracks=video.audioTracks;\n      if(textTracks)events.push(...trackEvents);\n      if(audioTracks)events.push(...trackEvents.map(event=>\"audio:\"+event));\n      const target=event=>event===\"fullscreenchange\"?document:event.startsWith(\"audio:\")?audioTracks:trackEvents.includes(event)?textTracks:video;","      const trackEvents=[\"change\",\"addtrack\",\"removetrack\"];\n      if(video.textTracks)events.push(...trackEvents);\n      if(video.audioTracks)events.push(...trackEvents.map(event=>\"audio:\"+event));\n      const target=event=>event===\"fullscreenchange\"?document:event.startsWith(\"audio:\")?video.audioTracks:trackEvents.includes(event)?video.textTracks:video;","test/audio-tracks.test.js"],
   [
     "native fullscreen permission",
     "src/native.js",

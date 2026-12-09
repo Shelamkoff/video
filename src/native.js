@@ -131,9 +131,11 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
       const events=[...nativeEvents,"enterpictureinpicture","leavepictureinpicture"];
       if(document)events.push("fullscreenchange");
       const trackEvents=["change","addtrack","removetrack"];
-      if(video.textTracks)events.push(...trackEvents);
-      if(video.audioTracks)events.push(...trackEvents.map(event=>"audio:"+event));
-      const target=event=>event==="fullscreenchange"?document:event.startsWith("audio:")?video.audioTracks:trackEvents.includes(event)?video.textTracks:video;
+      // Cleanup must use the same event targets as registration.
+      const textTracks=video.textTracks,audioTracks=video.audioTracks;
+      if(textTracks)events.push(...trackEvents);
+      if(audioTracks)events.push(...trackEvents.map(event=>"audio:"+event));
+      const target=event=>event==="fullscreenchange"?document:event.startsWith("audio:")?audioTracks:trackEvents.includes(event)?textTracks:video;
       const eventName=event=>event.startsWith("audio:")?event.slice(6):event;
       return subscribeEvents(events,(event,fn)=>target(event).addEventListener(eventName(event),fn),(event,fn)=>target(event).removeEventListener(eventName(event),fn),listener);
     },
