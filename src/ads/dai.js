@@ -1,6 +1,8 @@
 import {createHlsProvider} from '../hls.js';
 import {requireMediaUrl} from '../source.js';
 import {VideoSessionCleanupError} from '../session.js';
+import {createDaiSeekPolicy,DaiSeekUnavailableError} from './dai-seek.js';
+export {DaiSeekUnavailableError} from './dai-seek.js';
 
 const reservedUi=new WeakSet();
 const names=['LOADED','ERROR','AD_BREAK_STARTED','AD_BREAK_ENDED','AD_PERIOD_STARTED','AD_PERIOD_ENDED','AD_PROGRESS','SKIPPABLE_STATE_CHANGED'];
@@ -18,12 +20,14 @@ export class ImaDaiStreamError extends Error {
 
 /** Full-service DAI, with owned HLS.js and StreamManager instances. */
 export function createImaDaiHlsSourceFactory(api,Hls,{
-  createRequest,adUiElement,hlsConfig,timeoutMs=20000,
+  createRequest,adUiElement,hlsConfig,timeoutMs=20000,enableVodSeeking=false,
   onState=()=>{},onError=error=>console.error(error),onSession=()=>{}
 }={}){
   if(typeof api?.StreamManager!=='function'||typeof Hls!=='function'||typeof Hls.isSupported!=='function')throw new TypeError('Expected DAI and HLS.js constructors');
-  const types=Object.fromEntries(names.map(name=>[name,api.StreamEvent?.Type?.[name]]));
-  if(Object.values(types).some(value=>typeof value!=='string'||!value.trim())||new Set(Object.values(types)).size!==names.length)throw new TypeError('Expected distinct DAI event constants');
+  if(typeof enableVodSeeking!=='boolean')throw new TypeError('enableVodSeeking must be boolean');
+  const subscribedNames=enableVodSeeking?[...names,'CUEPOINTS_CHANGED']:names;
+  const types=Object.fromEntries(subscribedNames.map(name=>[name,api.StreamEvent?.Type?.[name]]));
+  if(Object.values(types).some(value=>typeof value!=='string'||!value.trim())||new Set(Object.values(types)).size!==subscribedNames.length)throw new TypeError('Expected distinct DAI event constants');
   if(!adUiElement||typeof adUiElement!=='object'||[createRequest,onState,onError,onSession].some(fn=>typeof fn!=='function'))throw new TypeError('Expected DAI request, SDK UI and observer callbacks');
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>2147483647)throw new RangeError('Invalid DAI opening timeout');
   let occupied=false;
@@ -39,12 +43,12 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
     const removers=[],errorListeners=new Set(),stateListeners=new Set();
     let manager,engine,closed=false,settled=false,opened=false,failed=false,issued=false,requested=false;
     let adBreak=false,adPeriod=false,streamId=null,progress=null,skippable=false;
-    let phase='requesting',timer=null,resolveOpening,rejectOpening;
+    let phase='requesting',timer=null,resolveOpening,rejectOpening,seekPolicy=null;
     const saved={controls:video.controls,autoplay:video.autoplay,playbackRate:video.playbackRate};
     let controlsOwned=false;
     function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Observer isolation. */}}
     function call(fn,...args){try{Promise.resolve(fn(...args)).catch(report)}catch(error){report(error)}}
-    const snapshot=()=>Object.freeze({phase,streamId,inAd:adBreak||adPeriod,progress,skippable});
+    const snapshot=()=>Object.freeze({phase,streamId,inAd:adBreak||adPeriod,progress,skippable,seek:seekPolicy?.getState()??null});
     function publish(){
       call(onState,snapshot(),source);
       if(!closed)for(const listener of [...stateListeners])if(stateListeners.has(listener))call(listener);
@@ -58,7 +62,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
     function cancelOpening(){failed=true;finishOpening(aborted(signal))}
     function fail(error){
       if(closed||failed)return;
-      failed=true;phase='failed';progress=null;skippable=false;
+      failed=true;phase='failed';progress=null;skippable=false;seekPolicy?.dispose();
       if(!opened){finishOpening(error);return}
       try{video.pause()}catch(pauseError){report(pauseError)}
       publish();
@@ -92,11 +96,14 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
         }
         skippable=typeof manager.getAdSkippableState==='function'&&manager.getAdSkippableState()===true;
       }
+      if(name==='AD_BREAK_STARTED')seekPolicy?.breakStarted();
+      if(name==='AD_BREAK_ENDED')seekPolicy?.breakEnded();
       publish();
+      seekPolicy?.advance();
     }
     function dispose(){
       if(closed)return;
-      closed=true;phase='disposed';progress=null;skippable=false;adBreak=false;adPeriod=false;
+      closed=true;phase='disposed';progress=null;skippable=false;adBreak=false;adPeriod=false;seekPolicy?.dispose();
       finishOpening(new ImaDaiStreamError('DAI session disposed'));
       const failures=[],cleanup=fn=>{try{fn()}catch(error){failures.push(error)}};
       for(const remove of removers.splice(0).reverse())cleanup(remove);
@@ -122,18 +129,41 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       controlsOwned=true;video.controls=false;video.autoplay=false;video.playbackRate=1;
       manager=new api.StreamManager(video,adUiElement);
       engine=new Hls(hlsConfig);
+      if(enableVodSeeking){
+        if(typeof manager.previousCuePointForStreamTime!=='function'||typeof manager.streamTimeForContentTime!=='function')throw new TypeError('DAI SDK does not expose VOD seeking methods');
+        seekPolicy=createDaiSeekPolicy({
+          getDuration:()=>video.duration,getPosition:()=>video.currentTime,
+          isVod:()=>engine.latestLevelDetails?.live===false,
+          isSeeking:()=>video.seeking===true,isAd:()=>adBreak||adPeriod,
+          isUsable:()=>opened&&!closed&&!failed&&video.readyState>=1,
+          isSeekable:time=>{
+            const ranges=video.seekable;
+            for(let i=0;i<ranges.length;i++)if(time>=ranges.start(i)&&time<=ranges.end(i))return true;
+            return false;
+          },
+          previousCuePoint:time=>manager.previousCuePointForStreamTime(time),
+          seek:time=>{video.currentTime=time},
+          onChange:publish,onError:report
+        });
+        // These observations also handle SDK flag updates arriving after
+        // AD_BREAK_ENDED, without a timer or fabricated completion.
+        for(const name of ['timeupdate','seeked','durationchange','loadedmetadata','ended']){
+          listen(video,name,()=>{if(!closed&&!failed){seekPolicy.advance();publish()}});
+        }
+      }
       const opening=new Promise((resolve,reject)=>{resolveOpening=resolve;rejectOpening=reject});
       opening.catch(()=>{});
       timer=setTimeout(()=>fail(new ImaDaiStreamError('DAI opening timed out')),timeoutMs);
       signal?.addEventListener('abort',cancelOpening,{once:true});
       if(signal?.aborted)cancelOpening();
-      for(const name of names)listen(manager,types[name],guard(event=>{
+      for(const name of subscribedNames)listen(manager,types[name],guard(event=>{
         if(name==='LOADED'){
           if(requested||settled)return;
           const data=event.getStreamData(),url=streamUrl(data);
           streamId=typeof data.streamId==='string'&&data.streamId?data.streamId:null;
           requested=true;engine.loadSource(url);
         }else if(name==='ERROR')fail(new ImaDaiStreamError(event.getStreamData()?.errorMessage||'DAI stream request failed'));
+        else if(name==='CUEPOINTS_CHANGED'){seekPolicy.updateCuePoints(event.getStreamData()?.cuepoints);seekPolicy.advance()}
         else if(requested)updateAd(name,event);
       }));
       listen(engine,'hlsFragParsingMetadata',guard((_event,data)=>{
@@ -160,6 +190,7 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       function requireContent(){requireUsable();if(adBreak||adPeriod)throw new ImaDaiStreamError('DAI ad period owns playback settings')}
       const provider={
         ...controls,
+        ...(seekPolicy?{seek:time=>seekPolicy.request(time)}:{}),
         play(){requireUsable();return controls.play()},
         subscribe(listener){
           const remove=controls.subscribe(listener);stateListeners.add(listener);
@@ -176,6 +207,13 @@ export function createImaDaiHlsSourceFactory(api,Hls,{
       }
       const handle=Object.freeze({
         getState:snapshot,
+        cancelPendingSeek(){return seekPolicy?.cancel()??false},
+        toStreamTime(time){
+          requireUsable();
+          if(!Number.isFinite(time)||time<0)throw new RangeError('Invalid DAI content time');
+          if(!seekPolicy||!seekPolicy.getState().ready)throw new DaiSeekUnavailableError('DAI VOD cue points are not ready');
+          return finite(manager.streamTimeForContentTime(time));
+        },
         toContentTime(time){
           requireUsable();
           if(!Number.isFinite(time)||time<0)throw new RangeError('Invalid DAI stream time');
