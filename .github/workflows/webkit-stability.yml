@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/webkit-stability.yml'
       - 'src/chapters.js'
+      - 'src/view.js'
+      - 'src/native.js'
+      - 'src/media-events.js'
       - 'browser/player.spec.mjs'
       - 'browser/native-chapter-baseline.*'
       - 'playwright.config.mjs'
