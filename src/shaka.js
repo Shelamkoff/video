@@ -9,6 +9,7 @@ export function createShakaProvider(video, engine, options) {
   const { loadSource: _nativeLoad, ...native } = createNativeProvider(video, options);
   let generation = 0;
   let nextId = 0;
+  let textCommand = 0;
   const ids = new Map();
   function idFor(kind, id) {
     const key = JSON.stringify([kind, id]);
@@ -86,6 +87,7 @@ export function createShakaProvider(video, engine, options) {
     async loadSource(source) {
       const url = requireMediaUrl(requireSourceKind(source, 'shaka'), false);
       generation++;
+      textCommand++;
       ids.clear();
       await engine.load(url);
     },
@@ -135,14 +137,16 @@ export function createShakaProvider(video, engine, options) {
     },
     setTextTrack(id) {
       if (id === null) {
+        textCommand++;
         if (typeof engine.setTextTrackVisibility === 'function') engine.setTextTrackVisibility(false);
         else engine.selectTextTrack(null);
         return;
       }
       const track = textTracks().find(track => idFor('text', track.id) === id);
       if (!track) throw new RangeError('Unknown Shaka text track');
+      const command = ++textCommand;
       engine.selectTextTrack(track);
-      if (typeof engine.setTextTrackVisibility === 'function') engine.setTextTrackVisibility(true);
+      if (command === textCommand && typeof engine.setTextTrackVisibility === 'function') engine.setTextTrackVisibility(true);
     },
     subscribe(listener) {
       const removeNative = native.subscribe(listener);

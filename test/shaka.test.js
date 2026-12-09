@@ -222,3 +222,48 @@ for(const action of ['audio-change','removed','fresh']){
     }finally{player.destroy()}
   });
 }
+
+
+for(const action of ['disable','replace']){
+  test('Shaka preserves latest text visibility after nested selection: '+action,async()=>{
+    const {video,engine,tracks}=fixture();
+    let visible=false,nested;
+    const writes=[];
+    engine.isTextTrackVisible=()=>visible;
+    engine.setTextTrackVisibility=value=>{visible=value;writes.push(value)};
+    const select=engine.selectTextTrack.bind(engine);
+    engine.selectTextTrack=track=>{select(track);engine.emit('textchanged')};
+    const player=createVideoPlayer(createShakaProvider(video,engine));
+    try{
+      const choices=await player.getTextTracks();
+      let armed=true;
+      player.subscribe(()=>{
+        if(!armed)return;
+        armed=false;
+        nested=player.setTextTrack(action==='disable'?null:choices[1].id);
+      });
+      await player.setTextTrack(choices[0].id);
+      await nested;
+      assert.equal(visible,action==='replace');
+      assert.deepEqual(writes,[action==='replace']);
+      assert.equal(tracks.find(track=>track.active).id,action==='replace'?2:1);
+      const active=(await player.getTextTracks()).filter(track=>track.active);
+      assert.deepEqual(active.map(track=>track.id),action==='replace'?[choices[1].id]:[]);
+    }finally{player.destroy()}
+  });
+}
+
+test('Shaka direct provider does not change replacement-source text visibility',async()=>{
+  const {video,engine}=fixture();
+  const writes=[];
+  engine.setTextTrackVisibility=value=>writes.push(value);
+  let replacement;
+  const provider=createShakaProvider(video,engine);
+  const old=provider.getTextTracks()[0].id;
+  engine.selectTextTrack=()=>{replacement=provider.loadSource({kind:'shaka',src:'/next.mpd'})};
+  provider.setTextTrack(old);
+  await replacement;
+  assert.equal(engine.url,'/next.mpd');
+  assert.deepEqual(writes,[]);
+  assert.notEqual(provider.getTextTracks()[0].id,old);
+});
