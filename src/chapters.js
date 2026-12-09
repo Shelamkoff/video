@@ -159,8 +159,11 @@ export function createChapterNavigation(player,index,{blocked=()=>false,coordina
       if(!current())return null;
       const mapping=resolveContentCoordinates(player,coordinates);
       if(mapping===null||!alive())return null;
-      const state=projectContentState(await player.getState(),mapping);
-      return current()&&resolveContentCoordinates(player,coordinates)===mapping&&alive()&&usable(state)?chapters.at(state.currentTime):null;
+      const validRead=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping&&alive();
+      const raw=await player.getState();
+      if(mapping!==undefined&&!validRead())return null;
+      const state=projectContentState(raw,mapping);
+      return validRead()&&usable(state)?chapters.at(state.currentTime):null;
     },
     async seek(start){
       if(!Number.isFinite(start)||start<0)throw new RangeError('Invalid chapter start');

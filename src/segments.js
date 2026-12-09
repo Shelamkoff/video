@@ -48,7 +48,9 @@ export function createSegmentSkip(player,index,{blocked=()=>false,coordinates}={
     const mapping=resolveContentCoordinates(player,coordinates);
     const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping&&alive();
     if(mapping===null||!alive())return null;
-    const state=projectContentState(await player.getState(),mapping);
+    const raw=await player.getState();
+    if(mapping!==undefined&&!valid())return null;
+    const state=projectContentState(raw,mapping);
     if(!valid())return null;
     const segment=candidate(state);
     if(!segment||skipId!==undefined&&segment.id!==skipId)return null;
