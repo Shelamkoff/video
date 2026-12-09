@@ -100,7 +100,11 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
     skip(context){
       const task=active?.task;
       if(active?.context!==context||context.signal.aborted||!task?.requested||task.clip.skippableAfter===null)return false;
-      if(video.currentSrc!==video.src||video.readyState<1||!Number.isFinite(video.currentTime)||video.currentTime<task.clip.skippableAfter)return false;
+      if(video.currentSrc!==video.src||video.readyState<1)return false;
+      const position=video.currentTime;
+      if(!Number.isFinite(position)||position<task.clip.skippableAfter)return false;
+      // A media observation may synchronously settle the active clip.
+      if(active?.task!==task||context.signal.aborted)return false;
       task.finish('skipped');return true;
     }
   });

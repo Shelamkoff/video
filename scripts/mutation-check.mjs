@@ -7,6 +7,8 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["linear skip compares the validated position to the threshold","src/ads/linear.js","position<task.clip.skippableAfter","video.currentTime<task.clip.skippableAfter","test/linear-skip-ownership.test.js"],
+  ["linear skip rechecks clip ownership after media observation","src/ads/linear.js","      if(active?.task!==task||context.signal.aborted)return false;","","test/linear-skip-ownership.test.js"],
   ["remote route picker isolates rejected error callbacks","src/remote-playback.js","              if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});","","test/remote-route-picker-errors.test.js"],
   ["IMA rechecks terminal ownership after SDK context lookup","src/ads/ima.js","event.getUserRequestContext()!==key||settled||manager||acquiringManager","event.getUserRequestContext()!==key||manager||acquiringManager","test/ima-admission-ownership.test.js"],
   ["auto-advance isolates rejected error callbacks","src/plugins/auto-advance.js","            if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});","","test/auto-advance-observer-errors.test.js"],
