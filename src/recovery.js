@@ -441,9 +441,10 @@ export function createPlaybackRecovery(player,{
           lastOutcome=result.status;call(onResult,result);
         }
       }catch(error){
-        if(active&&job===operation){
-          if(player.contentRevision===saved.contentRevision)lastOutcome='failed';
-          if(!controller.signal.aborted||error instanceof VideoSessionCleanupError||error instanceof VideoReadinessCleanupError)report(error);
+        if(job===operation){
+          if(active&&player.contentRevision===saved.contentRevision)lastOutcome='failed';
+          // Owned cleanup failures remain reportable after disposal; ordinary results do not.
+          if((active&&!controller.signal.aborted)||error instanceof VideoSessionCleanupError||error instanceof VideoReadinessCleanupError)report(error);
         }
       }finally{
         if(job===operation){

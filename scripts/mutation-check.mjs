@@ -7,6 +7,10 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["disposed recovery reports owned cleanup failures","src/recovery.js","        if(job===operation){\n          if(active&&player.contentRevision===saved.contentRevision)lastOutcome='failed';","        if(active&&job===operation){\n          if(active&&player.contentRevision===saved.contentRevision)lastOutcome='failed';","test/recovery-disposal-errors.test.js"],
+  ["disposed recovery does not publish late failure status","src/recovery.js","if(active&&player.contentRevision===saved.contentRevision)lastOutcome='failed';","if(player.contentRevision===saved.contentRevision)lastOutcome='failed';","test/recovery-disposal-errors.test.js"],
+  ["disposed recovery suppresses ordinary late errors","src/recovery.js","if((active&&!controller.signal.aborted)||error instanceof VideoSessionCleanupError||error instanceof VideoReadinessCleanupError)report(error);","report(error);","test/recovery-disposal-errors.test.js"],
+  ["disposed recovery reports session cleanup failures","src/recovery.js","||error instanceof VideoSessionCleanupError||error instanceof VideoReadinessCleanupError)report(error);","||error instanceof VideoReadinessCleanupError)report(error);","test/recovery-disposal-errors.test.js"],
   ["readiness marks owned cleanup failures","src/recovery.js","reject(new VideoReadinessCleanupError(","reject(new AggregateError(","test/recovery-cleanup-cancellation.test.js"],
   ["explicit recovery preserves cleanup failures on cancellation","src/recovery.js","      if(error instanceof VideoReadinessCleanupError)throw error;\n","","test/recovery-cleanup-cancellation.test.js"],
   ["automatic recovery reports readiness cleanup failures on cancellation","src/recovery.js","||error instanceof VideoReadinessCleanupError)report(error);",")report(error);","test/recovery-cleanup-cancellation.test.js"],
