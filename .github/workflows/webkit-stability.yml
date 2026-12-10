@@ -9,6 +9,11 @@ on:
       - 'src/view.js'
       - 'src/native.js'
       - 'src/media-events.js'
+      - 'src/ads.js'
+      - 'src/ads/**'
+      - 'extensions.js'
+      - 'extensions.html'
+      - 'demo.css'
       - 'browser/player.spec.mjs'
       - 'browser/view-lifetime.spec.mjs'
       - 'browser/native-chapter-baseline.*'
@@ -29,18 +34,22 @@ jobs:
       - run: npm install --ignore-scripts --no-package-lock
       - run: npx playwright install --with-deps webkit
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-      - run: node scripts/browser-fixture.mjs
+      - id: fixtures
+        run: node scripts/browser-fixture.mjs
       - name: Repeat native baseline and managed source transitions
-        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native HTTP clips expose positive metadata duration|native provider changes progressive sources repeatedly'
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --output=test-results/native-transitions --grep 'native HTTP clips expose positive metadata duration|native provider changes progressive sources repeatedly'
       - name: Repeat actual HTTP WebVTT chapter loading and rendering
-        if: always()
-        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native concurrent HTTP video and WebVTT expose positive duration|native WebVTT chapter track loads automatically|native matching layout and hidden preview surfaces preserve HTTP chapter video metadata'
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --output=test-results/chapter-loading --grep 'native concurrent HTTP video and WebVTT expose positive duration|native WebVTT chapter track loads automatically|native matching layout and hidden preview surfaces preserve HTTP chapter video metadata'
       - name: Isolate native and managed chapter loading on the same demo page
-        if: always()
-        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'native chapter isolation on demo surface'
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --output=test-results/chapter-isolation --grep 'native chapter isolation on demo surface'
       - name: Repeat sprite previews and lazy video-preview lifecycle
-        if: always()
-        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --grep 'WebVTT sprites crop the correct image region|unused preview metadata changes|changing preview metadata releases assigned media'
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --output=test-results/previews --grep 'WebVTT sprites crop the correct image region|unused preview metadata changes|changing preview metadata releases assigned media'
+      - name: Repeat real advertising skip and following source transition
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
+        run: npx playwright test --project=webkit --workers=1 --repeat-each=10 --retries=0 --output=test-results/ad-skip --grep 'series and ads demo plays actual ad media before content, skips, and changes season'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
