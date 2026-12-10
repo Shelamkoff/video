@@ -10,6 +10,9 @@ on:
       - 'browser/diagnostic-media-observation.mjs'
       - 'test/media-observation-diagnostic.test.mjs'
       - 'scripts/verify-media-http.mjs'
+      - 'src/native.js'
+      - 'src/view.js'
+      - 'scripts/browser-server.mjs'
 permissions:
   contents: read
 jobs:
