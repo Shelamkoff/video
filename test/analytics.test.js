@@ -226,3 +226,68 @@ test('analytics does not commit a clock sample after synchronous source replacem
     f.player.destroy();
   }
 });
+
+for(const phase of ['playing','buffering','loading']){
+  for(const failure of ['read','clock','clock-throw']){
+    test('analytics excludes '+phase+' time across '+failure+' failure',async()=>{
+      const f=fixture(),errors=[],snapshots=[];
+      let time=0,clockFailure=false;
+      const failureError=Error('observation failure');
+      const analytics=createVideoAnalytics(f.player,{
+        now(){
+          if(clockFailure&&failure==='clock-throw')throw failureError;
+          return clockFailure?NaN:time;
+        },
+        onError:error=>errors.push(error),onSnapshot:value=>snapshots.push(value)
+      });
+      f.player.use(analytics.plugin);await flush();
+      try{
+        time=100;f.update(time,{paused:false,buffering:phase==='buffering',loading:phase==='loading'});await flush();
+        time=300;f.update(time,{});await flush();
+        const key={playing:'observedPlayingSeconds',buffering:'observedBufferingSeconds',loading:'observedLoadingSeconds'}[phase];
+        const before=analytics.getMetrics();
+        assert.equal(before[key],.2);
+        time=500;
+        if(failure==='read')f.reader(()=>{throw failureError});
+        else{clockFailure=true;f.update(time,{})}
+        await flush();
+        assert.deepEqual(analytics.getMetrics(),before);
+        assert.equal(snapshots.length,before.samples);
+        assert.equal(errors.length,1);
+        if(failure==='clock')assert.match(errors[0].message,/finite/);
+        else assert.equal(errors[0],failureError);
+        time=900;clockFailure=false;f.reader(null);await flush();
+        const recovered=analytics.getMetrics();
+        assert.equal(recovered[key],.2);
+        assert.equal(recovered.phase,phase);
+        assert.equal(recovered.samples,before.samples+1);
+        assert.equal(recovered.playingTransitions,before.playingTransitions);
+        assert.equal(recovered.bufferingEpisodes,before.bufferingEpisodes);
+        time=1200;f.update(time,{});await flush();
+        assert.equal(analytics.getMetrics()[key],.5);
+        assert.equal(errors.length,1);
+      }finally{f.player.destroy()}
+    });
+  }
+}
+
+test('analytics still counts a newly observed phase after a failed read without attributing the gap',async()=>{
+  const f=fixture(),errors=[];
+  let time=0;
+  const analytics=createVideoAnalytics(f.player,{now:()=>time,onError:error=>errors.push(error)});
+  f.player.use(analytics.plugin);await flush();
+  try{
+    time=100;f.update(time,{paused:false});await flush();
+    time=300;f.update(time,{});await flush();
+    time=500;f.reader(()=>{throw Error('read failure')});await flush();
+    time=900;f.update(time,{buffering:true});await flush();
+    f.reader(null);await flush();
+    const recovered=analytics.getMetrics();
+    assert.equal(recovered.phase,'buffering');
+    assert.equal(recovered.observedPlayingSeconds,.2);
+    assert.equal(recovered.bufferingEpisodes,1);
+    time=1200;f.update(time,{buffering:false});await flush();
+    assert.equal(analytics.getMetrics().observedBufferingSeconds,.3);
+    assert.equal(analytics.getMetrics().playingTransitions,2);
+  }finally{f.player.destroy()}
+});

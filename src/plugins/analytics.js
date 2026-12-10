@@ -47,7 +47,7 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
   function observe(state,time){
     if(!Number.isFinite(time))throw new TypeError('Analytics clock must return finite milliseconds');
     const phase=phaseOf(state);
-    if(previous){
+    if(previous&&previous.time!==null){
       const elapsed=time-previous.time;
       if(elapsed>=0&&elapsed<=maxGapMs){
         const seconds=elapsed/1000;
@@ -97,7 +97,14 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
           const time=now();
           // Host clocks can synchronously switch sources or remove the plugin.
           if(current())observe(state,time);
-        }catch(error){if(current())report(error)}
+        }catch(error){
+          if(current()){
+            // A failed observation breaks temporal continuity, not the last
+            // confirmed phase. Do not invent elapsed time or a new episode.
+            if(previous)previous.time=null;
+            report(error);
+          }
+        }
         finally{
           if(readToken===token){
             readToken=null;
