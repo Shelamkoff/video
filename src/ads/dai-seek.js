@@ -24,7 +24,11 @@ export function createDaiSeekPolicy({
   const report=error=>{try{onError(error)}catch{/* Host observations cannot own seeking. */}};
   const notify=()=>{try{onChange()}catch(error){report(error)}};
   function ready(){
-    return !closed&&isUsable()&&isVod()&&points!==null&&time(getDuration())&&getDuration()>0;
+    const announced=points;
+    if(closed||announced===null||!isUsable()||!isVod())return false;
+    const duration=getDuration();
+    // All readiness checks must describe the same live cue observation.
+    return !closed&&points===announced&&time(duration)&&duration>0;
   }
   function getState(){
     return Object.freeze({

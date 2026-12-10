@@ -7,6 +7,8 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["DAI readiness uses a consistent duration observation","src/ads/dai-seek.js","time(duration)&&duration>0;","time(duration)&&getDuration()>0;","test/dai-seek-state-observation.test.js"],
+  ["DAI readiness cannot outlive its cue observation","src/ads/dai-seek.js","return !closed&&points===announced&&time(duration)&&duration>0;","return time(duration)&&duration>0;","test/dai-seek-state-observation.test.js"],
   ["DAI reconfirms VOD before committing a seek","src/ads/dai-seek.js","||!isVod()||closed||","||closed||","test/dai-seek-readiness.test.js"],
   ["DAI reconfirms media usability before committing a seek","src/ads/dai-seek.js","||!isUsable()||!isVod()||closed||","||!isVod()||closed||","test/dai-seek-readiness.test.js"],
   ["VMAP refuses overwriting an existing inline response","src/ads/vmap.js","    if(request.adsResponse)throw new TypeError('IMA request already contains an inline response');\n","","test/vmap-request-ownership.test.js"],
@@ -1365,8 +1367,8 @@ const mutants=[
   [
     "DAI seek requires confirmed VOD",
     "src/ads/dai-seek.js",
-    "isUsable()&&isVod()&&points!==null",
-    "isUsable()&&points!==null",
+    "||!isUsable()||!isVod())return false;",
+    "||!isUsable())return false;",
     "test/dai-seek.test.js"
   ],
   [
