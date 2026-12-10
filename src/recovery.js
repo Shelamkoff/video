@@ -165,6 +165,12 @@ export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}
               finish(undefined,fresh);return;
             }
             if(!timeline.seekable.some(([start,end])=>position>=start&&position<end))return;
+            // A delayed native/SDK range read may outlive the VOD metadata.
+            // Do not publish readiness using the earlier duration or state.
+            const fresh=await player.getState();
+            if(!validMapping()||!fresh||player.sourceLoading||fresh.loading===true||!(fresh.live===true||Number.isFinite(fresh.duration)&&fresh.duration>0))return;
+            if(fresh.live===true||!Number.isFinite(fresh.duration)||position>=fresh.duration){finish(new RangeError('Saved position is outside the recovered VOD'));return}
+            finish(undefined,fresh);return;
           }
           finish(undefined,state);
         }catch(error){
