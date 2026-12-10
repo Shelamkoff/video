@@ -212,7 +212,13 @@ export async function capturePlaybackCheckpoint(player,{coordinates}={}){
   const mapping=resolveContentCoordinates(player,coordinates);
   if(mapping===null||!current())return null;
   const valid=()=>current()&&resolveContentCoordinates(player,coordinates)===mapping&&current();
-  const raw=await player.getState();
+  let raw;
+  try{raw=await player.getState()}
+  catch(error){
+    // A failed observation can belong to a superseded media or mapping.
+    if(!valid())return null;
+    throw error;
+  }
   if(mapping!==undefined&&!valid())return null;
   const state=projectContentState(raw,mapping);
   if(!state||!valid()||state.loading===true||state.seeking===true||state.ended===true)return null;
