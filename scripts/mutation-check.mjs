@@ -315,6 +315,9 @@ const mutants=[
     "test/media-events.test.js"
   ],
   ["analytics checks source ownership after clock","src/plugins/analytics.js","if(current())observe(state,time);","observe(state,time);","test/analytics.test.js"],
+  ["QoE rechecks gate ownership after callback","src/plugins/qoe.js","    if(!alive(beforeGate))return false;","","test/qoe.test.js"],
+  ["QoE rechecks synchronization ownership after publishing","src/plugins/qoe.js","    return alive(committed);","    return true;","test/qoe.test.js"],
+  ["QoE skips playback errors when synchronization is invalidated","src/plugins/qoe.js","if(!sync()||!active||gate)return","sync();if(!active||gate)return","test/qoe.test.js"],
   ["QoE rechecks state observation after clock","src/plugins/qoe.js","        const time=clock();\n        if(stateRead!==token||!current(token))return;","        const time=clock();","test/qoe.test.js"],
   ["QoE rechecks diagnostic observation after clock","src/plugins/qoe.js","        const observedAt=clock();\n        if(diagnosticRead!==token||!current(token)||player.sourceLoading)return;","        const observedAt=clock();","test/qoe.test.js"],
   ["QoE rechecks startup marker after clock","src/plugins/qoe.js","        if(!current(token)||player.sourceLoading||progressed||startup||metrics.startupSeconds!==null)return false;","        if(false)return false;","test/qoe.test.js"],

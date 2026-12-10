@@ -324,3 +324,96 @@ test('QoE reserves a startup marker before invoking its host clock',async()=>{
   assert.equal(f.qoe.cancelPlayRequest(),true);
   f.player.destroy();
 });
+
+test('QoE gate callback cannot publish after synchronous plugin removal',async()=>{
+  let armed=false,removed=false,off;
+  const f=fixture({blocked(){
+    if(armed&&!removed){removed=true;off();return true}
+    return false;
+  }},false);
+  off=f.player.use(f.qoe.plugin);await flush();
+  try{
+    const published=f.snapshots.length;
+    const before=f.qoe.getMetrics();
+    armed=true;f.qoe.refresh();await flush();
+    assert.equal(removed,true);
+    assert.equal(f.snapshots.length,published);
+    assert.equal(f.qoe.getMetrics().phase,before.phase);
+    assert.equal(f.listeners.size,0);
+    assert.equal(f.errors.size,0);
+  }finally{f.player.destroy()}
+});
+
+test('QoE gate result from previous source cannot block its replacement',async()=>{
+  let armed=false,triggered=false,replacement;
+  const f=fixture({blocked(){
+    if(armed&&!triggered){triggered=true;replacement=f.player.loadSource(source('next'));return true}
+    return false;
+  }},false);
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    const published=f.snapshots.length;
+    armed=true;f.qoe.refresh();
+    await replacement;await flush();
+    assert.equal(triggered,true);
+    assert.equal(f.qoe.getMetrics().sourceRevision,1);
+    assert.equal(f.qoe.getMetrics().phase,'paused');
+    assert.equal(f.snapshots.slice(published).some(s=>s.phase==='blocked'),false);
+  }finally{f.player.destroy()}
+});
+
+test('QoE ignores a gate result superseded by a nested gate transition',async()=>{
+  let armed=false,triggered=false,blocked=false;
+  const f=fixture({blocked(){
+    const value=blocked;
+    if(armed&&!triggered){triggered=true;blocked=true;f.qoe.refresh()}
+    return value;
+  }},false);
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    const samples=f.qoe.getMetrics().samples;
+    armed=true;f.qoe.refresh();await flush();
+    assert.equal(triggered,true);
+    assert.equal(f.qoe.getMetrics().phase,'blocked');
+    assert.equal(f.qoe.getMetrics().samples,samples);
+    assert.equal(f.qoe.getMetrics().lastPosition,null);
+    blocked=false;f.qoe.refresh();await flush();
+    assert.equal(f.qoe.getMetrics().phase,'paused');
+  }finally{f.player.destroy()}
+});
+
+test('QoE cannot count a previous source error after a gate callback replaces content',async()=>{
+  let armed=false,triggered=false,replacement;
+  const f=fixture({blocked(){
+    if(armed&&!triggered){triggered=true;replacement=f.player.loadSource(source('next'))}
+    return false;
+  }},false);
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    armed=true;f.error(true);await replacement;await flush();
+    assert.equal(triggered,true);
+    assert.equal(f.qoe.getMetrics().contentRevision,1);
+    assert.equal(f.qoe.getMetrics().fatalErrors,0);
+    f.error(true);
+    assert.equal(f.qoe.getMetrics().fatalErrors,1);
+  }finally{f.player.destroy()}
+});
+
+test('QoE cannot count an old playback error after a snapshot observer replaces content',async()=>{
+  let blocked=true,armed=false,replacement;
+  const f=fixture({blocked:()=>blocked,onSnapshot(value){
+    if(armed&&value.phase==='unknown'){
+      armed=false;
+      replacement=f.player.loadSource(source('next'));
+    }
+  }},false);
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    blocked=false;armed=true;
+    f.error(true);await replacement;await flush();
+    assert.equal(f.qoe.getMetrics().contentRevision,1);
+    assert.equal(f.qoe.getMetrics().fatalErrors,0);
+    f.error(true);
+    assert.equal(f.qoe.getMetrics().fatalErrors,1);
+  }finally{f.player.destroy()}
+});

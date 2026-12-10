@@ -58,12 +58,18 @@ export function createVideoQoE(player,{
       metrics.sourceRevision=player.sourceRevision;
       metrics.phase='unknown';progressed=false;invalidate();changed=true;
     }
+    const beforeGate=ticket();
     const nextGate=!!blocked();
+    // The host may synchronously replace content, change the gate or remove
+    // this plugin. The returned gate belongs only to the sampled epoch.
+    if(!alive(beforeGate))return false;
     if(gate!==nextGate){
       gate=nextGate;invalidate();metrics.phase=gate?'blocked':'unknown';changed=true;
     }
     if(gate)metrics.phase='blocked';
+    const committed=ticket();
     if(changed)publish();
+    return alive(committed);
   }
   const alive=token=>active&&!player.destroyed&&token.epoch===epoch&&
     token.sourceRevision===player.sourceRevision&&token.contentRevision===player.contentRevision;
@@ -139,7 +145,7 @@ export function createVideoQoE(player,{
   }
   function refresh(){
     if(!active)return;
-    try{sync()}catch(error){report(error);return}
+    try{if(!sync())return}catch(error){report(error);return}
     if(!active||gate)return;
     stateDirty=true;
     if(stateRead)return;
@@ -159,7 +165,7 @@ export function createVideoQoE(player,{
   }
   function playbackError(error){
     if(!active)return;
-    try{sync();if(!active||gate)return}catch(error){report(error);return}
+    try{if(!sync()||!active||gate)return}catch(error){report(error);return}
     if(error.fatal===true)metrics.fatalErrors++;
     else if(error.fatal===false)metrics.recoverableErrors++;
     else metrics.unknownErrors++;
@@ -184,7 +190,7 @@ export function createVideoQoE(player,{
       // Reserve marker admission before either host callback can reenter.
       marking=true;
       try{
-        sync();
+        if(!sync())return false;
         if(!active||gate||player.sourceLoading||progressed||startup||metrics.startupSeconds!==null)return false;
         const token=ticket(),time=clock();
         if(!current(token)||player.sourceLoading||progressed||startup||metrics.startupSeconds!==null)return false;
