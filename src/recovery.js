@@ -94,6 +94,9 @@ export function createRecoveringSessionOpener(openSource,{plan,shouldRetry,verif
   };
 }
 
+// Distinguish readiness-owned cleanup failures from obsolete SDK reads.
+class VideoReadinessCleanupError extends AggregateError {}
+
 /** Wait for positive duration or confirmed live metadata; not decoder readiness. */
 export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}={}){
   if(coordinates!==undefined&&typeof coordinates!=='function')return Promise.reject(new TypeError('Expected content coordinate resolver'));
@@ -115,7 +118,7 @@ export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}
       for(const remove of removers.splice(0).reverse()){
         try{remove()}catch(cleanup){failures.push(cleanup)}
       }
-      if(failures.length)reject(new AggregateError(error===undefined?failures:[error,...failures],'Video readiness cleanup failed'));
+      if(failures.length)reject(new VideoReadinessCleanupError(error===undefined?failures:[error,...failures],'Video readiness cleanup failed'));
       else if(error!==undefined)reject(error);
       else resolve(state);
     }
@@ -279,7 +282,11 @@ export async function recoverVideoPlayback(player,{
     const seek=position!==null&&position>0;
     try{
       await waitForVideoReady(player,{timeoutMs,signal,coordinates,...(seek?{position}:{})});
-    }catch(error){if(!current(expected))return result('cancelled');throw error}
+    }catch(error){
+      if(error instanceof VideoReadinessCleanupError)throw error;
+      if(!current(expected))return result('cancelled');
+      throw error;
+    }
     if(!current(expected))return result('cancelled');
     if(seek&&mapped){
       const mapping=resolveContentCoordinates(player,coordinates);
@@ -436,7 +443,7 @@ export function createPlaybackRecovery(player,{
       }catch(error){
         if(active&&job===operation){
           if(player.contentRevision===saved.contentRevision)lastOutcome='failed';
-          if(!controller.signal.aborted||error instanceof VideoSessionCleanupError)report(error);
+          if(!controller.signal.aborted||error instanceof VideoSessionCleanupError||error instanceof VideoReadinessCleanupError)report(error);
         }
       }finally{
         if(job===operation){

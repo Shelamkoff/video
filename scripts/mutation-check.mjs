@@ -7,6 +7,9 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["readiness marks owned cleanup failures","src/recovery.js","reject(new VideoReadinessCleanupError(","reject(new AggregateError(","test/recovery-cleanup-cancellation.test.js"],
+  ["explicit recovery preserves cleanup failures on cancellation","src/recovery.js","      if(error instanceof VideoReadinessCleanupError)throw error;\n","","test/recovery-cleanup-cancellation.test.js"],
+  ["automatic recovery reports readiness cleanup failures on cancellation","src/recovery.js","||error instanceof VideoReadinessCleanupError)report(error);",")report(error);","test/recovery-cleanup-cancellation.test.js"],
   ["checkpoint capture discards obsolete observation errors","src/recovery.js","    if(!valid())return null;\n    throw error;","    throw error;","test/recovery-checkpoint-errors.test.js"],
   ["checkpoint capture preserves current observation errors","src/recovery.js","    if(!valid())return null;\n    throw error;","    return null;","test/recovery-checkpoint-errors.test.js"],
   ["raw readiness refreshes state after timeline","src/recovery.js","            // A delayed native/SDK range read may outlive the VOD metadata.\n            // Do not publish readiness using the earlier duration or state.\n            const fresh=await player.getState();\n            if(!validMapping()||!fresh||player.sourceLoading||fresh.loading===true||!(fresh.live===true||Number.isFinite(fresh.duration)&&fresh.duration>0))return;\n            if(fresh.live===true||!Number.isFinite(fresh.duration)||position>=fresh.duration){finish(new RangeError('Saved position is outside the recovered VOD'));return}\n            finish(undefined,fresh);return;","","test/recovery-timeline-readiness.test.js"],
