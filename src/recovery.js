@@ -320,6 +320,12 @@ export async function recoverVideoPlayback(player,{
       resumed=true;
     }
     return result(current(expected)?'recovered':'cancelled');
+  }catch(error){
+    // Accepted commands may reject after cancellation. Do not turn an
+    // obsolete ordinary rejection into a failed recovery; cleanup and
+    // other aggregate failures remain observable.
+    if(signal?.aborted&&!(error instanceof AggregateError))return result('cancelled');
+    throw error;
   }finally{recoveringPlayers.delete(player)}
 }
 
