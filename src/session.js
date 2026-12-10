@@ -207,10 +207,12 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
         validateSession(entry,source);
         if(!valid())throw aborted();
         const {session}=entry;
+        // A provider can report a fatal error synchronously while its state
+        // subscription is being installed. Observe errors before that boundary.
+        observeCandidateErrors(entry);
         entry.removers.push(session.player.subscribe(()=>{
           if(active===entry&&!closed)emit(listeners);
         }));
-        observeCandidateErrors(entry);
         requireCandidate();
         if(session.player.destroyed)throw new TypeError('Owned video source session was destroyed during registration');
         active=entry;
