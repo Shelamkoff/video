@@ -75,8 +75,9 @@ export function observeNativeChapters(video, listener, {language, onError = erro
   let active=true, selected=null, ownedMode=false, refreshing=false, dirty=false, signature=null;
   const removers=[];
   const listen=(target,name,handler,capture=false)=>{
-    target.addEventListener(name,handler,capture);
+    // Record rollback before registration in case the boundary installs and then throws.
     removers.push(()=>target.removeEventListener(name,handler,capture));
+    target.addEventListener(name,handler,capture);
   };
   function publish(index) {
     if(!active)return;
@@ -90,8 +91,11 @@ export function observeNativeChapters(video, listener, {language, onError = erro
     const restore=ownedMode;
     selected=null;ownedMode=false;
     if(!track)return;
-    track.removeEventListener('cuechange',refresh);
-    if(restore&&track.mode==='hidden')track.mode='disabled';
+    const failures=[];
+    try{track.removeEventListener('cuechange',refresh)}catch(error){failures.push(error)}
+    try{if(restore&&track.mode==='hidden')track.mode='disabled'}catch(error){failures.push(error)}
+    if(failures.length===1)throw failures[0];
+    if(failures.length)throw new AggregateError(failures,'Native chapter track cleanup failed');
   }
   function choose(){
     const tracks=Array.from(list).filter(track=>track.kind==='chapters');

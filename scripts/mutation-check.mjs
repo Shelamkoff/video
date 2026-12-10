@@ -7,6 +7,9 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["native chapter records rollback before registration","src/chapters.js","    removers.push(()=>target.removeEventListener(name,handler,capture));\n    target.addEventListener(name,handler,capture);","    target.addEventListener(name,handler,capture);\n    removers.push(()=>target.removeEventListener(name,handler,capture));","test/native-chapter-cleanup.test.js"],
+  ["native chapter restores owned mode despite failed unsubscription","src/chapters.js","try{track.removeEventListener('cuechange',refresh)}catch(error){failures.push(error)}","track.removeEventListener('cuechange',refresh);","test/native-chapter-cleanup.test.js"],
+  ["native chapter preserves both cleanup failures","src/chapters.js","    if(failures.length)throw new AggregateError(failures,'Native chapter track cleanup failed');","    if(failures.length)throw failures[0];","test/native-chapter-cleanup.test.js"],
   ["native chapters report asynchronous listener rejections","src/chapters.js","      if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);","","test/native-chapter-observer-errors.test.js"],
   ["native chapters isolate asynchronous error reporters","src/chapters.js","      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});","","test/native-chapter-observer-errors.test.js"],
   ["native chapters isolate listeners without native track support","src/chapters.js","    notify(createVideoChapters());","    listener(createVideoChapters());","test/native-chapter-observer-errors.test.js"],
@@ -311,8 +314,8 @@ const mutants=[
   [
     "native chapter mode restoration",
     "src/chapters.js",
-    "if(restore&&track.mode==='hidden')track.mode='disabled';",
-    "if(false&&restore&&track.mode==='hidden')track.mode='disabled';",
+    "if(restore&&track.mode==='hidden')track.mode='disabled'",
+    "if(false&&restore&&track.mode==='hidden')track.mode='disabled'",
     "test/native-chapters.test.js"
   ],
   ["native nested text selection supersedes remaining writes","src/native.js","        if(command!==selection)return;\n        track.mode=","        track.mode=","test/tracks.test.js"],
