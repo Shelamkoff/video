@@ -7,6 +7,8 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["DAI ignores failures from superseded continuation planning","src/ads/dai-seek.js","        // A superseded plan is not a failure of the still-pending seek.\n        if(!current())return;\n        throw error;","        throw error;","test/dai-seek-continuation-ownership.test.js"],
+  ["DAI reports current continuation planning failures","src/ads/dai-seek.js","        // A superseded plan is not a failure of the still-pending seek.\n        if(!current())return;\n        throw error;","        return;","test/dai-seek-continuation-ownership.test.js"],
   ["DAI ignores failures from obsolete SDK cue probes","src/ads/dai-seek.js","      if(!current())return null;\n      throw error;","      throw error;","test/dai-seek-query-ownership.test.js"],
   ["DAI preserves failures from current SDK cue probes","src/ads/dai-seek.js","      if(!current())return null;\n      throw error;","      return null;","test/dai-seek-query-ownership.test.js"],
   ["DAI does not inspect stale target cue responses","src/ads/dai-seek.js","    const observed=previousCuePoint(target);\n    if(!current())throw new DaiSeekUnavailableError('DAI seek decision is no longer current');","    const observed=previousCuePoint(target);","test/dai-seek-query-ownership.test.js"],

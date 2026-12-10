@@ -164,7 +164,13 @@ export function createDaiSeekPolicy({
       if(!fresh(operation.point,current)?.played)return;
       if(pending!==operation||closed||points!==announced)return;
       if(operation.target<=position){pending=null;notify();return}
-      const next=plan(operation.target,announced,operation);
+      let next;
+      try{next=plan(operation.target,announced,operation)}
+      catch(error){
+        // A superseded plan is not a failure of the still-pending seek.
+        if(!current())return;
+        throw error;
+      }
       if(next&&next.point.start<=operation.point.start)throw new DaiSeekUnavailableError('DAI snapback did not advance');
       issue(next?.point.start??operation.target,next,announced,operation);
     }catch(error){
