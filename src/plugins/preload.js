@@ -46,15 +46,22 @@ export function createPlaylistPreload(manager,playlist,{
   function clear(){
     if(clearing)return clearing;
     if(ownedRevision===null)return Promise.resolve();
-    const expectedId=ownedId;
+    const expectedId=ownedId,admission=job?.admission;
     ownedRevision=null;ownedId=null;
-    if(expectedId===null)return Promise.resolve();
+    if(expectedId===null&&!admission)return Promise.resolve();
     // Publish the shared completion before abort dispatch can reenter cancel().
     let resolve,reject;
     const completion=new Promise((a,b)=>{resolve=a;reject=b});
     const pending=completion.finally(()=>{clearing=null;if(active)refresh()});
     clearing=pending;
-    try{Promise.resolve(manager.clearPrepared(expectedId)).then(resolve,reject)}catch(error){reject(error)}
+    const release=expectedId=>{
+      if(expectedId===null){resolve();return}
+      try{Promise.resolve(manager.clearPrepared(expectedId)).then(resolve,reject)}catch(error){reject(error)}
+    };
+    // A structural manager may synchronously cancel or remove the plugin
+    // inside prepare(). Wait for reservation identity, not for preparation.
+    if(admission)void admission.then(release,reject);
+    else release(expectedId);
     return pending;
   }
   function cancel(){
@@ -115,12 +122,23 @@ export function createPlaylistPreload(manager,playlist,{
             phase='skipped';return;
           }
           ownedRevision=token.revision;phase='preparing';nextId=next.id;
-          const operation={revision:token.revision};job=operation;
+          let resolveAdmission;
+          const operation={revision:token.revision,admission:new Promise(resolve=>{resolveAdmission=resolve})};
+          job=operation;
           try{
-            const preparing=manager.prepare(next.source);
-            // The built-in manager reserves synchronously and exposes the
-            // identity through its whole lifetime, before the opener runs.
-            ownedId=manager.preparationId;
+            let preparing;
+            try{preparing=manager.prepare(next.source)}
+            finally{
+              // The built-in manager reserves synchronously. A reentrant
+              // cancellation may already have relinquished plugin ownership.
+              let id=null;
+              try{
+                id=manager.preparationId;
+                if(ownedRevision===operation.revision)ownedId=id;
+              }finally{
+                resolveAdmission(id);operation.admission=null;
+              }
+            }
             const prepared=await preparing;
             if(active&&job===operation&&observedRevision===operation.revision&&ownedRevision===operation.revision){
               if(prepared&&!ownsSlot()){forgetSlot();return}
