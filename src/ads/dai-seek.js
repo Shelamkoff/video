@@ -105,7 +105,7 @@ export function createDaiSeekPolicy({
     pending=operation;writing=true;
     try{seek(destination)}
     catch(error){pending=null;throw error}
-    finally{writing=false;notify()}
+    finally{writing=false;if(!closed)notify()}
   }
   function request(target){
     if(closed)throw new DaiSeekUnavailableError('DAI session is not available');
