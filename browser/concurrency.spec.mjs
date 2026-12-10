@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test';
+import {test,expect} from './view-coverage-fixture.mjs';
 
 test('32 simultaneous views coalesce 32000 invalidations, isolate controls and release document listeners',async({page})=>{
   await page.goto('/browser/streaming.html');

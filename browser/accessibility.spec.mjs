@@ -1,5 +1,5 @@
 
-import {test,expect} from '@playwright/test';
+import {test,expect} from './view-coverage-fixture.mjs';
 
 test.beforeEach(async({page})=>{
   await page.goto('/browser/streaming.html');

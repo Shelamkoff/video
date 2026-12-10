@@ -1,0 +1,48 @@
+name: Browser view execution coverage
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/view-coverage.yml'
+      - 'scripts/view-coverage.mjs'
+      - 'test/view-coverage.test.mjs'
+      - 'browser/view-coverage-fixture.mjs'
+      - 'browser/player.spec.mjs'
+      - 'browser/accessibility.spec.mjs'
+      - 'browser/view-lifetime.spec.mjs'
+      - 'browser/concurrency.spec.mjs'
+      - 'playwright.config.mjs'
+      - 'src/**'
+      - 'package.json'
+permissions:
+  contents: read
+jobs:
+  view-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      VIDEO_VIEW_COVERAGE_DIR: ${{ github.workspace }}/.view-coverage
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: node --test test/view-coverage.test.mjs
+      - run: npx playwright install --with-deps chromium
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: node scripts/browser-fixture.mjs
+      - name: Run existing view contracts with V8 coverage enabled
+        run: npx playwright test --project=chromium browser/player.spec.mjs browser/accessibility.spec.mjs browser/view-lifetime.spec.mjs browser/concurrency.spec.mjs
+      - name: Summarize actual executed source offsets
+        if: always()
+        run: node scripts/view-coverage.mjs "$VIDEO_VIEW_COVERAGE_DIR"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: view-execution-evidence-${{ github.run_attempt }}
+          path: |
+            ${{ env.VIDEO_VIEW_COVERAGE_DIR }}/
+            test-results/
+          if-no-files-found: warn
