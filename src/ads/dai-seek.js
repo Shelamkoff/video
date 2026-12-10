@@ -85,7 +85,7 @@ export function createDaiSeekPolicy({
     // Validate the final destination and the entire deferred request again.
     if(!time(duration)||duration===0||destination>duration||(operation?.target??destination)>duration)
       throw new DaiSeekUnavailableError('DAI seek destination is not available');
-    if(isAd()||isSeeking()||closed||points!==announced||pending!==expected)
+    if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced||pending!==expected)
       throw new DaiSeekUnavailableError('DAI seek decision is no longer current');
     pending=operation;writing=true;
     try{seek(destination)}

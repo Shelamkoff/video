@@ -7,6 +7,8 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["DAI reconfirms VOD before committing a seek","src/ads/dai-seek.js","||!isVod()||closed||","||closed||","test/dai-seek-readiness.test.js"],
+  ["DAI reconfirms media usability before committing a seek","src/ads/dai-seek.js","||!isUsable()||!isVod()||closed||","||!isVod()||closed||","test/dai-seek-readiness.test.js"],
   ["VMAP refuses overwriting an existing inline response","src/ads/vmap.js","    if(request.adsResponse)throw new TypeError('IMA request already contains an inline response');\n","","test/vmap-request-ownership.test.js"],
   ["VMAP refuses overwriting an existing ad tag","src/ads/vmap.js","    if(request.adTagUrl)throw new TypeError('IMA request already contains an ad tag URL');\n","","test/vmap-request-ownership.test.js"],
   ["linear ads defer terminal cleanup until play returns","src/ads/linear.js","Promise.resolve(writeMedia(()=>video.play()))","Promise.resolve(video.play())","test/linear-play-ownership.test.js"],
@@ -1330,8 +1332,8 @@ const mutants=[
   ["DAI revalidates the final destination against current duration","src/ads/dai-seek.js","||destination>duration||(operation?.target??destination)>duration","||(operation?.target??0)>duration","test/dai-seek.test.js"],
   ["DAI revalidates the original deferred target against current duration","src/ads/dai-seek.js","||(operation?.target??destination)>duration","","test/dai-seek.test.js"],
   ["DAI reserves seek planning before SDK callbacks","src/ads/dai-seek.js","if(writing||planning||pending)throw new DaiSeekUnavailableError('A DAI seek is already pending');","if(writing||pending)throw new DaiSeekUnavailableError('A DAI seek is already pending');","test/dai-seek.test.js"],
-  ["DAI commits only against the planned cue list","src/ads/dai-seek.js","if(isAd()||isSeeking()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||closed||pending!==expected)","test/dai-seek.test.js"],
-  ["DAI continuation cannot restore a cancelled operation","src/ads/dai-seek.js","if(isAd()||isSeeking()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||closed||points!==announced)","test/dai-seek.test.js"],
+  ["DAI commits only against the planned cue list","src/ads/dai-seek.js","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||pending!==expected)","test/dai-seek.test.js"],
+  ["DAI continuation cannot restore a cancelled operation","src/ads/dai-seek.js","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced)","test/dai-seek.test.js"],
   [
     "DAI snapback earliest unplayed cue",
     "src/ads/dai-seek.js",
