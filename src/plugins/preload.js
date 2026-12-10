@@ -105,9 +105,11 @@ export function createPlaylistPreload(manager,playlist,{
       void (async()=>{
         try{
           const raw=await player.getState();
-          if(!current())return;
+          // An observation that arrived during the read supersedes this sample.
+          // Re-sample through the existing coalesced refresh before authorizing work.
+          if(!current()||dirty)return;
           const state=projectContentState(raw,mapping);
-          if(!state||(coordinates!==undefined&&!current()))return;
+          if(!state||(coordinates!==undefined&&!current())||dirty)return;
           if(state.live!==false||state.paused!==false||state.ended!==false||state.loading===true||state.seeking===true||
             !Number.isFinite(state.duration)||state.duration<=0||!Number.isFinite(state.currentTime)||state.currentTime<0)return;
           const remaining=state.duration-state.currentTime;
@@ -118,7 +120,7 @@ export function createPlaylistPreload(manager,playlist,{
           });
           const permitted=shouldPrepare(context);
           if(typeof permitted!=='boolean')throw new TypeError('Preload policy must return a boolean');
-          if(!permitted||!current())return;
+          if(!permitted||!current()||dirty)return;
           attemptedRevision=token.revision;
           if(manager.preparationReserved){
             phase='skipped';return;
@@ -161,12 +163,12 @@ export function createPlaylistPreload(manager,playlist,{
           // A failed observation is owned by its selection and coordinate
           // mapping, just like a successful one. Never consume a new
           // mapping's attempt budget because an obsolete read rejected.
-          if(canAdmit()&&same()){
+          if(!dirty&&canAdmit()&&same()){
             let failure=error;
             try{
               if(coordinates!==undefined&&resolveContentCoordinates(player,coordinates)!==mapping)return;
             }catch(mappingError){failure=mappingError}
-            if(canAdmit()&&same()){
+            if(!dirty&&canAdmit()&&same()){
               attemptedRevision=token.revision;phase='failed';report(failure);
             }
           }

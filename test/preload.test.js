@@ -366,3 +366,141 @@ test('obsolete preload ownership cannot clear an unrelated pending reservation',
   assert.equal(f.calls.includes('close:external'),false);
   await f.destroy();
 });
+
+for(const [name,patch] of [['pause',{paused:true}],['seek',{seeking:true}],['end',{ended:true}],['rewind',{currentTime:20}]]){
+  test('a superseded near-end observation cannot prepare after '+name,async()=>{
+    const f=fixture(),held=deferred();
+    f.manager.player.use(f.preload.plugin);
+    try{
+      await f.playlist.next({play:true});await flush();
+      const entry=f.current();
+      entry.reader(()=>held.promise);await flush();
+      entry.update({currentTime:95,...patch});entry.reader(null);
+      held.resolve({duration:100,currentTime:95,paused:false,ended:false,live:false,loading:false,seeking:false});
+      await flush();
+      assert.equal(f.manager.preparationReserved,false);
+      assert.deepEqual(f.calls,['open:a','play:a']);
+      assert.deepEqual(f.prepared,[]);
+    }finally{held.resolve({});await f.destroy()}
+  });
+}
+
+test('superseded near-end sample uses the newest position for preparation policy',async()=>{
+  const contexts=[],f=fixture({options:{shouldPrepare:ctx=>{contexts.push(ctx);return true}}}),held=deferred();
+  f.manager.player.use(f.preload.plugin);
+  try{
+    await f.playlist.next({play:true});await flush();
+    const entry=f.current();
+    entry.reader(()=>held.promise);await flush();
+    entry.update({currentTime:98});entry.reader(null);
+    held.resolve({duration:100,currentTime:91,paused:false,ended:false,live:false});
+    await flush();
+    assert.deepEqual(contexts.map(ctx=>ctx.position),[98]);
+    assert.deepEqual(f.calls,['open:a','play:a','prepare:b']);
+  }finally{held.resolve({});await f.destroy()}
+});
+
+test('obsolete media observations do not reach the host projection',async()=>{
+  let mapping=null;const positions=[],f=fixture({options:{coordinates:()=>mapping}}),held=deferred();
+  f.manager.player.use(f.preload.plugin);
+  try{
+    await f.playlist.next({play:true});await flush();
+    mapping={player:f.manager.player,sourceRevision:f.manager.player.sourceRevision,
+      project(state){positions.push(state.currentTime);return state},resolveSeek:time=>time};
+    const entry=f.current();
+    entry.reader(()=>held.promise);await flush();
+    entry.update({currentTime:98});entry.reader(null);
+    held.resolve({duration:100,currentTime:91,paused:false,ended:false,live:false});
+    await flush();
+    assert.deepEqual(positions,[98]);
+    assert.deepEqual(f.calls,['open:a','play:a','prepare:b']);
+  }finally{held.resolve({});await f.destroy()}
+});
+
+test('a policy notification that pauses playback cannot authorize obsolete preparation',async()=>{
+  let checked=0;
+  const f=fixture({options:{shouldPrepare(){
+    checked++;
+    f.current().update({paused:true});
+    return true;
+  }}});
+  f.manager.player.use(f.preload.plugin);
+  try{
+    await f.playlist.next({play:true});await flush();
+    f.current().update({currentTime:95});await flush();
+    assert.equal(checked,1);
+    assert.equal(f.manager.preparationReserved,false);
+    assert.deepEqual(f.calls,['open:a','play:a']);
+    assert.deepEqual(f.prepared,[]);
+  }finally{await f.destroy()}
+});
+
+test('a projection notification that pauses playback invalidates the projected observation',async()=>{
+  let mapping=null,checked=0,changed=false;
+  const f=fixture({options:{coordinates:()=>mapping,shouldPrepare(){checked++;return true}}});
+  f.manager.player.use(f.preload.plugin);
+  try{
+    await f.playlist.next({play:true});await flush();
+    mapping={player:f.manager.player,sourceRevision:f.manager.player.sourceRevision,
+      project(state){
+        if(state.currentTime===95&&!changed){
+          changed=true;
+          f.current().update({paused:true});
+        }
+        return state;
+      },resolveSeek:time=>time};
+    f.current().update({currentTime:95});await flush();
+    assert.equal(changed,true);
+    assert.equal(checked,0);
+    assert.equal(f.manager.preparationReserved,false);
+    assert.deepEqual(f.calls,['open:a','play:a']);
+    assert.deepEqual(f.prepared,[]);
+  }finally{await f.destroy()}
+});
+
+test('a rejected superseded media read cannot consume the fresh preparation attempt',async()=>{
+  const f=fixture(),held=deferred(),failure=Error('obsolete SDK state read');
+  f.manager.player.use(f.preload.plugin);
+  try{
+    await f.playlist.next({play:true});await flush();
+    const entry=f.current();
+    entry.reader(()=>held.promise);await flush();
+    entry.update({currentTime:98});entry.reader(null);
+    held.reject(failure);await flush();
+    assert.deepEqual(f.errors,[]);
+    assert.deepEqual(f.calls,['open:a','play:a','prepare:b']);
+    assert.equal(f.preload.getState().phase,'prepared');
+    assert.equal(f.prepared[0].position,98);
+  }finally{held.resolve({});await f.destroy()}
+});
+
+test('a reentrant notification during failure classification preserves the fresh attempt',async()=>{
+  let mapping=null,armed=false,reentered=false;
+  const f=fixture({options:{coordinates(){
+    if(armed&&!reentered){
+      reentered=true;
+      f.current().update({currentTime:98});
+    }
+    return mapping;
+  }}}),held=deferred();
+  f.manager.player.use(f.preload.plugin);
+  try{
+    await f.playlist.next({play:true});await flush();
+    mapping={player:f.manager.player,sourceRevision:f.manager.player.sourceRevision,project:state=>state,resolveSeek:time=>time};
+    const entry=f.current();
+    let first=true;
+    entry.reader(()=>{if(first){first=false;return held.promise}return {duration:100,currentTime:98,paused:false,ended:false,live:false}});await flush();
+    armed=true;
+    // The rejection handler consults the coordinate resolver, which emits
+    // a newer observation synchronously while the older failure is handled.
+    held.reject(Error('obsolete SDK state read'));
+    // Replace the source of the next read without emitting until the
+    // coordinate resolver itself has issued the state notification.
+    await flush();
+    entry.reader(null);await flush();
+    assert.equal(reentered,true);
+    assert.deepEqual(f.errors,[]);
+    assert.deepEqual(f.calls,['open:a','play:a','prepare:b']);
+    assert.equal(f.preload.getState().phase,'prepared');
+  }finally{held.resolve({});await f.destroy()}
+});
