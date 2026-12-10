@@ -74,17 +74,16 @@ function survivalEvidence(samples,afterIdle){
 }
 
 
-async function captureRetainerEvidence(page,session,testInfo,persistent){
-  if(!persistent.length){
-    console.log('lifecycle heap diagnostic: no persistent tracked objects');
-    return;
-  }
+async function captureRetainerEvidence(page,session,testInfo,persistent,scope){
+  // Document counter growth can occur with no surviving tracked objects.
+  // Capture native document candidates in either controlled scenario.
   // WeakRef.deref keeps an object alive through the current JS job. Finish
   // that job and collect before capturing the graph, then resolve heap IDs.
   // Never obtain a debugger handle to the target before taking the snapshot.
-  await page.evaluate(()=>window.fullLifecycle.settle());
+  await page.evaluate(scope=>window[scope].settle(),scope);
   await session.send('HeapProfiler.enable');
   await session.send('HeapProfiler.collectGarbage');
+  const counters=await session.send('Memory.getDOMCounters');
   const chunks=[];
   const onChunk=({chunk})=>chunks.push(chunk);
   session.on('HeapProfiler.addHeapSnapshotChunk',onChunk);
@@ -99,7 +98,7 @@ async function captureRetainerEvidence(page,session,testInfo,persistent){
   try{
     for(const entry of persistent){
       const {result}=await session.send('Runtime.evaluate',{
-        expression:'window.fullLifecycle.findTracked('+JSON.stringify(entry.id)+')',
+        expression:'window['+JSON.stringify(scope)+'].findTracked('+JSON.stringify(entry.id)+')',
         objectGroup:'lifecycle-target-id',returnByValue:false
       });
       if(!result.objectId){targets.push({...entry,heapId:null});continue}
@@ -107,8 +106,8 @@ async function captureRetainerEvidence(page,session,testInfo,persistent){
       targets.push({...entry,heapId:heapSnapshotObjectId==='0'?null:heapSnapshotObjectId});
     }
   }finally{await session.send('Runtime.releaseObjectGroup',{objectGroup:'lifecycle-target-id'})}
-  const paths=inspectHeapRetainers(JSON.parse(data),targets.filter(entry=>entry.heapId!==null).map(entry=>entry.heapId));
-  const report={targets,paths};
+  const paths=inspectHeapRetainers(JSON.parse(data),targets.filter(entry=>entry.heapId!==null).map(entry=>entry.heapId),{includeNativeDocuments:true});
+  const report={counters,targets,paths};
   await writeFile(testInfo.outputPath('lifecycle-retainers.json'),JSON.stringify(report,null,2),'utf8');
   console.log('lifecycle heap retainer evidence',JSON.stringify(report));
 }
@@ -284,7 +283,7 @@ test('24 complete native sessions adopt prepared media and release views and ins
       ...survival,afterIdle
     }));
     if(process.env.VIDEO_LIFECYCLE_HEAP==='1'){
-      await captureRetainerEvidence(page,session,testInfo,survival.persistent);
+      await captureRetainerEvidence(page,session,testInfo,survival.persistent,'fullLifecycle');
     }
     // A controller surviving every sampled batch and idle collection is
     // distinct from a short-lived object awaiting a later collection.
@@ -297,7 +296,7 @@ test('24 complete native sessions adopt prepared media and release views and ins
 });
 
 
-test('native-only lifecycle baseline repeats equivalent media and system metadata transitions without library',async({page})=>{
+test('native-only lifecycle baseline repeats equivalent media and system metadata transitions without library',async({page},testInfo)=>{
   test.setTimeout(120000);
   await page.goto('/browser/streaming.html');
   await page.addStyleTag({url:'/src/styles.css'});
@@ -401,7 +400,10 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
       require(host.children.length===0,'Native baseline left a surface');
       completed++;
     }
-    window.nativeLifecycleBaseline={host,retained,settle,async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return completed}};
+    window.nativeLifecycleBaseline={host,retained,settle,
+      findTracked:id=>tracked.find(entry=>entry.id===id)?.ref.deref(),
+      async batch(count){for(let i=0;i<count;i++)await cycle();await settle();return completed}
+    };
   });
   const session=await page.context().newCDPSession(page);
   async function evidence(){
@@ -424,9 +426,11 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
     console.log('native-only lifecycle evidence',JSON.stringify({cycles:24,warmup:1,baseline,samples}));
     await page.evaluate(()=>window.nativeLifecycleBaseline.settle());
     const afterIdle=await evidence();
-    console.log('native-only survivor identities',JSON.stringify({
-      ...survivalEvidence(samples,afterIdle),afterIdle
-    }));
+    const survival=survivalEvidence(samples,afterIdle);
+    console.log('native-only survivor identities',JSON.stringify({...survival,afterIdle}));
+    if(process.env.VIDEO_LIFECYCLE_HEAP==='1'){
+      await captureRetainerEvidence(page,session,testInfo,survival.persistent,'nativeLifecycleBaseline');
+    }
     for(const sample of samples){
       expect(sample.retained.connected).toEqual([]);
       expect(sample.documents).toBeLessThanOrEqual(baseline.documents+1);

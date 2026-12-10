@@ -33,7 +33,7 @@ jobs:
         if: always()
         env:
           VIDEO_LIFECYCLE_HEAP: '1'
-        run: npx playwright test browser/lifecycle.spec.mjs --project=chromium --workers=1 --retries=0 --output=heap-diagnostic-results --grep '24 complete native sessions'
+        run: npx playwright test browser/lifecycle.spec.mjs --project=chromium --workers=1 --retries=0 --output=heap-diagnostic-results --grep '24 complete native sessions|native-only lifecycle baseline'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
