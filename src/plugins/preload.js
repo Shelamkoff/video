@@ -74,7 +74,11 @@ export function createPlaylistPreload(manager,playlist,{
     if(!active)return;
     try{
       sync();
-      if(ownedRevision!==null&&ownedId!==undefined&&!ownsSlot())forgetSlot();
+      // A settled reservation may disappear before its preparation promise
+      // delivers an ordinary failure or a no-op. Retain the current job's
+      // completion ownership; a distinct replacement still revokes the slot.
+      if(ownedRevision!==null&&ownedId!==undefined&&!ownsSlot()&&
+        (!job||manager.preparationReserved))forgetSlot();
       // An admitted source command normally consumes or discards the slot.
       // If it failed before entering the session router, release the old slot.
       if(ownedRevision!==null&&ownedRevision!==observedRevision&&!player.sourceLoading){
