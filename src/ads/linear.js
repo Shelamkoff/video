@@ -100,10 +100,12 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
     async playBreak(context){
       if(active||reservedElements.has(video))throw new Error('Advertisement element is already reserved');
       aborted(context.signal);
-      if(video.srcObject!=null||video.loop===true||video.hasAttribute?.('src')||video.querySelector?.('source'))throw new Error('Expected an empty, non-looping advertisement element');
       const session={context,task:null};
       active=session;reservedElements.add(video);
       try{
+        // Reserve before consulting the borrowed media boundary, which may reenter.
+        if(video.srcObject!=null||video.loop===true||video.hasAttribute?.('src')||video.querySelector?.('source'))throw new Error('Expected an empty, non-looping advertisement element');
+        aborted(context.signal);
         const resolved=await resolveAds(context);
         // Cancellation invalidates the resolver result before reading its clips.
         aborted(context.signal);
