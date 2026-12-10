@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -34,5 +34,7 @@ try{
   const ids=[...manifest.matchAll(/\bdefault_KID="([0-9a-f-]+)"/gi)].map(match=>match[1].replaceAll('-','').toLowerCase());
   if(!keys.every(({id})=>ids.includes(id)))throw Error('Protected fixture does not declare both generated key IDs');
   writeFileSync(join(directory,'keys.json'),JSON.stringify(Object.fromEntries(keys.map(({id,key})=>[id,key]))));
+  // Explicit unencrypted control for testing element reuse, never an automatic fallback.
+  copyFileSync(input,join(directory,'clear-control.mp4'));
   console.log('Generated synthetic CENC DASH fixture with two disposable ClearKey keys');
 }finally{rmSync(work,{recursive:true,force:true})}
