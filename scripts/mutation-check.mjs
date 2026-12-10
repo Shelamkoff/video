@@ -7,6 +7,9 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["linear media events ignore released clip observations","src/ads/linear.js","      const observe=handler=>()=>{\n        if(settled)return;","      const observe=handler=>()=>{","test/linear-event-ownership.test.js"],
+  ["linear media event observation failures settle the active break","src/ads/linear.js","        try{handler()}catch(error){finish('error',error)}","        handler()","test/linear-event-ownership.test.js"],
+  ["linear media errors use one consistent observation","src/ads/linear.js","          const error=video.error;\n          if(error)finish('error',new Error(error.message||'Advertisement playback failed'));","          if(video.error)finish('error',new Error(video.error.message||'Advertisement playback failed'));","test/linear-event-ownership.test.js"],
   ["native timeline avoids pre-metadata range reads","src/native.js","if(transitioning()||video.readyState===0)return {buffered:[],seekable:[]};","if(transitioning())return {buffered:[],seekable:[]};","test/native-timeline-readiness.test.js"],
   ["native timeline resumes at HAVE_METADATA","src/native.js","if(transitioning()||video.readyState===0)return {buffered:[],seekable:[]};","if(transitioning()||video.readyState<2)return {buffered:[],seekable:[]};","test/native-timeline-readiness.test.js"],
   ["native timeline preserves managed transition suppression","src/native.js","if(transitioning()||video.readyState===0)return {buffered:[],seekable:[]};","if(video.readyState===0)return {buffered:[],seekable:[]};","test/native-timeline-readiness.test.js"],

@@ -75,14 +75,24 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
       const listen=(target,name,handler)=>{
         listeners.push([target,name,handler]);target.addEventListener(name,handler);
       };
+      // Media events can arrive outside the promise executor or after a
+      // terminal dispatch has already released this clip's ownership.
+      const observe=handler=>()=>{
+        if(settled)return;
+        try{handler()}catch(error){finish('error',error)}
+      };
       try{
         aborted(signal);
         // A src assignment can precede the native resource transition.
         // Do not complete this clip from an earlier resource's ended state.
-        listen(video,'ended',()=>{
+        listen(video,'ended',observe(()=>{
           if(task.requested&&video.currentSrc===video.src&&video.readyState>=1&&video.ended===true)finish('completed');
-        });
-        listen(video,'error',()=>{if(task.requested&&video.error)finish('error',new Error(video.error.message||'Advertisement playback failed'))});
+        }));
+        listen(video,'error',observe(()=>{
+          if(!task.requested)return;
+          const error=video.error;
+          if(error)finish('error',new Error(error.message||'Advertisement playback failed'));
+        }));
         listen(signal,'abort',()=>finish('error',signal.reason??new Error('Advertising aborted')));
         aborted(signal);
         if(first&&!context.markStarted())throw signal.reason??new Error('Advertising request is no longer current');
