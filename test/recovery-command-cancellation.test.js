@@ -107,3 +107,37 @@ for(const cleanupFailure of [false,true]){
     }finally{f.player.destroy()}
   });
 }
+
+test('explicit cancellation preserves an unclassified aggregate provider failure',async()=>{
+  const f=fixture(),controller=new AbortController(),failure=new AggregateError([Error('provider failure')]);
+  try{
+    await f.player.loadSource(source);
+    const checkpoint=await capturePlaybackCheckpoint(f.player);
+    const pending=recoverVideoPlayback(f.player,{checkpoint,timeoutMs:1000,signal:controller.signal});
+    const rejected=assert.rejects(pending,error=>error===failure);
+    await f.entered.promise;
+    controller.abort();f.held.reject(failure);
+    await rejected;
+    assert.deepEqual(f.calls,['load','load']);
+  }finally{f.player.destroy()}
+});
+
+test('an unclassified aggregate rejection does not notify a disposed automatic recovery observer',async()=>{
+  const f=fixture(),errors=[],results=[];
+  const recovery=createPlaybackRecovery(f.player,{timeoutMs:1000,maxRecoveries:1,shouldRecover:()=>true,
+    onResult:result=>results.push(result),onError:error=>errors.push(error)});
+  try{
+    await f.player.loadSource(source);
+    const remove=f.player.use(recovery.plugin);await flush();
+    f.fail();await f.entered.promise;
+    assert.equal(recovery.getState().busy,true);
+    remove();
+    f.held.reject(new AggregateError([Error('obsolete provider failure')]));
+    await flush();
+    assert.equal(recovery.getState().phase,'disposed');
+    assert.equal(recovery.getState().busy,false);
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(results,[]);
+    assert.deepEqual(f.calls,['load','load']);
+  }finally{f.player.destroy()}
+});
