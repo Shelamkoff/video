@@ -35,13 +35,13 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
     const {context}=session,signal=context.signal;
     return new Promise((resolve,reject)=>{
       const listeners=[];
-      let settled=false,ownsMedia=false,assigningMedia=false,pendingSettlement=null;
+      let settled=false,ownsMedia=false,writingMedia=false,pendingSettlement=null;
       const task={clip,finish:null,requested:false};
       session.task=task;
       const finish=(outcome,error)=>{
         if(settled)return;
         settled=true;session.task=null;
-        if(assigningMedia){pendingSettlement={outcome,error};return}
+        if(writingMedia){pendingSettlement={outcome,error};return}
         release(outcome,error);
       };
       function release(outcome,error){
@@ -57,6 +57,19 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
         if(failures.length){reject(new AggregateError(outcome==='error'?[error,...failures]:failures,'Linear advertisement cleanup failed'));return}
         if(outcome==='error')reject(error);
         else resolve(outcome);
+      }
+      // Terminal callbacks may run inside a borrowed synchronous media
+      // operation. Release after it returns, without awaiting its result.
+      function writeMedia(write){
+        writingMedia=true;
+        try{return write()}
+        finally{
+          writingMedia=false;
+          if(pendingSettlement){
+            const {outcome,error}=pendingSettlement;pendingSettlement=null;
+            release(outcome,error);
+          }
+        }
       }
       task.finish=finish;
       const listen=(target,name,handler)=>{
@@ -77,20 +90,10 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
         if(settled)return;
         aborted(signal);
         ownsMedia=true;
-        // A terminal callback may run before a borrowed setter has finished
-        // assigning the source. Release only after the assignment returns.
-        assigningMedia=true;
-        try{video.src=clip.src}
-        finally{
-          assigningMedia=false;
-          if(pendingSettlement){
-            const {outcome,error}=pendingSettlement;pendingSettlement=null;
-            release(outcome,error);
-          }
-        }
+        writeMedia(()=>{video.src=clip.src});
         if(settled)return;
         task.requested=true;
-        Promise.resolve(video.play()).catch(error=>finish('error',error));
+        Promise.resolve(writeMedia(()=>video.play())).catch(error=>finish('error',error));
       }catch(error){finish('error',error)}
     });
   }
