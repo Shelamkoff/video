@@ -7,9 +7,11 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["DAI ignores failures from obsolete SDK cue probes","src/ads/dai-seek.js","      if(!current())return null;\n      throw error;","      throw error;","test/dai-seek-query-ownership.test.js"],
+  ["DAI preserves failures from current SDK cue probes","src/ads/dai-seek.js","      if(!current())return null;\n      throw error;","      return null;","test/dai-seek-query-ownership.test.js"],
   ["DAI does not inspect stale target cue responses","src/ads/dai-seek.js","    const observed=previousCuePoint(target);\n    if(!current())throw new DaiSeekUnavailableError('DAI seek decision is no longer current');","    const observed=previousCuePoint(target);","test/dai-seek-query-ownership.test.js"],
-  ["DAI avoids SDK probes after cancellation","src/ads/dai-seek.js","    for(const probe of probes){\n      if(!current())return null;","    for(const probe of probes){","test/dai-seek-query-ownership.test.js"],
-  ["DAI does not inspect stale cue probe responses","src/ads/dai-seek.js","      const observed=previousCuePoint(probe);\n      if(!current())return null;","      const observed=previousCuePoint(probe);","test/dai-seek-query-ownership.test.js"],
+  ["DAI avoids SDK probes after cancellation","src/ads/dai-seek.js","      for(const probe of probes){\n        if(!current())return null;","      for(const probe of probes){","test/dai-seek-query-ownership.test.js"],
+  ["DAI does not inspect stale cue probe responses","src/ads/dai-seek.js","        const observed=previousCuePoint(probe);\n        if(!current())return null;","        const observed=previousCuePoint(probe);","test/dai-seek-query-ownership.test.js"],
   ["DAI readiness uses a consistent duration observation","src/ads/dai-seek.js","time(duration)&&duration>0;","time(duration)&&getDuration()>0;","test/dai-seek-state-observation.test.js"],
   ["DAI readiness cannot outlive its cue observation","src/ads/dai-seek.js","return !closed&&points===announced&&time(duration)&&duration>0;","return time(duration)&&duration>0;","test/dai-seek-state-observation.test.js"],
   ["DAI reconfirms VOD before committing a seek","src/ads/dai-seek.js","||!isVod()||closed||","||closed||","test/dai-seek-readiness.test.js"],

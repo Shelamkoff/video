@@ -119,3 +119,65 @@ test('DAI cannot restore a deferred seek cancelled during its final range observ
     assert.ok(f.errors[0] instanceof DaiSeekUnavailableError);
   }finally{p.dispose()}
 });
+
+test('DAI ignores a failed SDK probe after the deferred seek was cancelled',()=>{
+  const f=fixture(),p=f.policy;
+  try{
+    p.request(40);f.complete();f.queries.length=0;
+    f.query(()=>{p.cancel();throw Error('obsolete SDK probe failure')});
+    p.advance();
+    assert.deepEqual(f.queries,[22.5]);
+    assert.deepEqual(f.calls,[20]);
+    assert.deepEqual(f.errors,[]);
+    assert.equal(p.getState().pending,false);
+  }finally{p.dispose()}
+});
+
+test('DAI ignores a cue accessor failure that closes its session during normalization',()=>{
+  const f=fixture(),p=f.policy;
+  p.request(40);f.complete();f.queries.length=0;
+  f.query(()=>({get start(){p.dispose();throw Error('obsolete cue accessor failure')},end:25,played:true}));
+  p.advance();
+  assert.deepEqual(f.queries,[22.5]);
+  assert.deepEqual(f.calls,[20]);
+  assert.deepEqual(f.errors,[]);
+  assert.equal(p.getState().ready,false);
+  assert.equal(p.getState().pending,false);
+});
+
+test('DAI preserves a valid deferred seek when a replaced cue list invalidates a failing probe',()=>{
+  const f=fixture(),p=f.policy;
+  try{
+    p.request(40);f.complete();f.queries.length=0;
+    f.query(()=>{
+      p.updateCuePoints([{...f.point}]);
+      throw Error('obsolete SDK probe failure');
+    });
+    p.advance();
+    assert.deepEqual(f.queries,[22.5]);
+    assert.deepEqual(f.calls,[20]);
+    assert.deepEqual(f.errors,[]);
+    assert.equal(p.getState().pending,true);
+    f.query(time=>time>=20?f.point:null);
+    p.advance();
+    assert.deepEqual(f.calls,[20,40]);
+    assert.equal(p.getState().pending,false);
+    assert.deepEqual(f.errors,[]);
+  }finally{p.dispose()}
+});
+
+test('DAI reports a current SDK probe failure once and releases the failed deferred seek',()=>{
+  const f=fixture(),p=f.policy,failure=Error('current SDK probe failure');
+  try{
+    p.request(40);f.complete();f.queries.length=0;
+    f.query(()=>{throw failure});
+    p.advance();p.advance();
+    assert.deepEqual(f.queries,[22.5]);
+    assert.deepEqual(f.calls,[20]);
+    assert.deepEqual(f.errors,[failure]);
+    assert.equal(p.getState().pending,false);
+    f.query(time=>time>=20?f.point:null);
+    p.request(40);
+    assert.deepEqual(f.calls,[20,40]);
+  }finally{p.dispose()}
+});

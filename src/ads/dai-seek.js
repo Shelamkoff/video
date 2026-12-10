@@ -57,15 +57,21 @@ export function createDaiSeekPolicy({
     // Probe inside the cue first. Some SDK boundaries treat the end as
     // exclusive; use a second probe at the end if the first is inconclusive.
     const probes=[point.start+(point.end-point.start)/2,point.end];
-    for(const probe of probes){
+    try{
+      for(const probe of probes){
+        if(!current())return null;
+        const observed=previousCuePoint(probe);
+        if(!current())return null;
+        if(observed==null)continue;
+        const normalized=cue(observed);
+        if(same(normalized,point))return normalized;
+      }
+      throw new DaiSeekUnavailableError('DAI cue point status could not be verified');
+    }catch(error){
+      // A failed probe may belong to a superseded operation or cue list.
       if(!current())return null;
-      const observed=previousCuePoint(probe);
-      if(!current())return null;
-      if(observed==null)continue;
-      const normalized=cue(observed);
-      if(same(normalized,point))return normalized;
+      throw error;
     }
-    throw new DaiSeekUnavailableError('DAI cue point status could not be verified');
   }
   function plan(target,announced,expected){
     const current=()=>!closed&&points===announced&&pending===expected;
