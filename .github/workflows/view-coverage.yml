@@ -11,6 +11,7 @@ on:
       - 'browser/player.spec.mjs'
       - 'browser/accessibility.spec.mjs'
       - 'browser/view-lifetime.spec.mjs'
+      - 'browser/collection-cleanup.spec.mjs'
       - 'browser/concurrency.spec.mjs'
       - 'playwright.config.mjs'
       - 'src/**'
@@ -34,7 +35,7 @@ jobs:
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: node scripts/browser-fixture.mjs
       - name: Run existing view contracts with V8 coverage enabled
-        run: npx playwright test --project=chromium browser/player.spec.mjs browser/accessibility.spec.mjs browser/view-lifetime.spec.mjs browser/concurrency.spec.mjs
+        run: npx playwright test --project=chromium browser/player.spec.mjs browser/accessibility.spec.mjs browser/view-lifetime.spec.mjs browser/concurrency.spec.mjs browser/collection-cleanup.spec.mjs
       - name: Summarize actual executed source offsets
         if: always()
         run: node scripts/view-coverage.mjs "$VIDEO_VIEW_COVERAGE_DIR"

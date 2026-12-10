@@ -53,15 +53,22 @@ export function mountCollectionSelector(container,collection,{
   function destroy(){
     if(!active)return;
     active=false;
-    try{unsubscribe()}finally{
-      groups.removeEventListener('change',onGroup);items.removeEventListener('change',onItem);root.remove();
+    const failures=[];
+    for(const cleanup of [unsubscribe,()=>groups.removeEventListener('change',onGroup),
+      ()=>items.removeEventListener('change',onItem),()=>root.remove()]){
+      try{cleanup()}catch(error){failures.push(error)}
     }
+    if(failures.length===1)throw failures[0];
+    if(failures.length)throw new AggregateError(failures,'Collection selector cleanup failed');
   }
   try{
     groups.addEventListener('change',onGroup);items.addEventListener('change',onItem);
     unsubscribe=collection.subscribe(value=>{state=value;render()});
     render();container.append(root);
-  }catch(error){destroy();throw error}
+  }catch(error){
+    try{destroy()}catch(cleanup){throw new AggregateError([error,cleanup],'Collection selector initialization failed')}
+    throw error;
+  }
   return Object.freeze({destroy,setDisabled(value){
     if(typeof value!=='boolean')throw new TypeError('Disabled must be boolean');
     if(!active)return;disabled=value;render();
