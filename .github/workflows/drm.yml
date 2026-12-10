@@ -23,13 +23,17 @@ jobs:
   clearkey:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: npm install --ignore-scripts --no-package-lock
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - name: Install pinned Shaka Packager with release digest verification
         shell: bash
@@ -41,10 +45,10 @@ jobs:
           chmod +x "$binary"
           echo "SHAKA_PACKAGER=$binary" >> "$GITHUB_ENV"
       - run: node scripts/drm-fixture.mjs
-      - run: npx playwright test --config=playwright.drm.config.mjs
+      - run: npx playwright test --config=playwright.drm.config.mjs --project=${{ matrix.browser }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: clearkey-evidence-${{ github.run_attempt }}
+          name: clearkey-evidence-${{ matrix.browser }}-${{ github.run_attempt }}
           path: test-results/
           if-no-files-found: warn

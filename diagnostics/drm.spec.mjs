@@ -4,6 +4,41 @@ import {readFileSync} from 'node:fs';
 const clearKeys=JSON.parse(readFileSync(new URL('../.test-media/drm/keys.json',import.meta.url),'utf8'));
 const keyIds=Object.keys(clearKeys);
 
+// Probe the actual fixture codecs independently of the library and SDK. This
+// is diagnostic evidence, not a substitute for the strict playback tests.
+const manifest=readFileSync(new URL('../.test-media/drm/index.mpd',import.meta.url),'utf8');
+const codecs=[...new Set([...manifest.matchAll(/\bcodecs="([^"]+)"/g)].map(match=>match[1]))];
+const audio=codecs.find(codec=>codec.startsWith('mp4a.'));
+const videoCodec=codecs.find(codec=>codec.startsWith('avc1.'));
+
+test('native EME capability for the generated ClearKey CENC fixture',async({page,browserName},testInfo)=>{
+  expect(audio,'fixture AAC codec').toBeTruthy();
+  expect(videoCodec,'fixture AVC codec').toBeTruthy();
+  await page.goto('/browser/streaming.html');
+  const evidence=await page.evaluate(async({audio,videoCodec})=>{
+    const audioType='audio/mp4; codecs="'+audio+'"';
+    const videoType='video/mp4; codecs="'+videoCodec+'"';
+    const mse=window.MediaSource??window.ManagedMediaSource;
+    const result={secureContext:window.isSecureContext,eme:typeof navigator.requestMediaKeySystemAccess==='function',
+      audioType,videoType,mseAudio:mse?.isTypeSupported(audioType)??null,mseVideo:mse?.isTypeSupported(videoType)??null,
+      supported:false,configuration:null,error:null};
+    if(!result.eme){result.error={name:'Unavailable',message:'Native EME API is not exposed'};return result}
+    try{
+      const access=await navigator.requestMediaKeySystemAccess('org.w3.clearkey',[{
+        initDataTypes:['cenc'],audioCapabilities:[{contentType:audioType,encryptionScheme:'cenc'}],
+        videoCapabilities:[{contentType:videoType,encryptionScheme:'cenc'}],
+        distinctiveIdentifier:'optional',persistentState:'optional',sessionTypes:['temporary']
+      }]);
+      result.supported=access.keySystem==='org.w3.clearkey';
+      result.configuration=access.getConfiguration();
+    }catch(error){result.error={name:error?.name??'Error',message:error?.message??String(error)}}
+    return result;
+  },{audio,videoCodec});
+  console.log('ClearKey capability '+JSON.stringify({browserName,...evidence}));
+  await testInfo.attach('clearkey-capability',{body:JSON.stringify(evidence,null,2),contentType:'application/json'});
+  expect(evidence.supported,JSON.stringify(evidence)).toBe(true);
+});
+
 test('owned Shaka session plays protected DASH with real ClearKey and releases media for another protected session',async({page})=>{
   expect(keyIds).toHaveLength(2);
   await page.goto('/browser/streaming.html');
