@@ -5,14 +5,24 @@ const reservedElements=new WeakSet();
 function aborted(signal){
   if(signal.aborted)throw signal.reason??Object.assign(new Error('Advertising aborted'),{name:'AbortError'});
 }
-function clips(input){
+function clips(input,signal){
   if(!Array.isArray(input))throw new TypeError('Expected an array of linear advertisements');
-  return Array.from(input,clip=>{
-    const src=requireMediaUrl(normalizeVideoSource({kind:'native',src:clip?.src}).src,true);
-    const skippableAfter=clip.skippableAfter??null;
-    if(skippableAfter!==null&&(!Number.isFinite(skippableAfter)||skippableAfter<0))throw new RangeError('Invalid skip delay');
-    return Object.freeze({src,skippableAfter});
-  });
+  try{
+    return Array.from(input,clip=>{
+      aborted(signal);
+      const source=clip?.src;
+      aborted(signal);
+      const src=requireMediaUrl(normalizeVideoSource({kind:'native',src:source}).src,true);
+      const skippableAfter=clip.skippableAfter??null;
+      aborted(signal);
+      if(skippableAfter!==null&&(!Number.isFinite(skippableAfter)||skippableAfter<0))throw new RangeError('Invalid skip delay');
+      return Object.freeze({src,skippableAfter});
+    });
+  }catch(error){
+    // Resolver-owned accessors can cancel or throw while being observed.
+    aborted(signal);
+    throw error;
+  }
 }
 
 /** A trusted direct-video ad provider using its own dedicated media element. */
@@ -97,7 +107,7 @@ export function createLinearAdProvider(video,{id='linear',resolveAds}={}){
         const resolved=await resolveAds(context);
         // Cancellation invalidates the resolver result before reading its clips.
         aborted(context.signal);
-        const list=clips(resolved);
+        const list=clips(resolved,context.signal);
         aborted(context.signal);
         if(!list.length)return 'no-fill';
         let skipped=false;

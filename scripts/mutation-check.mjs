@@ -7,6 +7,10 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["linear ads check cancellation before inspecting a resolver clip","src/ads/linear.js","      aborted(signal);\n      const source=clip?.src;","      const source=clip?.src;","test/linear-normalization-ownership.test.js"],
+  ["linear ads stop inspecting after cancelled source observation","src/ads/linear.js","      const source=clip?.src;\n      aborted(signal);","      const source=clip?.src;","test/linear-normalization-ownership.test.js"],
+  ["linear ads stop iterating after cancelled skip delay observation","src/ads/linear.js","      const skippableAfter=clip.skippableAfter??null;\n      aborted(signal);","      const skippableAfter=clip.skippableAfter??null;","test/linear-normalization-ownership.test.js"],
+  ["linear ads preserve cancellation over obsolete accessor failures","src/ads/linear.js","    aborted(signal);\n    throw error;","    throw error;","test/linear-normalization-ownership.test.js"],
   ["linear ads defer cleanup until source assignment finishes","src/ads/linear.js","        if(assigningMedia){pendingSettlement={outcome,error};return}\n","","test/linear-source-ownership.test.js"],
   ["linear skip compares the validated position to the threshold","src/ads/linear.js","position<task.clip.skippableAfter","video.currentTime<task.clip.skippableAfter","test/linear-skip-ownership.test.js"],
   ["linear skip rechecks clip ownership after media observation","src/ads/linear.js","      if(active?.task!==task||context.signal.aborted)return false;","","test/linear-skip-ownership.test.js"],
@@ -759,7 +763,7 @@ const mutants=[
     "if(settled||manager||acquiringManager)return;",
     "test/ima-ads.test.js"
   ],
-  ["linear ads discard cancelled resolver data before inspection","src/ads/linear.js","        aborted(context.signal);\n        const list=clips(resolved);","        const list=clips(resolved);","test/linear-resolution-ownership.test.js"],
+  ["linear ads discard cancelled resolver data before inspection","src/ads/linear.js","        aborted(context.signal);\n        const list=clips(resolved,context.signal);","        const list=clips(resolved,context.signal);","test/linear-resolution-ownership.test.js"],
   ["linear ad end requires current resource identity","src/ads/linear.js","task.requested&&video.currentSrc===video.src&&video.readyState>=1&&video.ended===true","task.requested&&video.readyState>=1&&video.ended===true","test/linear-ads.test.js"],
   ["linear ad end requires replacement metadata","src/ads/linear.js","task.requested&&video.currentSrc===video.src&&video.readyState>=1&&video.ended===true","task.requested&&video.currentSrc===video.src&&video.ended===true","test/linear-ads.test.js"],
   ["linear ad outcome observes cancellation after terminal cleanup","src/ads/linear.js","        aborted(context.signal);\n        return skipped?'skipped':'completed';","        return skipped?'skipped':'completed';","test/linear-ads.test.js"],
