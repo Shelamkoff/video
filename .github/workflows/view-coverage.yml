@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      VIDEO_VIEW_COVERAGE_DIR: ${{ github.workspace }}/.view-coverage
+      VIDEO_VIEW_COVERAGE_DIR: ${{ github.workspace }}/view-coverage-evidence
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
