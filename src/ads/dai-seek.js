@@ -53,31 +53,36 @@ export function createDaiSeekPolicy({
     }
     if(current())notify();
   }
-  function fresh(point){
+  function fresh(point,current){
     // Probe inside the cue first. Some SDK boundaries treat the end as
     // exclusive; use a second probe at the end if the first is inconclusive.
     const probes=[point.start+(point.end-point.start)/2,point.end];
     for(const probe of probes){
+      if(!current())return null;
       const observed=previousCuePoint(probe);
+      if(!current())return null;
       if(observed==null)continue;
       const normalized=cue(observed);
       if(same(normalized,point))return normalized;
     }
     throw new DaiSeekUnavailableError('DAI cue point status could not be verified');
   }
-  function plan(target,announced){
+  function plan(target,announced,expected){
+    const current=()=>!closed&&points===announced&&pending===expected;
     if(!ready()||points!==announced)throw new DaiSeekUnavailableError('DAI VOD cue points are not ready');
     if(!time(target)||target>getDuration())throw new RangeError('DAI seek target is outside the stream');
     // Cross-check the latest SDK cue point against the announced geometry.
     // Unknown or changed metadata must not become permission to skip.
     const observed=previousCuePoint(target);
+    if(!current())throw new DaiSeekUnavailableError('DAI seek decision is no longer current');
     if(observed!=null){
       const latest=cue(observed);
       if(!announced.some(point=>same(point,latest))||latest.start>target)throw new DaiSeekUnavailableError('DAI cue point list changed');
     }
     for(const point of announced){
       if(point.start>=target)break;
-      const value=fresh(point);
+      const value=fresh(point,current);
+      if(!value||!current())throw new DaiSeekUnavailableError('DAI seek decision is no longer current');
       if(!value.played)return {target,point:value,breakActive:false,started:false,ended:false};
     }
     return null;
@@ -109,7 +114,7 @@ export function createDaiSeekPolicy({
       if(!time(position)||position>getDuration())throw new DaiSeekUnavailableError('DAI position is not available');
       // An SDK ad-state notification can lag a native media event.
       if(announced.some(point=>position>point.start&&position<point.end))throw new DaiSeekUnavailableError('Current position lies inside a DAI ad break');
-      const operation=plan(target,announced);
+      const operation=plan(target,announced,null);
       const destination=operation?.point.start??target;
       issue(destination,operation,announced,null);
     }finally{planning=false}
@@ -143,16 +148,17 @@ export function createDaiSeekPolicy({
     try{
       if(!ready()){cancel();return}
       const announced=points;
+      const current=()=>!closed&&points===announced&&pending===operation;
       observeBreakPosition(operation);
       if(!operation.ended||isAd()||isSeeking())return;
       const position=getPosition();
       if(!time(position)||position<operation.point.end)return;
       // The SDK may publish its played flag after AD_BREAK_ENDED. Wait
       // until an observed update confirms it; never synthesize completion.
-      if(!fresh(operation.point).played)return;
+      if(!fresh(operation.point,current)?.played)return;
       if(pending!==operation||closed||points!==announced)return;
       if(operation.target<=position){pending=null;notify();return}
-      const next=plan(operation.target,announced);
+      const next=plan(operation.target,announced,operation);
       if(next&&next.point.start<=operation.point.start)throw new DaiSeekUnavailableError('DAI snapback did not advance');
       issue(next?.point.start??operation.target,next,announced,operation);
     }catch(error){

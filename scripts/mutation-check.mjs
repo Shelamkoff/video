@@ -7,6 +7,9 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["DAI does not inspect stale target cue responses","src/ads/dai-seek.js","    const observed=previousCuePoint(target);\n    if(!current())throw new DaiSeekUnavailableError('DAI seek decision is no longer current');","    const observed=previousCuePoint(target);","test/dai-seek-query-ownership.test.js"],
+  ["DAI avoids SDK probes after cancellation","src/ads/dai-seek.js","    for(const probe of probes){\n      if(!current())return null;","    for(const probe of probes){","test/dai-seek-query-ownership.test.js"],
+  ["DAI does not inspect stale cue probe responses","src/ads/dai-seek.js","      const observed=previousCuePoint(probe);\n      if(!current())return null;","      const observed=previousCuePoint(probe);","test/dai-seek-query-ownership.test.js"],
   ["DAI readiness uses a consistent duration observation","src/ads/dai-seek.js","time(duration)&&duration>0;","time(duration)&&getDuration()>0;","test/dai-seek-state-observation.test.js"],
   ["DAI readiness cannot outlive its cue observation","src/ads/dai-seek.js","return !closed&&points===announced&&time(duration)&&duration>0;","return time(duration)&&duration>0;","test/dai-seek-state-observation.test.js"],
   ["DAI reconfirms VOD before committing a seek","src/ads/dai-seek.js","||!isVod()||closed||","||closed||","test/dai-seek-readiness.test.js"],
@@ -1334,8 +1337,8 @@ const mutants=[
   ["DAI revalidates the final destination against current duration","src/ads/dai-seek.js","||destination>duration||(operation?.target??destination)>duration","||(operation?.target??0)>duration","test/dai-seek.test.js"],
   ["DAI revalidates the original deferred target against current duration","src/ads/dai-seek.js","||(operation?.target??destination)>duration","","test/dai-seek.test.js"],
   ["DAI reserves seek planning before SDK callbacks","src/ads/dai-seek.js","if(writing||planning||pending)throw new DaiSeekUnavailableError('A DAI seek is already pending');","if(writing||pending)throw new DaiSeekUnavailableError('A DAI seek is already pending');","test/dai-seek.test.js"],
-  ["DAI commits only against the planned cue list","src/ads/dai-seek.js","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||pending!==expected)","test/dai-seek.test.js"],
-  ["DAI continuation cannot restore a cancelled operation","src/ads/dai-seek.js","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced)","test/dai-seek.test.js"],
+  ["DAI commits only against the planned cue list","src/ads/dai-seek.js","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||pending!==expected)","test/dai-seek-query-ownership.test.js"],
+  ["DAI continuation cannot restore a cancelled operation","src/ads/dai-seek.js","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced||pending!==expected)","if(isAd()||isSeeking()||!isUsable()||!isVod()||closed||points!==announced)","test/dai-seek-query-ownership.test.js"],
   [
     "DAI snapback earliest unplayed cue",
     "src/ads/dai-seek.js",
@@ -1353,7 +1356,7 @@ const mutants=[
   [
     "DAI snapback requires fresh SDK completion",
     "src/ads/dai-seek.js",
-    "if(!fresh(operation.point).played)return;",
+    "if(!fresh(operation.point,current)?.played)return;",
     "if(false)return;",
     "test/dai-seek.test.js"
   ],
