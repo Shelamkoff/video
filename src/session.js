@@ -184,7 +184,10 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
           // is detached by activation; keep this subscription after adoption.
           if(!entry.session.player.destroyed)observeCandidateErrors(entry);
           requireCandidate();
-          try{await entry.session.activate()}
+          try{
+            if(entry.session.player.destroyed)throw new PreparedVideoSourceUnavailableError('Prepared player has been destroyed');
+            await entry.session.activate();
+          }
           catch(error){
             if(!(error instanceof PreparedVideoSourceUnavailableError))throw error;
             // A failed speculative session is disposable. Only this explicit
