@@ -18,8 +18,10 @@ export function createPlaylistPreload(manager,playlist,{
   let phase='idle',nextId=null;
   function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Host observers do not own preparation. */}}
   function ownsSlot(){
-    return ownedRevision!==null&&(ownedId===undefined?manager.preparationReserved:
-      ownedId!==null&&manager.preparationId===ownedId);
+    // During synchronous admission the reservation is provisional: a
+    // reentrant refresh must not revoke it before prepare() returns its id.
+    return ownedRevision!==null&&(!!job?.admission||(ownedId===undefined?manager.preparationReserved:
+      ownedId!==null&&manager.preparationId===ownedId));
   }
   function forgetSlot(){
     ownedRevision=null;ownedId=null;
