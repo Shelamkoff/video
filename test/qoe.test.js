@@ -417,3 +417,114 @@ test('QoE cannot count an old playback error after a snapshot observer replaces 
     assert.equal(f.qoe.getMetrics().fatalErrors,1);
   }finally{f.player.destroy()}
 });
+
+test('QoE discards outstanding diagnostics after a failed state observation',async()=>{
+  const f=fixture(),hold=deferred(),failure=Error('state read failed');
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    f.update(100,{paused:false,currentTime:1},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+    f.diagReader(()=>hold.promise);await flush();
+    f.stateReader(()=>{throw failure});await flush();
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    assert.deepEqual(f.reports,[failure]);
+    hold.resolve({width:9999,renditionId:'obsolete',totalVideoFrames:500,droppedVideoFrames:50});
+    await flush();
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,10);
+    f.diagReader(null);f.stateReader(null);await flush();
+    assert.equal(f.qoe.getMetrics().diagnostics.width,640);
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,10);
+  }finally{hold.resolve({});f.player.destroy()}
+});
+
+for(const outcome of ['resolve','reject']){
+  test('QoE recovers diagnostics independently of an obsolete pending '+outcome,async()=>{
+    const f=fixture(),hold=deferred(),failure=Error('state read failed');
+    f.player.use(f.qoe.plugin);await flush();
+    try{
+      f.update(100,{paused:false,currentTime:1},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+      f.diagReader(()=>hold.promise);await flush();
+      f.stateReader(()=>{throw failure});await flush();
+      assert.equal(f.qoe.getMetrics().diagnostics,null);
+      f.update(200,{currentTime:2},{renditionId:'b',totalVideoFrames:60,droppedVideoFrames:6});
+      f.diagReader(null);f.stateReader(null);await flush();
+      const recovered=f.qoe.getMetrics();
+      assert.equal(recovered.diagnostics.renditionId,'b');
+      assert.equal(recovered.observedTotalFrames,10);
+      assert.equal(recovered.observedDroppedFrames,1);
+      assert.equal(recovered.renditionSwitches,0);
+      const publications=f.snapshots.length,reports=f.reports.slice();
+      if(outcome==='resolve')hold.resolve({width:9999,renditionId:'obsolete',totalVideoFrames:500,droppedVideoFrames:50});
+      else hold.reject(Error('obsolete diagnostic failure'));
+      await flush();
+      assert.deepEqual(f.qoe.getMetrics(),recovered);
+      assert.equal(f.snapshots.length,publications);
+      assert.deepEqual(f.reports,reports);
+      f.update(300,{currentTime:3},{totalVideoFrames:70,droppedVideoFrames:8});await flush();
+      assert.equal(f.qoe.getMetrics().observedTotalFrames,20);
+      assert.equal(f.qoe.getMetrics().observedDroppedFrames,3);
+      assert.equal(f.qoe.getMetrics().droppedFrameRatio,.15);
+    }finally{hold.resolve({});f.player.destroy()}
+  });
+}
+
+test('QoE recovers telemetry immediately after a failed observation within the diagnostic throttle interval',async()=>{
+  const f=fixture({diagnosticIntervalMs:500});
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    assert.equal(f.diagReads(),1);
+    f.stateReader(()=>{throw Error('state read failed')});await flush();
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    f.update(100,{paused:false,currentTime:1},{totalVideoFrames:100,droppedVideoFrames:10});
+    f.stateReader(null);await flush();
+    assert.equal(f.diagReads(),2);
+    assert.equal(f.qoe.getMetrics().diagnostics.totalVideoFrames,100);
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,null);
+    assert.equal(f.qoe.getMetrics().observedDroppedFrames,null);
+    f.update(599,{currentTime:2},{totalVideoFrames:110,droppedVideoFrames:11});await flush();
+    assert.equal(f.diagReads(),2);
+    f.update(600,{currentTime:3},{totalVideoFrames:120,droppedVideoFrames:12});await flush();
+    assert.equal(f.diagReads(),3);
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,20);
+    assert.equal(f.qoe.getMetrics().observedDroppedFrames,2);
+  }finally{f.player.destroy()}
+});
+
+test('QoE preserves the observed buffering episode across a failed state read',async()=>{
+  const f=fixture({},false);
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    f.update(100,{paused:false,currentTime:1});await flush();
+    f.update(200,{currentTime:2});await flush();
+    f.update(300,{buffering:true});await flush();
+    f.update(500,{});await flush();
+    const before=f.qoe.getMetrics();
+    assert.equal(before.rebufferingEpisodes,1);
+    assert.equal(before.observedRebufferingSeconds,.2);
+    f.stateReader(()=>{throw Error('state read failed')});await flush();
+    f.update(900,{});f.stateReader(null);await flush();
+    assert.equal(f.qoe.getMetrics().observedRebufferingSeconds,before.observedRebufferingSeconds);
+    assert.equal(f.qoe.getMetrics().rebufferingEpisodes,before.rebufferingEpisodes);
+    f.update(1000,{buffering:false});await flush();
+    f.update(1100,{buffering:true});await flush();
+    assert.equal(f.qoe.getMetrics().rebufferingEpisodes,2);
+  }finally{f.player.destroy()}
+});
+
+test('QoE excludes frame deltas crossing a failed state observation even without pending telemetry',async()=>{
+  const f=fixture();
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    f.update(100,{paused:false,currentTime:1},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+    f.stateReader(()=>{throw Error('state read failed')});await flush();
+    f.update(200,{currentTime:2},{renditionId:'b',totalVideoFrames:100,droppedVideoFrames:10});
+    f.stateReader(null);await flush();
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,10);
+    assert.equal(f.qoe.getMetrics().observedDroppedFrames,1);
+    assert.equal(f.qoe.getMetrics().renditionSwitches,0);
+    f.update(300,{currentTime:3},{totalVideoFrames:110,droppedVideoFrames:12});await flush();
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,20);
+    assert.equal(f.qoe.getMetrics().observedDroppedFrames,3);
+    assert.equal(f.qoe.getMetrics().renditionSwitches,0);
+  }finally{f.player.destroy()}
+});

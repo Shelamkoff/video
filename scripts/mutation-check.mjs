@@ -318,6 +318,12 @@ const mutants=[
     "test/media-events.test.js"
   ],
   ["analytics checks source ownership after clock","src/plugins/analytics.js","if(current())observe(state,time);","observe(state,time);","test/analytics.test.js"],
+  ["QoE preserves observed phase across failed state reads","src/plugins/qoe.js","          if(previous)previous.time=null;","          previous=null;","test/qoe.test.js"],
+  ["QoE excludes invalidated state timing baseline","src/plugins/qoe.js","    const continuous=previous&&previous.time!==null&&usableGap(previous.time,time);","    const continuous=previous&&usableGap(previous.time,time);","test/qoe.test.js"],
+  ["QoE detaches pending diagnostics on failed state reads","src/plugins/qoe.js","          diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;","          lastDiagnosticRequest=null;diagnosticBaseline=null;","test/qoe.test.js"],
+  ["QoE resets diagnostic throttle after failed state observation","src/plugins/qoe.js","          diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;","          diagnosticRead=null;diagnosticBaseline=null;","test/qoe.test.js"],
+  ["QoE clears stale telemetry after failed state observation","src/plugins/qoe.js","          metrics.diagnostics=null;startup=null;","          startup=null;","test/qoe.test.js"],
+  ["QoE discards diagnostic counter baseline across a failed state observation","src/plugins/qoe.js","          diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;","          diagnosticRead=null;lastDiagnosticRequest=null;","test/qoe.test.js"],
   ["QoE rechecks gate ownership after callback","src/plugins/qoe.js","    if(!alive(beforeGate))return false;","","test/qoe.test.js"],
   ["QoE rechecks synchronization ownership after publishing","src/plugins/qoe.js","    return alive(committed);","    return true;","test/qoe.test.js"],
   ["QoE skips playback errors when synchronization is invalidated","src/plugins/qoe.js","if(!sync()||!active||gate)return","sync();if(!active||gate)return","test/qoe.test.js"],

@@ -79,7 +79,7 @@ export function createVideoQoE(player,{
   function observeState(state,time){
     const value=position(state.currentTime);
     const previousPhase=previous?.phase;
-    const continuous=previous&&usableGap(previous.time,time);
+    const continuous=previous&&previous.time!==null&&usableGap(previous.time,time);
     const observedPhase=phaseOf(state,progressed);
     // A seek or a loading interval cannot establish forward playback progress.
     if(observedPhase==='seeking'||observedPhase==='ended'){startup=null}
@@ -159,7 +159,16 @@ export function createVideoQoE(player,{
         observeState(state,time);publish();
         if(stateRead===token&&current(token)&&!player.sourceLoading&&
           metrics.phase!=='loading'&&metrics.phase!=='seeking'&&metrics.phase!=='unknown')refreshDiagnostics(time);
-      }catch(error){if(active&&stateRead===token){previous=null;diagnosticBaseline=null;startup=null;report(error)}}
+      }catch(error){
+        if(active&&stateRead===token){
+          // A failed observation breaks temporal continuity, not the last
+          // observed phase. In-flight telemetry cannot bridge this gap.
+          if(previous)previous.time=null;
+          diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;
+          metrics.diagnostics=null;startup=null;
+          report(error);
+        }
+      }
       finally{if(stateRead===token){stateRead=null;if(stateDirty&&active)refresh()}}
     })();
   }
