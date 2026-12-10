@@ -1212,8 +1212,8 @@ const mutants=[
   [
     "preload respects host eligibility decision",
     "src/plugins/preload.js",
-    "if(!permitted||!current())return;",
-    "if(!current())return;",
+    "if(!permitted||!current()||dirty)return;",
+    "if(!current()||dirty)return;",
     "test/preload.test.js"
   ],
   [
