@@ -7,12 +7,20 @@ on:
       - '.github/workflows/external-sdk.yml'
       - 'browser/external/**'
       - 'playwright.external.config.mjs'
+      - 'src/embeds.js'
+      - 'src/youtube.js'
+      - 'src/vimeo.js'
+      - 'src/index.js'
+      - 'src/browser.js'
+      - 'src/source.js'
+      - 'src/media-events.js'
+      - 'src/media-errors.js'
 permissions:
   contents: read
 jobs:
   external:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

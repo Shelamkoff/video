@@ -12,8 +12,12 @@ const sources={
   vimeo:vimeoSource.href
 };
 
-for(const kind of ['youtube','vimeo']){
-  test('real '+kind+' iframe readiness, controls, playback and ownership',async({page})=>{
+// Lifecycle acceptance is independent of permission to play the fixture.
+// Keep the full playback test and its direct SDK control as separate gates.
+for(const kind of ['youtube','vimeo'])for(const scenario of ['lifecycle','playback']){
+  const title=scenario==='playback'?'real '+kind+' iframe readiness, controls, playback and ownership':
+    'real '+kind+' iframe readiness, mute and cleanup without playback';
+  test(title,async({page})=>{
     const networkFailures=[];
     page.on('requestfailed',request=>{
       try{
@@ -48,32 +52,40 @@ for(const kind of ['youtube','vimeo']){
         const factory=kind==='youtube'?createYouTubeSourceFactory(window.YT.Player,{container,timeoutMs:20000}):createVimeoSourceFactory(window.Vimeo.Player,{container,timeoutMs:20000});
         const session=await openVideoSource(source,{factories:{[kind]:factory}});
         const errors=[],commands=[];
-        const off=session.player.subscribeErrors(error=>errors.push(error));
+        // Publish the accepted session before further SDK subscriptions so
+        // the failure path can still release it if registration throws.
+        const record=window.externalTest={session,errors,commands,off:()=>{}};
+        record.off=session.player.subscribeErrors(error=>errors.push(error));
         play.addEventListener('click',()=>{session.player.play().then(()=>commands.push('play'),error=>commands.push(String(error)))});
         pause.addEventListener('click',()=>{session.player.pause().then(()=>commands.push('pause'),error=>commands.push(String(error)))});
-        window.externalTest={session,errors,commands,off};
       },{kind,source:sources[kind]});
       await expect(page.locator('#embed-test iframe')).toHaveCount(1);
       expect(await page.evaluate(()=>window.externalTest.session.player.sourceRevision)).toBe(0);
       const state=()=>page.evaluate(()=>window.externalTest.session.player.getState());
       await page.evaluate(()=>window.externalTest.session.player.setMuted(true));
       await expect.poll(async()=> (await state()).muted,{timeout:10000}).toBe(true);
-      await page.getByRole('button',{name:'Play via SDK'}).click();
-      await expect.poll(async()=> (await state()).currentTime??0,{timeout:25000}).toBeGreaterThan(.1);
-      await expect.poll(async()=> (await state()).duration??0,{timeout:10000}).toBeGreaterThan(1);
-      await page.getByRole('button',{name:'Pause via SDK'}).click();
-      await expect.poll(async()=> (await state()).paused,{timeout:10000}).toBe(true);
-      await page.evaluate(()=>window.externalTest.session.player.seek(1));
-      await expect.poll(async()=> (await state()).currentTime,{timeout:10000}).toBeCloseTo(1,0);
-      expect(await page.evaluate(()=>window.externalTest.errors.filter(e=>e.fatal===true))).toEqual([]);
-      expect(await page.evaluate(()=>window.externalTest.commands)).toEqual(['play','pause']);
+      if(scenario==='playback'){
+        await page.getByRole('button',{name:'Play via SDK'}).click();
+        await expect.poll(async()=> (await state()).currentTime??0,{timeout:25000}).toBeGreaterThan(.1);
+        await expect.poll(async()=> (await state()).duration??0,{timeout:10000}).toBeGreaterThan(1);
+        await page.getByRole('button',{name:'Pause via SDK'}).click();
+        await expect.poll(async()=> (await state()).paused,{timeout:10000}).toBe(true);
+        await page.evaluate(()=>window.externalTest.session.player.seek(1));
+        await expect.poll(async()=> (await state()).currentTime,{timeout:10000}).toBeCloseTo(1,0);
+        expect(await page.evaluate(()=>window.externalTest.errors.filter(e=>e.fatal===true))).toEqual([]);
+        expect(await page.evaluate(()=>window.externalTest.commands)).toEqual(['play','pause']);
+      }else{
+        expect(await page.evaluate(()=>window.externalTest.errors.filter(e=>e.fatal===true))).toEqual([]);
+        expect(await page.evaluate(()=>window.externalTest.commands)).toEqual([]);
+      }
       await page.evaluate(async()=>{window.externalTest.off();await window.externalTest.session.destroy()});
       await expect(page.locator('#embed-test iframe')).toHaveCount(0);
       await expect(page.locator('#unrelated')).toHaveText('Owned by application');
-      console.log('External SDK smoke verified: '+kind);
+      expect(await page.evaluate(()=>window.externalTest.session.player.destroyed)).toBe(true);
+      console.log('External SDK smoke verified: '+kind+' / '+scenario);
     }finally{
       const evidence=await page.evaluate(()=>window.externalTest?{errors:window.externalTest.errors,commands:window.externalTest.commands}:null).catch(()=>null);
-      console.log('External SDK evidence',JSON.stringify({kind,networkFailures:networkFailures.slice(0,20),evidence}));
+      console.log('External SDK evidence',JSON.stringify({kind,scenario,networkFailures:networkFailures.slice(0,20),evidence}));
       await page.evaluate(async()=>{if(window.externalTest){window.externalTest.off();await window.externalTest.session.destroy()}}).catch(()=>{});
     }
   });
