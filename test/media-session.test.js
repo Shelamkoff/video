@@ -400,3 +400,48 @@ test('a gate-triggered source switch cannot publish a playback observation for t
   assert.equal(p.position.some(value=>value?.position===42),false);
   f.player.destroy();
 });
+
+test('a failed position publication can be retried on the next equivalent observation',async()=>{
+  const f=fixture(),p=platform(),errors=[];
+  const controller=bridge(f,p,{onError:error=>errors.push(error)});
+  f.player.use(controller.plugin);await flush();
+  const publish=p.session.setPositionState.bind(p.session);
+  const failure=Error('temporary platform failure');
+  let fail=true;
+  p.session.setPositionState=value=>{
+    if(fail){fail=false;throw failure}
+    publish(value);
+  };
+  try{
+    f.update({currentTime:42});await flush();
+    assert.deepEqual(errors,[failure]);
+    assert.deepEqual(p.position.at(-1),{duration:100,position:20,playbackRate:1});
+    controller.refresh();await flush();
+    assert.deepEqual(p.position.at(-1),{duration:100,position:42,playbackRate:1});
+    const writes=p.position.length;
+    controller.refresh();await flush();
+    assert.equal(p.position.length,writes);
+  }finally{f.player.destroy()}
+});
+
+test('a failed position clear is retried while the content gate remains blocked',async()=>{
+  const f=fixture(),p=platform(),errors=[];let blocked=false;
+  const controller=bridge(f,p,{blocked:()=>blocked,onError:error=>errors.push(error)});
+  f.player.use(controller.plugin);await flush();
+  const publish=p.session.setPositionState.bind(p.session);
+  const failure=Error('temporary clear failure');
+  let fail=true;
+  p.session.setPositionState=value=>{
+    if(value===undefined&&fail){fail=false;throw failure}
+    publish(value);
+  };
+  try{
+    blocked=true;controller.refresh();await flush();
+    assert.deepEqual(errors,[failure]);
+    controller.refresh();await flush();
+    assert.equal(p.position.at(-1),null);
+    const writes=p.position.length;
+    controller.refresh();await flush();
+    assert.equal(p.position.length,writes);
+  }finally{f.player.destroy()}
+});

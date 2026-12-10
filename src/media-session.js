@@ -68,7 +68,15 @@ export function createVideoMediaSession(player,{
     if(signature===lastPosition)return;
     lastPosition=signature;
     try{if(value===null)session.setPositionState();else session.setPositionState(value)}
-    catch(error){if(error?.name==='NotSupportedError')positionSupported=false;else report(error)}
+    catch(error){
+      if(error?.name==='NotSupportedError')positionSupported=false;
+      else{
+        // A failed write is not a published observation. Retry on a later
+        // refresh without invalidating a different reentrant publication.
+        if(lastPosition===signature)lastPosition=unset;
+        report(error);
+      }
+    }
   }
   function clearObservation(){publishPlayback('none');publishPosition(null)}
   function invalidateRead(){readToken=null;dirty=false}
