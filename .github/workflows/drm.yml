@@ -1,0 +1,50 @@
+name: Real ClearKey DRM smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/drm.yml'
+      - 'playwright.drm.config.mjs'
+      - 'diagnostics/drm.spec.mjs'
+      - 'scripts/drm-fixture.mjs'
+      - 'scripts/browser-server.mjs'
+      - 'src/browser.js'
+      - 'src/shaka.js'
+      - 'src/native.js'
+      - 'src/index.js'
+      - 'src/media-events.js'
+      - 'src/media-errors.js'
+      - 'src/diagnostics.js'
+      - 'package.json'
+permissions:
+  contents: read
+jobs:
+  clearkey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx playwright install --with-deps chromium
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Install pinned Shaka Packager with release digest verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/packager-linux-x64"
+          curl --fail --location --silent --show-error --retry 2 -o "$binary" https://github.com/shaka-project/shaka-packager/releases/download/v3.9.3/packager-linux-x64
+          echo "7a3cf35ad146fd7810b4ededab363c8a3e6121d1b2c8391f53863126186f9ee6  $binary" | sha256sum -c -
+          chmod +x "$binary"
+          echo "SHAKA_PACKAGER=$binary" >> "$GITHUB_ENV"
+      - run: node scripts/drm-fixture.mjs
+      - run: npx playwright test --config=playwright.drm.config.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clearkey-evidence-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: warn
