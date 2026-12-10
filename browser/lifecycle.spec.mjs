@@ -187,6 +187,10 @@ test('24 complete native sessions adopt prepared media and release views and ins
         require(system.supported,'Chromium MediaSession missing');
         player.use(analytics.plugin);player.use(qoe.plugin);player.use(system.plugin);
         system.setMetadata({title:'First '+id});
+        // Only the existing warm-up cycle: let Chromium render native
+        // controls before replacing them. Their internal SVG documents can
+        // otherwise be allocated lazily during a later measured cycle.
+        if(id===0)await settle();
         view=mountVideoView(first,player,{video:firstVideo,title:'First '+id,autoChapters:false,hideDelay:0});
         trackView(view,first);
         await settle();
@@ -210,6 +214,7 @@ test('24 complete native sessions adopt prepared media and release views and ins
         require(player.sourceRevision===oldRevision+1&&!manager.preparationReserved,'Preparation reservation not consumed');
         adoptions++;
         system.setMetadata({title:'Second '+id});
+        if(id===0)await settle();
         view=mountVideoView(hidden,player,{video:prepared,title:'Second '+id,autoChapters:false,hideDelay:0});
         trackView(view,hidden);
         await waitForVideoReady(player,{timeoutMs:8000});
@@ -373,7 +378,11 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
       const session=navigator.mediaSession;
       try{
         first=surface('/test-media/sintel/trailer.mp4',false);
-        await ready(first.video);mount(first);await settle();
+        await ready(first.video);
+        // Match the native-control rendering opportunity in the managed
+        // warm-up without changing any measured playback cycle.
+        if(completed===0)await settle();
+        mount(first);await settle();
         session.setActionHandler('play',()=>{void first.video.play()});
         session.setActionHandler('pause',()=>first.video.pause());
         session.metadata=new MediaMetadata({title:'First '+completed});
@@ -385,6 +394,7 @@ test('native-only lifecycle baseline repeats equivalent media and system metadat
         release(first);first=null;
         session.playbackState='none';session.setPositionState();
         second.root.hidden=false;second.root.inert=false;
+        if(completed===0)await settle();
         mount(second);await settle();
         session.setActionHandler('play',()=>{void second.video.play()});
         session.setActionHandler('pause',()=>second.video.pause());
