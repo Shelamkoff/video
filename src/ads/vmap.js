@@ -211,14 +211,12 @@ export function createVmapImaRequestFactory({getPlan,createRequest}={}){
     const request=await createRequest(context,entry);
     if(context.signal.aborted)throw context.signal.reason;
     if(!request||typeof request!=='object')throw new TypeError('Expected a fresh IMA AdsRequest');
-    // Exactly one response is set. The host still owns consent and dimensions.
-    if(source.kind==='tag'){
-      if(request.adsResponse)throw new TypeError('IMA request already contains an inline response');
-      request.adTagUrl=source.uri;
-    }else{
-      if(request.adTagUrl)throw new TypeError('IMA request already contains an ad tag URL');
-      request.adsResponse=source.xml;
-    }
+    // Require a fresh request, including when its preconfigured source has
+    // the same kind as the VMAP source. Empty SDK defaults remain valid.
+    if(request.adsResponse)throw new TypeError('IMA request already contains an inline response');
+    if(request.adTagUrl)throw new TypeError('IMA request already contains an ad tag URL');
+    if(source.kind==='tag')request.adTagUrl=source.uri;
+    else request.adsResponse=source.xml;
     return request;
   };
 }
