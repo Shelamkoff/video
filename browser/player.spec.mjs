@@ -615,7 +615,7 @@ test('native control view routes play through an optional host command and leave
 });
 
 
-test('series and ads demo plays actual ad media before content, skips, and changes season',async({page})=>{
+test('series and ads demo plays actual ad media before content, skips, and changes season',async({page},testInfo)=>{
   await page.goto('/extensions.html');
   const season=page.getByLabel('Season',{exact:true}),episode=page.getByLabel('Episode',{exact:true});
   await expect(season).toHaveValue('season-1');await expect(episode).toHaveValue('s1e1');
@@ -626,14 +626,81 @@ test('series and ads demo plays actual ad media before content, skips, and chang
   await expect.poll(()=>adVideo.evaluate(el=>el.currentTime),{timeout:10000}).toBeGreaterThan(.1);
   expect(await content.evaluate(el=>el.paused)).toBe(true);
   const skip=page.getByRole('button',{name:'Skip ad',exact:true});
-  await expect(skip).toBeEnabled({timeout:10000});await skip.click();
-  await expect(ad).toBeHidden();
+  await expect(skip).toBeEnabled({timeout:10000});
+  await page.evaluate(()=>{
+    const button=document.querySelector('#skip-ad'),panel=document.querySelector('#advertisement'),video=document.querySelector('#ad-media');
+    const events=[],controller=new AbortController();
+    const sample=()=>({disabled:button.disabled,label:button.textContent,hidden:panel.hidden,
+      position:video.currentTime,readyState:video.readyState,sourceMatches:video.currentSrc===video.src});
+    const before=sample();
+    for(const name of ['pointerdown','mousedown','pointerup','mouseup','click'])document.addEventListener(name,event=>{
+      if(events.length>=32)return;
+      events.push({type:event.type,target:event.target?.id||event.target?.localName||null,
+        onButton:event.composedPath().includes(button),trusted:event.isTrusted,...sample()});
+    },{capture:true,signal:controller.signal});
+    window.adSkipEvidence=()=>{controller.abort();return {before,events,after:sample()}};
+  });
+  try{
+    await skip.click();
+    await expect(ad).toBeHidden();
+  }finally{
+    const evidence=await page.evaluate(()=>window.adSkipEvidence()).catch(error=>({collectionError:String(error)}));
+    console.log('ad skip evidence',JSON.stringify(evidence));
+    await testInfo.attach('ad-skip-evidence',{body:JSON.stringify(evidence,null,2),contentType:'application/json'});
+  }
   await expect.poll(()=>content.evaluate(el=>el.paused),{timeout:10000}).toBe(false);
   await expect.poll(()=>adVideo.evaluate(el=>({paused:el.paused,src:el.getAttribute('src')}))).toEqual({paused:true,src:null});
   await expect(season).toBeEnabled();await season.selectOption('season-2');
   await expect(episode).toHaveValue('s2e1');
   await expect(page.locator('#player [data-vp=title]')).toHaveText('Sintel — reprise');
   await expect(page.locator('#demo-error')).toBeHidden();
+});
+
+test('advertising controls preserve their DOM when the observed labels and eligibility are unchanged',async({page})=>{
+  await page.goto('/extensions.html');
+  const result=await page.evaluate(()=>{
+    const panel=document.querySelector('#advertisement'),button=document.querySelector('#skip-ad'),counter=document.querySelector('#ad-time'),video=document.querySelector('#ad-media');
+    const originalHidden=panel.hidden;
+    let time=0,duration=12,readyState=4,currentSrc='fixture.mp4',src='fixture.mp4';
+    const getters={currentTime:()=>time,duration:()=>duration,readyState:()=>readyState,currentSrc:()=>currentSrc,src:()=>src};
+    const descriptors=Object.keys(getters).map(name=>[name,Object.getOwnPropertyDescriptor(video,name)]);
+    const states=[],checks=[];
+    const observe=()=>video.dispatchEvent(new Event('timeupdate'));
+    function exercise(){
+      observe();states.push({disabled:button.disabled,label:button.textContent,counter:counter.textContent});
+      const nodes=[button.firstChild,counter.firstChild];
+      const observer=new MutationObserver(()=>{});
+      try{
+        for(const element of [button,counter])observer.observe(element,{childList:true,characterData:true,subtree:true,attributes:true});
+        for(let i=0;i<50;i++)observe();
+        checks.push({mutations:observer.takeRecords().length,stable:button.firstChild===nodes[0]&&counter.firstChild===nodes[1]});
+      }finally{observer.disconnect()}
+    }
+    try{
+      // Supply deterministic media observations at the native element boundary.
+      // Actual demo event handlers and DOM remain in use.
+      for(const [name,get] of Object.entries(getters))Object.defineProperty(video,name,{get,configurable:true});
+      panel.hidden=false;
+      exercise();time=1.2;exercise();time=2.2;exercise();time=3.1;exercise();
+      currentSrc='obsolete.mp4';exercise();currentSrc=src;readyState=0;exercise();
+      readyState=4;panel.hidden=true;exercise();duration=NaN;exercise();
+    }finally{
+      for(const [name,descriptor] of descriptors){if(descriptor)Object.defineProperty(video,name,descriptor);else delete video[name]}
+      panel.hidden=originalHidden;observe();
+    }
+    return {states,checks};
+  });
+  expect(result.states).toEqual([
+    {disabled:true,label:'Skip in 2s',counter:'· 12s'},
+    {disabled:true,label:'Skip in 1s',counter:'· 11s'},
+    {disabled:false,label:'Skip ad',counter:'· 10s'},
+    {disabled:false,label:'Skip ad',counter:'· 9s'},
+    {disabled:true,label:'Skip ad',counter:'· 9s'},
+    {disabled:true,label:'Skip ad',counter:'· 9s'},
+    {disabled:true,label:'Skip ad',counter:'· 9s'},
+    {disabled:true,label:'Skip ad',counter:''}
+  ]);
+  expect(result.checks).toEqual(Array.from({length:8},()=>({mutations:0,stable:true})));
 });
 
 test('extension demonstration fits narrow mobile viewport without horizontal scrolling',async({page})=>{

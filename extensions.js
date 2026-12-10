@@ -203,9 +203,14 @@ function updateAdTime(){
   const time=adVideo.currentTime;
   const ready=adVideo.readyState>=1&&adVideo.currentSrc===adVideo.src;
   const remaining=Math.max(0,Math.ceil(2-(Number.isFinite(time)?time:0)));
-  skipButton.disabled=adPanel.hidden||!ready||remaining>0;
-  skipButton.textContent=remaining>0?'Skip in '+remaining+'s':'Skip ad';
-  adTime.textContent=Number.isFinite(adVideo.duration)&&adVideo.duration>0?'· '+Math.ceil(Math.max(0,adVideo.duration-time))+'s':'';
+  const disabled=adPanel.hidden||!ready||remaining>0;
+  const label=remaining>0?'Skip in '+remaining+'s':'Skip ad';
+  const duration=adVideo.duration;
+  const counter=Number.isFinite(duration)&&duration>0?'· '+Math.ceil(Math.max(0,duration-time))+'s':'';
+  // Keep the focused/clicked control stable across repeated media observations.
+  if(skipButton.disabled!==disabled)skipButton.disabled=disabled;
+  if(skipButton.textContent!==label)skipButton.textContent=label;
+  if(adTime.textContent!==counter)adTime.textContent=counter;
 }
 const updateAds=state=>{
   const show=state.phase==='playing';
