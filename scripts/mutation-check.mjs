@@ -7,6 +7,9 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["native chapters report asynchronous listener rejections","src/chapters.js","      if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);","","test/native-chapter-observer-errors.test.js"],
+  ["native chapters isolate asynchronous error reporters","src/chapters.js","      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});","","test/native-chapter-observer-errors.test.js"],
+  ["native chapters isolate listeners without native track support","src/chapters.js","    notify(createVideoChapters());","    listener(createVideoChapters());","test/native-chapter-observer-errors.test.js"],
   ["disposed recovery reports owned cleanup failures","src/recovery.js","        if(job===operation){\n          if(active&&player.contentRevision===saved.contentRevision)lastOutcome='failed';","        if(active&&job===operation){\n          if(active&&player.contentRevision===saved.contentRevision)lastOutcome='failed';","test/recovery-disposal-errors.test.js"],
   ["disposed recovery does not publish late failure status","src/recovery.js","if(active&&player.contentRevision===saved.contentRevision)lastOutcome='failed';","if(player.contentRevision===saved.contentRevision)lastOutcome='failed';","test/recovery-disposal-errors.test.js"],
   ["disposed recovery suppresses ordinary late errors","src/recovery.js","if((active&&!controller.signal.aborted)||error instanceof VideoSessionCleanupError||error instanceof VideoReadinessCleanupError)report(error);","report(error);","test/recovery-disposal-errors.test.js"],

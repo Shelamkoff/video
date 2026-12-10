@@ -55,14 +55,25 @@ export function chaptersFromCues(cues) {
 export function observeNativeChapters(video, listener, {language, onError = error => console.error(error)} = {}) {
   if(typeof listener!=='function'||typeof onError!=='function')throw new TypeError('Expected chapter callbacks');
   if(language!==undefined&&typeof language!=='string')throw new TypeError('Chapter language must be a string');
+  const report=error=>{
+    try{
+      const result=onError(error);
+      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});
+    }catch{/* An observer cannot block cleanup. */}
+  };
+  const notify=index=>{
+    try{
+      const result=listener(index);
+      if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);
+    }catch(error){report(error)}
+  };
   const list=video?.textTracks;
   if(!list||typeof list.addEventListener!=='function') {
-    listener(createVideoChapters());
+    notify(createVideoChapters());
     return ()=>{};
   }
   let active=true, selected=null, ownedMode=false, refreshing=false, dirty=false, signature=null;
   const removers=[];
-  const report=error=>{try{onError(error)}catch{/* An observer cannot block cleanup. */}};
   const listen=(target,name,handler,capture=false)=>{
     target.addEventListener(name,handler,capture);
     removers.push(()=>target.removeEventListener(name,handler,capture));
@@ -72,7 +83,7 @@ export function observeNativeChapters(video, listener, {language, onError = erro
     const next=JSON.stringify(index.items);
     if(next===signature)return;
     signature=next;
-    try{listener(index)}catch(error){report(error)}
+    notify(index);
   }
   function detach(){
     const track=selected;
