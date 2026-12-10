@@ -7,6 +7,8 @@ on:
       - '.github/workflows/webkit-http-diagnostics.yml'
       - 'playwright.webkit-media.config.mjs'
       - 'diagnostics/webkit-http-media.spec.mjs'
+      - 'browser/diagnostic-media-observation.mjs'
+      - 'test/media-observation-diagnostic.test.mjs'
       - 'scripts/verify-media-http.mjs'
 permissions:
   contents: read
@@ -31,7 +33,9 @@ jobs:
           sha256sum .test-media/fixture.mp4 .test-media/fixture-bunny.mp4
           ffprobe -v error -show_format -show_streams -of json .test-media/fixture.mp4
           ffprobe -v error -show_format -show_streams -of json .test-media/fixture-bunny.mp4
-      - name: Compare native and managed URL identity without retries
+      - name: Verify the diagnostic provider decorator
+        run: node --test test/media-observation-diagnostic.test.mjs
+      - name: Compare URL identity and pre-metadata observations without retries
         shell: bash
         run: |
           set -o pipefail
