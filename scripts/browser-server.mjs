@@ -8,7 +8,18 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.mp4':'video/mp4','.m4s':'video/mp4','.webm':'video/webm','.m3u8':'application/vnd.apple.mpegurl','.mpd':'application/dash+xml','.svg':'image/svg+xml','.json':'application/json','.vtt':'text/vtt; charset=utf-8','.png':'image/png'};
 const poster='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#242536"/></svg>';
 
+// Opt-in evidence for real media traffic, including requests that never reach
+// Playwright's page-level network observers. A finished response means Node
+// finished writing, not that the media engine consumed or decoded the bytes.
+function traceMedia(req,res,status,headers){
+  if(process.env.VIDEO_MEDIA_HTTP_TRACE!=='1'||!/^\/test-media\/(?:sintel|bunny)\/trailer\.mp4(?:\?|$)/.test(req.url))return;
+  const entry={method:req.method,url:req.url,range:req.headers.range??null,status,
+    contentRange:headers['content-range']??null,contentLength:headers['content-length']??null};
+  res.once('close',()=>console.log('media-http '+JSON.stringify({...entry,finished:res.writableFinished})));
+}
+
 function send(req,res,status,headers,body){
+  traceMedia(req,res,status,headers);
   res.writeHead(status,headers);
   res.end(req.method==='HEAD'?undefined:body);
 }
@@ -53,6 +64,7 @@ async function serve(req,res){
     headers['content-range']='bytes '+start+'-'+end+'/'+info.size;
   }
   headers['content-length']=Math.max(0,end-start+1);
+  traceMedia(req,res,status,headers);
   res.writeHead(status,headers);
   if(req.method==='HEAD'||!info.size)return res.end();
   const stream=createReadStream(file,{start,end});

@@ -1,0 +1,46 @@
+name: WebKit HTTP media URL diagnostics
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/webkit-http-diagnostics.yml'
+      - 'playwright.webkit-media.config.mjs'
+      - 'diagnostics/webkit-http-media.spec.mjs'
+      - 'scripts/verify-media-http.mjs'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx playwright install --with-deps webkit
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: node scripts/browser-fixture.mjs
+      - name: Verify fixture HTTP and trace contract
+        run: node scripts/verify-media-http.mjs
+      - name: Record independent progressive media fixtures
+        run: |
+          npx playwright --version
+          sha256sum .test-media/fixture.mp4 .test-media/fixture-bunny.mp4
+          ffprobe -v error -show_format -show_streams -of json .test-media/fixture.mp4
+          ffprobe -v error -show_format -show_streams -of json .test-media/fixture-bunny.mp4
+      - name: Compare native and managed URL identity without retries
+        shell: bash
+        run: |
+          set -o pipefail
+          npx playwright test --config=playwright.webkit-media.config.mjs --repeat-each=5 --reporter=line 2>&1 | tee webkit-http-diagnostics.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: webkit-http-media-evidence-${{ github.run_attempt }}
+          path: |
+            test-results/
+            webkit-http-diagnostics.log
+          if-no-files-found: warn
