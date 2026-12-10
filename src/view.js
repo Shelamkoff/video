@@ -290,10 +290,14 @@ export function mountVideoView(root, player, options) {
     void populateMenu(true);
   }
 
+  function selectOptionsMatch(select, options) {
+    return select.options.length === options.length && options.every(([value,label],index)=>
+      select.options[index].value===value&&select.options[index].textContent===label);
+  }
+
   function setSelect(select, options, selected) {
     const focused = document.activeElement === select;
-    const existing = Array.from(select.options);
-    if (existing.length !== options.length || existing.some((item, index) => item.value !== options[index][0] || item.textContent !== options[index][1])) {
+    if (!selectOptionsMatch(select,options)) {
       select.replaceChildren(...options.map(([value, label]) => createOption(document, value, label)));
     }
     const value=String(selected ?? '');
@@ -546,11 +550,15 @@ export function mountVideoView(root, player, options) {
         markers.append(marker);
       }
       find('chapters-row').hidden=!availableChapters.length;
+      if(!availableChapters.length)setSelect(chapterSelect,[],null);
     }
     const hideSettings=!(availableChapters.length||c.playbackRate||(c.audioTracks&&c.audioTrackSelection)||(c.qualities&&c.qualitySelection)||(c.textTracks&&c.textTrackSelection)||c.pictureInPicture);
     if(settings.hidden!==hideSettings)settings.hidden=hideSettings;
     if(hideSettings&&!menu.hidden)closeMenu();
-    if(!menu.hidden&&availableChapters.length&&document.activeElement!==chapterSelect){
+    // Keep an uncommitted focused selection when the choices have not changed.
+    // Replacing the chapter index must still replace obsolete options.
+    if(!menu.hidden&&availableChapters.length&&(document.activeElement!==chapterSelect||
+      lastMenuChapter===null&&!selectOptionsMatch(chapterSelect,chapterOptions))){
       const activeChapter=chapters.at(state?.currentTime??NaN);
       const selected=availableChapters.includes(activeChapter)?String(activeChapter.start):'';
       if(lastMenuChapter!==selected){
@@ -979,7 +987,7 @@ export function mountVideoView(root, player, options) {
     listen(chapterSelect, 'change', () => {
       if (chapterSelect.value !== '' && bounds && player.capabilities.seek) {
         const target = Number(chapterSelect.value);
-        if (target >= bounds.start && target < bounds.end) run(() => player.seek(target));
+        if (target >= bounds.start && target < bounds.end && availableChapters.some(item=>item.start===target)) run(() => player.seek(target));
       }
     });
     listen(rate,'change',()=>updateSetting(rate,value=>player.setPlaybackRate(Number(value)),'playbackRate'));

@@ -501,3 +501,70 @@ for(const action of ['released','failed-reset']){
     }
   });
 }
+
+async function mountChapterSelection(page){
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');
+    root.id='chapter-selection';root.style.width='640px';root.append(video);document.body.append(root);
+    let state={currentTime:10,duration:100,paused:true,ended:false,volume:1,muted:false,playbackRate:1};
+    const listeners=new Set(),seeks=[];
+    function update(patch){state={...state,...patch};for(const listener of listeners)listener()}
+    const player=createVideoPlayer({getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+      play(){},pause(){},seek(time){seeks.push(time);update({currentTime:time})},setPlaybackRate(rate){update({playbackRate:rate})}});
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0,
+      chapters:[{start:0,title:'Opening'},{start:40,title:'Middle'}]});
+    window.chapterSelection={view,player,seeks,update};
+  });
+  const root=page.locator('#chapter-selection');
+  const select=root.locator('[data-vp=chapter]');
+  await expect(root.getByRole('slider',{name:'Seek'})).toBeEnabled();
+  await root.getByRole('button',{name:'Settings'}).click();
+  await expect(select).toBeVisible();
+  await expect(select.locator('option')).toHaveText(['Choose chapter','0:00 · Opening','0:40 · Middle']);
+  await select.focus();
+  await expect(select).toBeFocused();
+  return {root,select};
+}
+
+for(const scenario of ['replace','unchanged','remove','stale']){
+  test('chapter selection preserves current choices and ownership: '+scenario,async({page})=>{
+    const {root,select}=await mountChapterSelection(page);
+    try{
+      if(scenario==='replace'){
+        await page.evaluate(()=>window.chapterSelection.view.setMetadata({chapters:[{start:0,title:'New opening'},{start:60,title:'New scene'}]}));
+        await expect(select.locator('option')).toHaveText(['Choose chapter','0:00 · New opening','1:00 · New scene']);
+        await expect(select).toBeFocused();
+        await select.selectOption('60');
+        await expect.poll(()=>page.evaluate(()=>window.chapterSelection.seeks)).toEqual([60]);
+      }else if(scenario==='unchanged'){
+        // A tentative focused choice is not yet a seek command. Ordinary
+        // playback observations and a larger unchanged window retain it.
+        await select.evaluate(el=>{el.value='40'});
+        await page.evaluate(()=>window.chapterSelection.update({currentTime:15,duration:120}));
+        await expect(root.locator('[data-vp=current]')).toHaveText('0:15');
+        await expect(root.locator('[data-vp=duration]')).toHaveText('2:00');
+        await expect(select).toHaveValue('40');
+        await expect(select).toBeFocused();
+      }else if(scenario==='remove'){
+        await page.evaluate(()=>window.chapterSelection.view.setMetadata({chapters:[]}));
+        await expect(select).toBeHidden();
+        await expect(select).toBeDisabled();
+        await expect(select.locator('option')).toHaveCount(0);
+        await select.evaluate(el=>{el.value='40';el.dispatchEvent(new Event('change',{bubbles:true}))});
+      }else{
+        // Simulate a delayed selection carrying an option from the old list.
+        await select.evaluate(el=>{
+          const obsolete=el.querySelector('option[value="40"]');
+          window.chapterSelection.view.setMetadata({chapters:[{start:0,title:'Opening'},{start:60,title:'New scene'}]});
+          el.append(obsolete);el.value='40';el.dispatchEvent(new Event('change',{bubbles:true}));
+        });
+      }
+      if(scenario!=='replace')expect(await page.evaluate(()=>window.chapterSelection.seeks)).toEqual([]);
+    }finally{
+      await page.evaluate(()=>{const t=window.chapterSelection;t.view.destroy();t.player.destroy()});
+    }
+  });
+}
