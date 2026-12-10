@@ -445,3 +445,112 @@ test('a failed position clear is retried while the content gate remains blocked'
     assert.equal(p.position.length,writes);
   }finally{f.player.destroy()}
 });
+
+test('media session retries metadata after the browser rejects a publication',async()=>{
+  const f=fixture(),p=platform(),errors=[];
+  const controller=bridge(f,p,{onError:error=>errors.push(error)});
+  f.player.use(controller.plugin);await flush();
+  const property=Object.getOwnPropertyDescriptor(p.session,'metadata');
+  const failure=Error('temporary metadata publication failure');
+  let fail=true;
+  Object.defineProperty(p.session,'metadata',{...property,set(value){
+    if(fail){fail=false;throw failure}
+    property.set.call(this,value);
+  }});
+  try{
+    controller.setMetadata({title:'Episode B'});
+    assert.deepEqual(errors,[failure]);
+    assert.equal(p.session.metadata,null);
+    controller.refresh();await flush();
+    assert.equal(p.session.metadata?.title,'Episode B');
+    const writes=p.metadataWrites.length;
+    controller.refresh();await flush();
+    assert.equal(p.metadataWrites.length,writes);
+  }finally{f.player.destroy()}
+});
+
+test('media session retries metadata construction after a transient factory error',async()=>{
+  const f=fixture(),p=platform(),errors=[];
+  const failure=Error('temporary metadata factory failure');
+  let fail=true;
+  const controller=bridge(f,p,{createMetadata(value){
+    if(fail){fail=false;throw failure}
+    return value;
+  },onError:error=>errors.push(error)});
+  f.player.use(controller.plugin);await flush();
+  try{
+    controller.setMetadata({title:'Episode A'});
+    assert.deepEqual(errors,[failure]);
+    assert.equal(p.session.metadata,null);
+    f.emit();await flush();
+    assert.equal(p.session.metadata?.title,'Episode A');
+  }finally{f.player.destroy()}
+});
+
+test('a failed metadata publication does not invalidate a successful replacement from its error observer',async()=>{
+  const f=fixture(),p=platform(),errors=[];
+  const property=Object.getOwnPropertyDescriptor(p.session,'metadata');
+  const failure=Error('old metadata publication failed');
+  const controller=bridge(f,p,{onError(error){
+    errors.push(error);
+    controller.setMetadata({title:'Replacement'});
+  }});
+  f.player.use(controller.plugin);await flush();
+  Object.defineProperty(p.session,'metadata',{...property,set(value){
+    if(value?.title==='Obsolete')throw failure;
+    property.set.call(this,value);
+  }});
+  try{
+    controller.setMetadata({title:'Obsolete'});
+    assert.deepEqual(errors,[failure]);
+    assert.equal(p.session.metadata?.title,'Replacement');
+    const writes=p.metadataWrites.length;
+    controller.refresh();await flush();
+    assert.equal(p.metadataWrites.length,writes);
+  }finally{f.player.destroy()}
+});
+
+test('media session retries playback state after the browser rejects a publication',async()=>{
+  const f=fixture(),p=platform(),errors=[];
+  const controller=bridge(f,p,{onError:error=>errors.push(error)});
+  f.player.use(controller.plugin);await flush();
+  const property=Object.getOwnPropertyDescriptor(p.session,'playbackState');
+  const failure=Error('temporary playback publication failure');
+  let fail=true;
+  Object.defineProperty(p.session,'playbackState',{...property,set(value){
+    if(fail){fail=false;throw failure}
+    property.set.call(this,value);
+  }});
+  try{
+    f.update({paused:false});await flush();
+    assert.deepEqual(errors,[failure]);
+    assert.equal(p.session.playbackState,'paused');
+    controller.refresh();await flush();
+    assert.equal(p.session.playbackState,'playing');
+    const writes=p.playbackWrites.length;
+    controller.refresh();await flush();
+    assert.equal(p.playbackWrites.length,writes);
+  }finally{f.player.destroy()}
+});
+
+test('media session retries clearing playback state while the host gate remains blocked',async()=>{
+  const f=fixture(),p=platform(),errors=[];
+  let blocked=false,fail=true;
+  const controller=bridge(f,p,{blocked:()=>blocked,onError:error=>errors.push(error)});
+  f.player.use(controller.plugin);await flush();
+  const property=Object.getOwnPropertyDescriptor(p.session,'playbackState');
+  const failure=Error('temporary playback clear failure');
+  Object.defineProperty(p.session,'playbackState',{...property,set(value){
+    if(value==='none'&&fail){fail=false;throw failure}
+    property.set.call(this,value);
+  }});
+  try{
+    blocked=true;controller.refresh();await flush();
+    assert.deepEqual(errors,[failure]);
+    controller.refresh();await flush();
+    assert.equal(p.session.playbackState,'none');
+    const writes=p.playbackWrites.length;
+    controller.refresh();await flush();
+    assert.equal(p.playbackWrites.length,writes);
+  }finally{f.player.destroy()}
+});

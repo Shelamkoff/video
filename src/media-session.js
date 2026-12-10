@@ -42,25 +42,33 @@ export function createVideoMediaSession(player,{
   let positionSupported=supported&&typeof session.setPositionState==='function';
   const registered=new Set(),cleanupActions=new Set();
   function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Platform observers do not own playback. */}}
-  function attempt(fn){try{fn()}catch(error){report(error)}}
   const current=()=>active&&!player.destroyed;
   function publishMetadata(){
     if(!active||!('metadata' in session)||lastMetadata===metadata)return;
     const value=metadata,expectedContent=contentRevision;
     lastMetadata=value;
-    attempt(()=>{
+    try{
       const prepared=value===null||!createMetadata?null:
         createMetadata({...value,artwork:value.artwork.map(image=>({...image}))});
       // Metadata factories are host code. A nested update, logical source
       // switch or teardown must not be overwritten by this older result.
       if(current()&&metadata===value&&lastMetadata===value&&
         contentRevision===expectedContent&&player.contentRevision===expectedContent)session.metadata=prepared;
-    });
+    }catch(error){
+      // Keep the reservation while reporting; an error observer may refresh
+      // or publish replacement metadata synchronously.
+      report(error);
+      if(lastMetadata===value&&contentRevision===expectedContent)lastMetadata=unset;
+    }
   }
   function publishPlayback(value){
     if(!active||!('playbackState' in session)||lastPlayback===value)return;
     lastPlayback=value;
-    attempt(()=>{session.playbackState=value});
+    try{session.playbackState=value}
+    catch(error){
+      report(error);
+      if(lastPlayback===value)lastPlayback=unset;
+    }
   }
   function publishPosition(value){
     if(!active||!positionSupported)return;
@@ -102,6 +110,8 @@ export function createVideoMediaSession(player,{
   function refresh(){
     if(!current())return;
     try{sync()}catch(error){report(error);return}
+    if(!current())return;
+    publishMetadata();
     if(!current())return;
     if(gate||player.sourceLoading){clearObservation();return}
     dirty=true;
