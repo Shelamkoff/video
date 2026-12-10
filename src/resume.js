@@ -74,6 +74,8 @@ export function createVideoResume(player, {
     if (player.capabilities.timeline) {
       const timeline=await player.getTimeline();
       if (!restorable() || !timeline.seekable.some(([start,end])=>time>=start&&time<end)) return null;
+      const fresh=await player.getState();
+      if (!restorable() || !validDuration(fresh) || !validPosition(time,fresh.duration)) return null;
     }
     if (!restorable()) return null;
     await player.seek(time);
