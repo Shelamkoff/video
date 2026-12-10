@@ -110,7 +110,12 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
     ...createNativeTextTrackFeatures(video),
     ...createNativeAudioTrackFeatures(video),
     getPlaybackDiagnostics(){return transitioning()?{}:nativePlaybackDiagnostics(video)},
-    getTimeline(){return transitioning()?{buffered:[],seekable:[]}:{buffered:timeRanges(video.buffered),seekable:timeRanges(video.seekable)}},
+    getTimeline(){
+      // HAVE_NOTHING has no media timeline. Avoid querying native ranges
+      // before metadata, which can disturb WebKit's media initialization.
+      if(transitioning()||video.readyState===0)return {buffered:[],seekable:[]};
+      return {buffered:timeRanges(video.buffered),seekable:timeRanges(video.seekable)};
+    },
     getState(){
       if(transitioning())return {
         currentTime:null,duration:null,live:null,paused:null,ended:null,seeking:null,

@@ -7,6 +7,9 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["native timeline avoids pre-metadata range reads","src/native.js","if(transitioning()||video.readyState===0)return {buffered:[],seekable:[]};","if(transitioning())return {buffered:[],seekable:[]};","test/native-timeline-readiness.test.js"],
+  ["native timeline resumes at HAVE_METADATA","src/native.js","if(transitioning()||video.readyState===0)return {buffered:[],seekable:[]};","if(transitioning()||video.readyState<2)return {buffered:[],seekable:[]};","test/native-timeline-readiness.test.js"],
+  ["native timeline preserves managed transition suppression","src/native.js","if(transitioning()||video.readyState===0)return {buffered:[],seekable:[]};","if(video.readyState===0)return {buffered:[],seekable:[]};","test/native-timeline-readiness.test.js"],
   ["DAI does not notify a disposed session after issuing a seek","src/ads/dai-seek.js","    finally{writing=false;if(!closed)notify()}","    finally{writing=false;notify()}","test/dai-seek-disposal-notification.test.js"],
   ["DAI ignores failures from superseded continuation planning","src/ads/dai-seek.js","        // A superseded plan is not a failure of the still-pending seek.\n        if(!current())return;\n        throw error;","        throw error;","test/dai-seek-continuation-ownership.test.js"],
   ["DAI reports current continuation planning failures","src/ads/dai-seek.js","        // A superseded plan is not a failure of the still-pending seek.\n        if(!current())return;\n        throw error;","        return;","test/dai-seek-continuation-ownership.test.js"],
