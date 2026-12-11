@@ -9,6 +9,7 @@ export function createShakaProvider(video, engine, options) {
   const { loadSource: _nativeLoad, ...native } = createNativeProvider(video, options);
   let generation = 0;
   let nextId = 0;
+  let audioCommand = 0;
   let textCommand = 0;
   let qualityCommand = 0;
   const ids = new Map();
@@ -87,6 +88,7 @@ export function createShakaProvider(video, engine, options) {
     subscribeErrors(listener){return subscribeShakaPlaybackErrors(video,engine,listener)},
     async loadSource(source) {
       const url = requireMediaUrl(requireSourceKind(source, 'shaka'), false);
+      audioCommand++;
       qualityCommand++;
       generation++;
       textCommand++;
@@ -98,8 +100,11 @@ export function createShakaProvider(video, engine, options) {
         return audioChoices().map(({ id, track }) => ({ id, label: track.label || track.language || 'Audio', language: track.language || '', active: track.active }));
       },
       setAudioTrack(id) {
+        const admission = audioCommand;
         const selected = audioChoices().find(choice => choice.id === id);
+        if (admission !== audioCommand) return;
         if (!selected) throw new RangeError('Unknown Shaka audio track');
+        audioCommand++;
         engine.selectAudioTrack(selected.track);
       }
     } : {}),
@@ -152,7 +157,9 @@ export function createShakaProvider(video, engine, options) {
         else engine.selectTextTrack(null);
         return;
       }
+      const admission = textCommand;
       const track = textTracks().find(track => idFor('text', track.id) === id);
+      if (admission !== textCommand) return;
       if (!track) throw new RangeError('Unknown Shaka text track');
       const command = ++textCommand;
       engine.selectTextTrack(track);

@@ -373,3 +373,126 @@ test('Shaka direct source replacement during initial quality lookup prevents old
   assert.deepEqual(selected,[]);
   assert.notEqual(provider.getQualities()[2].id,old);
 });
+
+function trackAdmissionFixture(){
+  const {video,engine,tracks}=fixture();
+  const audio=[{id:10,language:'en',label:'English',active:true},{id:11,language:'fr',label:'French',active:false},{id:12,language:'de',label:'German',active:false}];
+  const audioWrites=[],textWrites=[],visibilityWrites=[];
+  let visible=false;
+  engine.getAudioTracks=()=>audio.map(track=>({...track}));
+  engine.selectAudioTrack=track=>{
+    audioWrites.push(track.id);
+    for(const entry of audio)entry.active=entry.id===track.id;
+  };
+  const select=engine.selectTextTrack.bind(engine);
+  engine.selectTextTrack=track=>{textWrites.push(track?.id??null);select(track)};
+  engine.isTextTrackVisible=()=>visible;
+  engine.setTextTrackVisibility=value=>{visibilityWrites.push(value);visible=value};
+  return {video,engine,tracks,audioWrites,textWrites,visibilityWrites};
+}
+
+for(const mode of ['replace','disable']){
+  test('Shaka initial text lookup cannot override nested '+mode,async()=>{
+    const f=trackAdmissionFixture();
+    const player=createVideoPlayer(createShakaProvider(f.video,f.engine));
+    try{
+      const choices=await player.getTextTracks();
+      let nested,armed=true;
+      const read=f.engine.getTextTracks.bind(f.engine);
+      f.engine.getTextTracks=()=>{
+        if(armed){armed=false;f.engine.emit('textchanged')}
+        return read();
+      };
+      player.subscribe(()=>{nested=player.setTextTrack(mode==='disable'?null:choices[1].id)});
+      await player.setTextTrack(choices[0].id);
+      await nested;
+      assert.ok(nested);
+      assert.deepEqual(f.textWrites,mode==='disable'?[]:[2]);
+      assert.deepEqual(f.visibilityWrites,[mode!=='disable']);
+      assert.deepEqual((await player.getTextTracks()).filter(track=>track.active).map(track=>track.id),mode==='disable'?[]:[choices[1].id]);
+    }finally{player.destroy()}
+  });
+}
+
+test('Shaka initial audio lookup cannot override a nested audio selection',async()=>{
+  const f=trackAdmissionFixture();
+  const player=createVideoPlayer(createShakaProvider(f.video,f.engine));
+  try{
+    const choices=await player.getAudioTracks();
+    let nested,armed=true;
+    const read=f.engine.getAudioTracks.bind(f.engine);
+    f.engine.getAudioTracks=()=>{
+      if(armed){armed=false;f.engine.emit('audiotrackschanged')}
+      return read();
+    };
+    player.subscribe(()=>{nested=player.setAudioTrack(choices[2].id)});
+    await player.setAudioTrack(choices[1].id);
+    await nested;
+    assert.ok(nested);
+    assert.deepEqual(f.audioWrites,[12]);
+    assert.deepEqual((await player.getAudioTracks()).filter(track=>track.active).map(track=>track.id),[choices[2].id]);
+  }finally{player.destroy()}
+});
+
+for(const kind of ['Audio','Text']){
+  test('Shaka source replacement supersedes initial '+kind.toLowerCase()+' lookup',async()=>{
+    const f=trackAdmissionFixture();
+    const provider=createShakaProvider(f.video,f.engine);
+    const get='get'+kind+'Tracks',set='set'+kind+'Track';
+    const old=provider[get]()[0].id;
+    const read=f.engine[get].bind(f.engine);
+    let replacement,armed=true;
+    f.engine[get]=()=>{
+      if(armed){armed=false;replacement=provider.loadSource({kind:'shaka',src:'/replacement.mpd'})}
+      return read();
+    };
+    provider[set](old);
+    await replacement;
+    assert.equal(f.engine.url,'/replacement.mpd');
+    assert.deepEqual(f.audioWrites,[]);
+    assert.deepEqual(f.textWrites,[]);
+    assert.deepEqual(f.visibilityWrites,[]);
+    assert.notEqual(provider[get]()[0].id,old);
+    assert.throws(()=>provider[set](old),RangeError);
+  });
+}
+
+test('Shaka audio and text selection admission remain independent',async()=>{
+  const f=trackAdmissionFixture();
+  const player=createVideoPlayer(createShakaProvider(f.video,f.engine));
+  try{
+    const audio=await player.getAudioTracks(),text=await player.getTextTracks();
+    let nested,armed=true;
+    const read=f.engine.getAudioTracks.bind(f.engine);
+    f.engine.getAudioTracks=()=>{
+      if(armed){armed=false;f.engine.emit('audiotrackschanged')}
+      return read();
+    };
+    player.subscribe(()=>{nested=player.setTextTrack(text[1].id)});
+    await player.setAudioTrack(audio[1].id);
+    await nested;
+    assert.ok(nested);
+    assert.deepEqual(f.audioWrites,[11]);
+    assert.deepEqual(f.textWrites,[2]);
+    assert.deepEqual(f.visibilityWrites,[true]);
+  }finally{player.destroy()}
+});
+
+test('Shaka an invalid nested audio selection does not supersede a valid pending selection',async()=>{
+  const f=trackAdmissionFixture();
+  const player=createVideoPlayer(createShakaProvider(f.video,f.engine));
+  try{
+    const audio=await player.getAudioTracks();
+    let nested,armed=true;
+    const read=f.engine.getAudioTracks.bind(f.engine);
+    f.engine.getAudioTracks=()=>{
+      if(armed){armed=false;f.engine.emit('audiotrackschanged')}
+      return read();
+    };
+    player.subscribe(()=>{nested=assert.rejects(player.setAudioTrack('missing'),RangeError)});
+    await player.setAudioTrack(audio[1].id);
+    await nested;
+    assert.ok(nested);
+    assert.deepEqual(f.audioWrites,[11]);
+  }finally{player.destroy()}
+});

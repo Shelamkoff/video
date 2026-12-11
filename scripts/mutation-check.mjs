@@ -405,6 +405,10 @@ const mutants=[
     "native.seek(0);",
     "test/live.test.js"
   ],
+  ["Shaka source changes supersede pending audio commands","src/shaka.js","      audioCommand++;\n      qualityCommand++;","      qualityCommand++;","test/shaka.test.js"],
+  ["Shaka rechecks audio ownership after initial lookup","src/shaka.js","        if (admission !== audioCommand) return;","","test/shaka.test.js"],
+  ["Shaka valid audio selection advances command identity","src/shaka.js","        audioCommand++;\n        engine.selectAudioTrack","        engine.selectAudioTrack","test/shaka.test.js"],
+  ["Shaka rechecks text ownership after initial lookup","src/shaka.js","      if (admission !== textCommand) return;","","test/shaka.test.js"],
   ["Shaka source changes supersede pending quality commands","src/shaka.js","      qualityCommand++;\n      generation++;","      generation++;","test/shaka.test.js"],
   ["Shaka checks quality ownership after initial variant lookup","src/shaka.js","      if (admission !== qualityCommand) return;","","test/shaka.test.js"],
   ["Shaka stale text commands cannot override visibility","src/shaka.js","if (command === textCommand && typeof engine.setTextTrackVisibility === 'function')","if (typeof engine.setTextTrackVisibility === 'function')","test/shaka.test.js"],
