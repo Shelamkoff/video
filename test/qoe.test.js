@@ -528,3 +528,67 @@ test('QoE excludes frame deltas crossing a failed state observation even without
     assert.equal(f.qoe.getMetrics().renditionSwitches,0);
   }finally{f.player.destroy()}
 });
+
+test('QoE discards a startup measurement crossing a backward clock step',async()=>{
+  const f=fixture({},false);
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    f.update(100,{currentTime:0});await flush();
+    assert.equal(f.qoe.markPlayRequested(),true);
+    f.update(500,{paused:false,buffering:true});await flush();
+    f.update(400,{buffering:false,currentTime:0});await flush();
+    f.update(700,{currentTime:1});await flush();
+    assert.equal(f.qoe.getMetrics().startupSeconds,null);
+    assert.equal(f.qoe.cancelPlayRequest(),false);
+  }finally{f.player.destroy()}
+});
+
+test('QoE discards a startup marker when the clock steps behind its request time during buffering',async()=>{
+  let time=0;
+  const f=fixture({now:()=>time},false);
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    time=100;f.emit();await flush();
+    time=500;assert.equal(f.qoe.markPlayRequested(),true);
+    time=400;f.update(400,{paused:false,buffering:true});await flush();
+    time=600;f.update(600,{buffering:false,currentTime:0});await flush();
+    time=700;f.update(700,{currentTime:1});await flush();
+    assert.equal(f.qoe.getMetrics().startupSeconds,null);
+    assert.equal(f.qoe.cancelPlayRequest(),false);
+  }finally{f.player.destroy()}
+});
+
+for(const failure of ['state','clock']){
+  test('QoE startup after a failed '+failure+' observation requires a new position baseline',async()=>{
+    let time=0;
+    const f=fixture({now:()=>time},false);
+    f.player.use(f.qoe.plugin);await flush();
+    try{
+      time=100;f.update(100,{currentTime:5});await flush();
+      if(failure==='state')f.stateReader(()=>{throw Error('state read failed')});
+      else{time=NaN;f.emit()}
+      await flush();
+      assert.equal(f.reports.length,1);
+      assert.equal(f.qoe.getMetrics().lastPosition,5);
+      time=100;assert.equal(f.qoe.markPlayRequested(),true);
+      time=200;f.stateReader(()=>({currentTime:30,paused:false,ended:false}));await flush();
+      assert.equal(f.qoe.getMetrics().startupSeconds,null);
+      time=300;f.update(300,{currentTime:31,paused:false});f.stateReader(null);await flush();
+      assert.equal(f.qoe.getMetrics().startupSeconds,.2);
+    }finally{f.player.destroy()}
+  });
+}
+
+test('QoE retains a valid startup marker across a long monotonic loading interval',async()=>{
+  const f=fixture({maxGapMs:100},false);
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    assert.equal(f.qoe.markPlayRequested(),true);
+    f.update(50,{paused:false,loading:true});await flush();
+    f.update(3000,{loading:false,buffering:true});await flush();
+    f.update(4000,{buffering:false,currentTime:0});await flush();
+    assert.equal(f.qoe.getMetrics().startupSeconds,null);
+    f.update(4100,{currentTime:1});await flush();
+    assert.equal(f.qoe.getMetrics().startupSeconds,4.1);
+  }finally{f.player.destroy()}
+});

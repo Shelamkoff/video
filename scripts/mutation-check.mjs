@@ -318,6 +318,9 @@ const mutants=[
     "test/media-events.test.js"
   ],
   ["analytics checks source ownership after clock","src/plugins/analytics.js","if(current())observe(state,time);","observe(state,time);","test/analytics.test.js"],
+  ["QoE rejects startup clock rollback between observations","src/plugins/qoe.js","    if(startup&&(time<startup.time||previous?.time!=null&&time<previous.time))startup=null;","    if(startup&&time<startup.time)startup=null;","test/qoe.test.js"],
+  ["QoE rejects startup clock rollback before the play marker","src/plugins/qoe.js","    if(startup&&(time<startup.time||previous?.time!=null&&time<previous.time))startup=null;","    if(startup&&previous?.time!=null&&time<previous.time)startup=null;","test/qoe.test.js"],
+  ["QoE rebases startup position after failed observation","src/plugins/qoe.js","        startup={time,position:previous?.time!=null?metrics.lastPosition:null};","        startup={time,position:metrics.lastPosition};","test/qoe.test.js"],
   ["QoE preserves observed phase across failed state reads","src/plugins/qoe.js","          if(previous)previous.time=null;","          previous=null;","test/qoe.test.js"],
   ["QoE excludes invalidated state timing baseline","src/plugins/qoe.js","    const continuous=previous&&previous.time!==null&&usableGap(previous.time,time);","    const continuous=previous&&usableGap(previous.time,time);","test/qoe.test.js"],
   ["QoE detaches pending diagnostics on failed state reads","src/plugins/qoe.js","          diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;","          lastDiagnosticRequest=null;diagnosticBaseline=null;","test/qoe.test.js"],

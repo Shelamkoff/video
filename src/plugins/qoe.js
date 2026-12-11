@@ -83,11 +83,12 @@ export function createVideoQoE(player,{
     const observedPhase=phaseOf(state,progressed);
     // A seek or a loading interval cannot establish forward playback progress.
     if(observedPhase==='seeking'||observedPhase==='ended'){startup=null}
+    // Startup latency may span a long load, but not a discontinuous clock.
+    if(startup&&(time<startup.time||previous?.time!=null&&time<previous.time))startup=null;
     if(observedPhase==='playing'&&value!==null){
       if(continuous&&previousPhase==='playing'&&previous.position!==null&&value>previous.position)progressed=true;
       if(startup){
-        if(time<startup.time)startup=null;
-        else if(startup.position===null)startup.position=value;
+        if(startup.position===null)startup.position=value;
         else if(value>startup.position){
           metrics.startupSeconds=(time-startup.time)/1000;startup=null;progressed=true;
         }
@@ -203,7 +204,9 @@ export function createVideoQoE(player,{
         if(!active||gate||player.sourceLoading||progressed||startup||metrics.startupSeconds!==null)return false;
         const token=ticket(),time=clock();
         if(!current(token)||player.sourceLoading||progressed||startup||metrics.startupSeconds!==null)return false;
-        startup={time,position:metrics.lastPosition};
+        // After a failed observation, the last published position is historical.
+        // Establish a fresh playable baseline before measuring forward progress.
+        startup={time,position:previous?.time!=null?metrics.lastPosition:null};
         return true;
       }finally{marking=false}
     },
