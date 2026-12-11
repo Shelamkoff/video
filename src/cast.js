@@ -31,7 +31,7 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
   if(!Number.isFinite(pollInterval)||pollInterval<100||pollInterval>60000)throw new RangeError('pollInterval must be 100–60000 ms');
   for(const name of ['getMediaSession','getVolume','isMute','loadMedia','setVolume','setMute'])if(typeof session?.[name]!=='function')throw new TypeError('Cast session must implement '+name+'()');
   for(const name of ['MediaInfo','LoadRequest','PlayRequest','PauseRequest','SeekRequest'])if(typeof mediaApi?.[name]!=='function')throw new TypeError('Cast media SDK must expose '+name);
-  let destroyed=false,loading=false,timer,previous;
+  let destroyed=false,loading=false,polling,previous,observationRevision=0;
   const listeners=new Set();
   function assertActive(){
     if(destroyed)throw new Error('Cast provider has been destroyed');
@@ -80,17 +80,29 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       media[name](request,()=>resolve(),reject);
     });
   }
-  function poll(){
-    if(destroyed)return;
+  const ownsObservation=(owner,revision)=>polling===owner&&revision===observationRevision;
+  function poll(owner){
+    if(destroyed||polling!==owner)return;
+    const revision=observationRevision;
     let state;
-    try{state=getState()}catch{previous=undefined;return}
+    try{state=getState()}catch{
+      if(ownsObservation(owner,revision))previous=undefined;
+      return;
+    }
+    // SDK callbacks can replace a polling lifetime or admit a source load.
+    // Never transfer the old observation into the replacement's cache.
+    if(!ownsObservation(owner,revision))return;
     const changed=!previous||Object.keys(state).some(key=>!Object.is(state[key],previous[key]));
     previous=state;
-    if(changed)for(const listener of [...listeners])if(listeners.has(listener))listener();
+    if(changed)for(const listener of [...listeners]){
+      if(!ownsObservation(owner,revision))break;
+      if(listeners.has(listener))listener();
+    }
   }
   function stop(){
-    if(timer!==undefined){clearInterval(timer);timer=undefined}
-    previous=undefined;
+    const owner=polling;
+    polling=undefined;previous=undefined;
+    if(owner)clearInterval(owner.timer);
   }
   return {
     getState,
@@ -98,8 +110,11 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       assertActive();
       const subscription=()=>listener();
       listeners.add(subscription);
-      if(timer===undefined){
-        try{timer=setInterval(poll,pollInterval)}catch(error){listeners.delete(subscription);throw error}
+      if(!polling){
+        const owner={timer:undefined};
+        polling=owner;
+        try{owner.timer=setInterval(()=>poll(owner),pollInterval)}
+        catch(error){polling=undefined;listeners.delete(subscription);throw error}
       }
       return()=>{listeners.delete(subscription);if(!listeners.size)stop()};
     },
@@ -117,6 +132,7 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       assertActive();
       if(!isConnected())throw new Error('No active Cast session');
       loading=true;
+      observationRevision++;previous=undefined;
       try{await session.loadMedia(request)}
       finally{loading=false;previous=undefined}
     },
