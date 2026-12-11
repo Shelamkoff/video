@@ -71,6 +71,11 @@ const mutants=[
   ["analytics isolates rejected async error callbacks","src/plugins/analytics.js","      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});","","test/analytics-observer-errors.test.js"],
   ["remote playback forwards rejected async subscriber promises","src/remote-playback.js","        if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);","","test/remote-playback-observer-errors.test.js"],
   ["remote playback isolates rejected async error callbacks","src/remote-playback.js","      const result=onError(error);\n      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});","      const result=onError(error);","test/remote-playback-observer-errors.test.js"],
+  ["Cast counts each admitted receiver load","src/cast.js","      pendingLoads++;","      pendingLoads=1;","test/cast-load-ownership.test.js"],
+  ["Cast reports loading while any receiver request remains","src/cast.js","loading:pendingLoads>0","loading:pendingLoads===1","test/cast-load-ownership.test.js"],
+  ["Cast settles only the completed receiver load","src/cast.js","if(--pendingLoads===0)previous=undefined;","pendingLoads=0;previous=undefined;","test/cast-load-ownership.test.js"],
+  ["Cast intermediate settlements preserve unchanged observation cache","src/cast.js","if(--pendingLoads===0)previous=undefined;","--pendingLoads;previous=undefined;","test/cast-load-ownership.test.js"],
+  ["Cast final load settlement releases pending ownership","src/cast.js","if(--pendingLoads===0)previous=undefined;","if(pendingLoads===0)previous=undefined;","test/cast-load-ownership.test.js"],
   ["Cast retired timers cannot poll receiver","src/cast.js","    if(destroyed||polling!==owner)return;","    if(destroyed)return;","test/cast-polling-ownership.test.js"],
   ["Cast ignores obsolete successful polling observations","src/cast.js","    if(!ownsObservation(owner,revision))return;","","test/cast-polling-ownership.test.js"],
   ["Cast ignores obsolete polling failures","src/cast.js","      if(ownsObservation(owner,revision))previous=undefined;","      previous=undefined;","test/cast-polling-ownership.test.js"],
@@ -272,8 +277,8 @@ const mutants=[
     "if(current.active)current.id=id;",
     "test/remote-playback.test.js"
   ],
-  ["Cast rechecks lifetime after request construction","src/cast.js","      assertActive();\n      if(!isConnected())throw new Error('No active Cast session');\n      loading=true;","      if(!isConnected())throw new Error('No active Cast session');\n      loading=true;","test/cast.test.js"],
-  ["Cast rechecks receiver connection at load admission","src/cast.js","      if(!isConnected())throw new Error('No active Cast session');\n      loading=true;","      loading=true;","test/cast.test.js"],
+  ["Cast rechecks lifetime after request construction","src/cast.js","      assertActive();\n      if(!isConnected())throw new Error('No active Cast session');\n      pendingLoads++;","      if(!isConnected())throw new Error('No active Cast session');\n      pendingLoads++;","test/cast.test.js"],
+  ["Cast rechecks receiver connection at load admission","src/cast.js","      if(!isConnected())throw new Error('No active Cast session');\n      pendingLoads++;","      pendingLoads++;","test/cast.test.js"],
   [
     "Cast autoplay default",
     "src/cast.js",

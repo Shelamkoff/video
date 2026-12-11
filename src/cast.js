@@ -31,7 +31,7 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
   if(!Number.isFinite(pollInterval)||pollInterval<100||pollInterval>60000)throw new RangeError('pollInterval must be 100–60000 ms');
   for(const name of ['getMediaSession','getVolume','isMute','loadMedia','setVolume','setMute'])if(typeof session?.[name]!=='function')throw new TypeError('Cast session must implement '+name+'()');
   for(const name of ['MediaInfo','LoadRequest','PlayRequest','PauseRequest','SeekRequest'])if(typeof mediaApi?.[name]!=='function')throw new TypeError('Cast media SDK must expose '+name);
-  let destroyed=false,loading=false,polling,previous,observationRevision=0;
+  let destroyed=false,pendingLoads=0,polling,previous,observationRevision=0;
   const listeners=new Set();
   function assertActive(){
     if(destroyed)throw new Error('Cast provider has been destroyed');
@@ -69,7 +69,7 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       volume:connected?finite(session.getVolume(),0,1):null,
       muted:typeof muted==='boolean'?muted:null,
       playbackRate:finite(media?.playbackRate,Number.MIN_VALUE),
-      buffering:knownStatus?status==='BUFFERING':null,loading
+      buffering:knownStatus?status==='BUFFERING':null,loading:pendingLoads>0
     };
   }
   function command(name,request){
@@ -131,10 +131,14 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       // or the receiver disconnected in the meantime.
       assertActive();
       if(!isConnected())throw new Error('No active Cast session');
-      loading=true;
+      pendingLoads++;
       observationRevision++;previous=undefined;
       try{await session.loadMedia(request)}
-      finally{loading=false;previous=undefined}
+      finally{
+        // Direct provider loads can overlap. An individual acknowledgement
+        // does not complete another outstanding receiver request.
+        if(--pendingLoads===0)previous=undefined;
+      }
     },
     play(){return command('play',new mediaApi.PlayRequest())},
     pause(){return command('pause',new mediaApi.PauseRequest())},
