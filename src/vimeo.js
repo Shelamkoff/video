@@ -11,7 +11,30 @@ function readRanges(ranges){
   return ranges.map(range=>Array.isArray(range)?range:[range?.start,range?.end]);
 }
 
-function createVimeoFeatures(player){
+// Reserve invocation order before awaiting SDK discovery. A newer valid
+// command supersedes older lookups, but a rejected id does not cancel them.
+// Already dispatched SDK mutations retain their own completion semantics.
+function createTrackSelector(read,select,readGeneration,missing,disable){
+  let sequence=0,accepted=0;
+  return async id=>{
+    const command=++sequence,generation=readGeneration();
+    const current=()=>command>accepted&&generation===readGeneration();
+    if(id===null&&disable){
+      accepted=command;
+      await disable();
+      return;
+    }
+    let track;
+    try{track=(await read()).find(track=>track.id===id)}
+    catch(error){if(current())throw error;return}
+    if(!current())return;
+    if(!track)throw new RangeError(missing);
+    accepted=command;
+    await select(track.language,track.kind);
+  };
+}
+
+function createVimeoFeatures(player,readGeneration){
   const features={};
   if(typeof player.getBuffered==="function"&&typeof player.getSeekable==="function"){
     features.getTimeline=async()=>{
@@ -41,12 +64,10 @@ function createVimeoFeatures(player){
       return [...unique.values()];
     };
     if(typeof player.enableTextTrack==="function"&&typeof player.disableTextTrack==="function"){
-      features.setTextTrack=async id=>{
-        if(id===null){await player.disableTextTrack();return}
-        const track=(await features.getTextTracks()).find(track=>track.id===id);
-        if(!track)throw new RangeError("Unknown text track");
-        await player.enableTextTrack(track.language,track.kind);
-      };
+      features.setTextTrack=createTrackSelector(
+        features.getTextTracks,(language,kind)=>player.enableTextTrack(language,kind),
+        readGeneration,"Unknown text track",()=>player.disableTextTrack()
+      );
     }
   }
   if(typeof player.getAudioTracks==="function"){
@@ -62,11 +83,10 @@ function createVimeoFeatures(player){
     };
     features.getAudioTracks=async()=>(await readAudio()).map(({id,label,language,active})=>({id,label,language,active}));
     if(typeof player.selectAudioTrack==="function"){
-      features.setAudioTrack=async id=>{
-        const track=(await readAudio()).find(track=>track.id===id);
-        if(!track)throw new RangeError("Unknown Vimeo audio track");
-        await player.selectAudioTrack(track.language,track.kind);
-      };
+      features.setAudioTrack=createTrackSelector(
+        readAudio,(language,kind)=>player.selectAudioTrack(language,kind),
+        readGeneration,"Unknown Vimeo audio track"
+      );
     }
   }
   if(typeof player.getQualities==="function")features.getQualities=()=>player.getQualities();
@@ -79,9 +99,9 @@ export function createVimeoProvider(player){
   // When nobody observes events we cannot know whether it changed.
   let buffering=null;
   let subscriptions=0;
-  let loading=false;
+  let loading=false,generation=0;
   return {
-    ...createVimeoFeatures(player),
+    ...createVimeoFeatures(player,()=>generation),
     ...(typeof player.loadVideo==="function"?{
       async loadSource(source){
         const src=requireSourceKind(source,"vimeo");
@@ -94,6 +114,7 @@ export function createVimeoProvider(player){
           if(url.protocol!=="https:"||!["vimeo.com","www.vimeo.com","player.vimeo.com"].includes(url.hostname)||url.port||url.username||url.password)throw new TypeError("Expected a Vimeo HTTPS URL or numeric video id");
           value=url.href;
         }
+        generation++;
         buffering=null;
         loading=true;
         try{await player.loadVideo(value)}
