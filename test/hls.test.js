@@ -199,18 +199,169 @@ for(const action of ['enable-disable','disable-enable']){
 test('HLS direct provider never changes replacement-source visibility from a stale subtitle command',()=>{
   const {hls,video}=fixture();
   hls.subtitleTracks=[{name:'English',lang:'en'}];
-  let index=-1,display=false,provider;
+  let index=-1,display=false,provider,visibilityReads=0;
   const writes=[],loads=[];
   hls.loadSource=url=>loads.push(url);
   Object.defineProperties(hls,{
     subtitleTrack:{get:()=>index,set(value){index=value;provider.loadSource({kind:'hls',src:'/next.m3u8'})}},
-    subtitleDisplay:{get:()=>display,set(value){display=value;writes.push(value)}}
+    subtitleDisplay:{get(){visibilityReads++;return display},set(value){display=value;writes.push(value)}}
   });
   provider=createHlsProvider(video,hls);
   const old=provider.getTextTracks()[0].id;
+  const readsBefore=visibilityReads;
   provider.setTextTrack(old);
+  equal(visibilityReads,readsBefore);
   equal(JSON.stringify(loads),JSON.stringify(['/next.m3u8']));
   equal(JSON.stringify(writes),'[]');
   equal(display,false);
   equal(provider.getTextTracks()[0].id===old,false);
+});
+
+function admissionFixture(){
+  const {hls,video}=fixture();
+  hls.audioTracks=[{name:'English'},{name:'French'}];
+  hls.audioTrack=0;
+  hls.subtitleTracks=[{name:'English'},{name:'French'}];
+  hls.subtitleTrack=-1;
+  hls.subtitleDisplay=false;
+  hls.loadSource=url=>{hls.loaded=url};
+  return {hls,video};
+}
+
+const admissionKinds=[
+  ['Audio','audioTracks','audioTrack','hlsAudioTracksUpdated'],
+  ['Text','subtitleTracks','subtitleTrack','hlsSubtitleTracksUpdated'],
+  ['Quality','levels','nextLevel','hlsLevelsUpdated']
+];
+for(const [kind,collection,selector,event] of admissionKinds){
+  for(const action of ['replace','source','invalid']){
+    test('HLS '+kind+' lookup preserves latest valid ownership: '+action,async()=>{
+      const {hls,video}=admissionFixture();
+      const provider=createHlsProvider(video,hls);
+      const player=createVideoPlayer(provider);
+      try{
+        const get=kind==='Quality'?'getQualities':'get'+kind+'Tracks',set='set'+kind+(kind==='Quality'?'':'Track');
+        const choices=await player[get](),start=kind==='Quality'?1:0;
+        const values=hls[collection],writes=[];
+        let selected=hls[selector],armed=true,nested,notified=false;
+        Object.defineProperty(hls,selector,{
+          get:()=>selected,
+          set(value){selected=value;writes.push(value);if(kind==='Quality')hls.manualLevel=value}
+        });
+        Object.defineProperty(hls,collection,{get(){
+          if(armed){armed=false;hls.emit(event)}
+          return values;
+        }});
+        player.subscribe(()=>{
+          if(notified)return;
+          notified=true;
+          if(action==='source')nested=provider.loadSource({kind:'hls',src:'/replacement.m3u8'});
+          else if(action==='invalid')nested=rejects(()=>player[set]('missing'),RangeError);
+          else nested=player[set](choices[start+1].id);
+        });
+        await player[set](choices[start].id);
+        await nested;
+        equal(notified,true);
+        equal(JSON.stringify(writes),action==='replace'?'[1]':action==='source'?'[]':'[0]');
+        if(action==='source'){
+          equal(hls.loaded,'/replacement.m3u8');
+          equal((await player[get]())[start].id===choices[start].id,false);
+        }else{
+          equal(selected,action==='replace'?1:0);
+        }
+      }finally{player.destroy()}
+    });
+  }
+}
+
+test('HLS automatic quality supersedes a manual command during level lookup',async()=>{
+  const {hls,video}=admissionFixture();
+  const player=createVideoPlayer(createHlsProvider(video,hls));
+  try{
+    const choices=await player.getQualities();
+    const levels=hls.levels;
+    let armed=true,nested,notified=false;
+    Object.defineProperty(hls,'levels',{get(){
+      if(armed){armed=false;hls.emit('hlsLevelsUpdated')}
+      return levels;
+    }});
+    player.subscribe(()=>{if(!notified){notified=true;nested=player.setQuality('auto')}});
+    await player.setQuality(choices[2].id);
+    await nested;
+    equal(notified,true);
+    equal(hls.manualLevel,-1);
+  }finally{player.destroy()}
+});
+
+test('HLS visibility getter can admit newer subtitle selection',async()=>{
+  const {hls,video}=admissionFixture();
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  try{
+    const id=(await p.getTextTracks())[0].id;
+    let armed=true,nested,display=false;
+    const writes=[];
+    Object.defineProperty(hls,'subtitleDisplay',{
+      get(){if(armed){armed=false;hls.emit('hlsSubtitleTrackSwitch')}return display},
+      set(value){display=value;writes.push(value)}
+    });
+    p.subscribe(()=>{nested=p.setTextTrack(null)});
+    await p.setTextTrack(id);await nested;
+    equal(hls.subtitleTrack,-1);equal(display,false);
+    equal(JSON.stringify(writes),'[false]');
+  }finally{p.destroy()}
+});
+
+test('HLS subtitle lookup can be superseded during descriptor search',async()=>{
+  const {hls,video}=admissionFixture();
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  try{
+    const choices=await p.getTextTracks(),tracks=hls.subtitleTracks;
+    let armed=true,nested;
+    const first=tracks[0];
+    Object.defineProperty(tracks,0,{get(){
+      if(armed){armed=false;hls.emit('hlsSubtitleTracksUpdated')}
+      return first;
+    }});
+    p.subscribe(()=>{nested=p.setTextTrack(choices[1].id)});
+    await p.setTextTrack(choices[0].id);await nested;
+    equal(hls.subtitleTrack,1);
+    equal(hls.subtitleDisplay,true);
+  }finally{p.destroy()}
+});
+
+test('HLS superseded empty manifest lookup does not mutate native captions',async()=>{
+  const {hls,video}=admissionFixture();
+  const caption={kind:'captions',label:'English',language:'en',mode:'showing'};
+  const events=boundary();
+  video.textTracks=Object.assign([caption],{addEventListener:events.on,removeEventListener:events.off});
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  try{
+    const choices=await p.getTextTracks(),external=hls.subtitleTracks;
+    let armed=true,nested;
+    Object.defineProperty(hls,'subtitleTracks',{get(){
+      if(armed){armed=false;hls.emit('hlsSubtitleTracksUpdated');return []}
+      return external;
+    }});
+    p.subscribe(()=>{nested=p.setTextTrack(choices[1].id)});
+    await p.setTextTrack(null);await nested;
+    equal(hls.subtitleTrack,1);
+    equal(hls.subtitleDisplay,true);
+    equal(caption.mode,'showing');
+  }finally{p.destroy()}
+});
+
+test('HLS audio and subtitle selection remain independent during nested observation',async()=>{
+  const {hls,video}=admissionFixture();
+  const p=createVideoPlayer(createHlsProvider(video,hls));
+  try{
+    const audio=await p.getAudioTracks(),text=await p.getTextTracks(),tracks=hls.audioTracks;
+    let armed=true,nested;
+    Object.defineProperty(hls,'audioTracks',{get(){
+      if(armed){armed=false;hls.emit('hlsAudioTracksUpdated')}
+      return tracks;
+    }});
+    p.subscribe(()=>{nested=p.setTextTrack(text[1].id)});
+    await p.setAudioTrack(audio[1].id);await nested;
+    equal(hls.audioTrack,1);equal(hls.subtitleTrack,1);equal(hls.subtitleDisplay,true);
+  }finally{p.destroy()}
 });

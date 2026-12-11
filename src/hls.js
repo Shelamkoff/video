@@ -14,6 +14,8 @@ export function createHlsProvider(video,hls,options){
   let subtitleIds=new WeakMap();
   let nextSubtitleId=0;
   let subtitleCommand=0;
+  let audioCommand=0;
+  let qualityCommand=0;
   const subtitleId=track=>{
     if(!subtitleIds.has(track))subtitleIds.set(track,'hls-text-'+(++nextSubtitleId));
     return subtitleIds.get(track);
@@ -61,6 +63,8 @@ export function createHlsProvider(video,hls,options){
         ids=new WeakMap();
         audioIds=new WeakMap();
         subtitleIds=new WeakMap();
+        audioCommand++;
+        qualityCommand++;
         subtitleCommand++;
         hls.loadSource(src);
       }
@@ -74,8 +78,11 @@ export function createHlsProvider(video,hls,options){
         });
       },
       setAudioTrack(id){
+        const admission=audioCommand;
         const index=hls.audioTracks.findIndex(track=>audioId(track)===id);
+        if(admission!==audioCommand)return;
         if(index<0)throw new RangeError("Unknown HLS audio track");
+        audioCommand++;
         hls.audioTrack=index;
       }
     }:{}),
@@ -97,19 +104,25 @@ export function createHlsProvider(video,hls,options){
         });
       },
       setTextTrack(id){
+        const admission=subtitleCommand;
         const external=hls.subtitleTracks;
+        if(admission!==subtitleCommand)return;
         if(!external.length){
           if(native.setTextTrack){subtitleCommand++;return native.setTextTrack(id)}
           if(id===null)return;
           throw new RangeError("Unknown HLS subtitle track");
         }
         const index=id===null?-1:external.findIndex(track=>subtitleId(track)===id);
+        if(admission!==subtitleCommand)return;
         if(id!==null&&index<0)throw new RangeError("Unknown HLS subtitle track");
         const command=++subtitleCommand;
         hls.subtitleTrack=index;
         // HLS.js can notify subscribers synchronously from the setter.
         // A newer selection owns visibility, including an explicit disable.
-        if(command===subtitleCommand&&typeof hls.subtitleDisplay==="boolean")hls.subtitleDisplay=index>=0;
+        if(command===subtitleCommand&&typeof hls.subtitleDisplay==="boolean"){
+          // The SDK getter is another observable boundary.
+          if(command===subtitleCommand)hls.subtitleDisplay=index>=0;
+        }
       }
     }:{}),
     subscribeErrors(listener){return subscribeHlsPlaybackErrors(video,hls,listener)},
@@ -126,9 +139,12 @@ export function createHlsProvider(video,hls,options){
       ];
     },
     setQuality(id){
-      if(id==="auto"){hls.nextLevel=-1;return}
+      if(id==="auto"){qualityCommand++;hls.nextLevel=-1;return}
+      const admission=qualityCommand;
       const index=(hls.levels??[]).findIndex(level=>getId(level)===id);
+      if(admission!==qualityCommand)return;
       if(index<0)throw new RangeError("Unknown HLS quality");
+      qualityCommand++;
       hls.nextLevel=index;
     },
     subscribe(listener){
