@@ -306,3 +306,70 @@ for(const action of ['auto','manual','read-auto']){
     }finally{player.destroy()}
   });
 }
+
+test('Shaka direct source replacement during ABR configuration supersedes manual quality',async()=>{
+  const {video,engine}=fixture();
+  const provider=createShakaProvider(video,engine);
+  const old=provider.getQualities()[2].id;
+  let replacement;
+  const configure=engine.configure.bind(engine),selected=[];
+  engine.configure=(path,value)=>{
+    const result=configure(path,value);
+    replacement=provider.loadSource({kind:'shaka',src:'/next.mpd'});
+    return result;
+  };
+  engine.selectVariantTrack=track=>selected.push(track.id);
+  provider.setQuality(old);
+  await replacement;
+  assert.equal(engine.url,'/next.mpd');
+  assert.deepEqual(selected,[]);
+  assert.notEqual(provider.getQualities()[2].id,old);
+});
+
+for(const mode of ['auto','manual']){
+  test('Shaka initial quality lookup cannot overwrite a nested '+mode+' quality command',async()=>{
+    const {video,engine,variants}=fixture();
+    variants[2].audioId=4;
+    const player=createVideoPlayer(createShakaProvider(video,engine));
+    try{
+      const choices=await player.getQualities();
+      await player.setQuality(choices[1].id);
+      const read=engine.getVariantTracks.bind(engine);
+      const select=engine.selectVariantTrack.bind(engine),selected=[];
+      let nested,armed=true;
+      engine.selectVariantTrack=track=>{selected.push(track.id);select(track)};
+      engine.getVariantTracks=()=>{
+        if(armed){armed=false;engine.emit('trackschanged')}
+        return read();
+      };
+      player.subscribe(()=>{nested=player.setQuality(mode==='auto'?'auto':choices[3].id)});
+      await player.setQuality(choices[2].id);
+      await nested;
+      assert.ok(nested);
+      assert.equal(engine.getConfiguration().abr.enabled,mode==='auto');
+      assert.deepEqual(selected,mode==='auto'?[]:[3]);
+      assert.equal(variants.find(t=>t.active).id,mode==='auto'?1:3);
+    }finally{player.destroy()}
+  });
+}
+
+test('Shaka direct source replacement during initial quality lookup prevents old configuration',async()=>{
+  const {video,engine}=fixture();
+  const provider=createShakaProvider(video,engine);
+  const old=provider.getQualities()[2].id;
+  const read=engine.getVariantTracks.bind(engine);
+  const configure=engine.configure.bind(engine),configurations=[],selected=[];
+  let armed=true,replacement;
+  engine.configure=(path,value)=>{configurations.push(value);return configure(path,value)};
+  engine.selectVariantTrack=track=>selected.push(track.id);
+  engine.getVariantTracks=()=>{
+    if(armed){armed=false;replacement=provider.loadSource({kind:'shaka',src:'/next.mpd'})}
+    return read();
+  };
+  provider.setQuality(old);
+  await replacement;
+  assert.equal(engine.url,'/next.mpd');
+  assert.deepEqual(configurations,[]);
+  assert.deepEqual(selected,[]);
+  assert.notEqual(provider.getQualities()[2].id,old);
+});

@@ -405,6 +405,8 @@ const mutants=[
     "native.seek(0);",
     "test/live.test.js"
   ],
+  ["Shaka source changes supersede pending quality commands","src/shaka.js","      qualityCommand++;\n      generation++;","      generation++;","test/shaka.test.js"],
+  ["Shaka checks quality ownership after initial variant lookup","src/shaka.js","      if (admission !== qualityCommand) return;","","test/shaka.test.js"],
   ["Shaka stale text commands cannot override visibility","src/shaka.js","if (command === textCommand && typeof engine.setTextTrackVisibility === 'function')","if (typeof engine.setTextTrackVisibility === 'function')","test/shaka.test.js"],
   ["Shaka source changes invalidate pending text visibility","src/shaka.js","      generation++;\n      textCommand++;\n      ids.clear();","      generation++;\n      ids.clear();","test/shaka.test.js"],
   ["Shaka explicit text disable invalidates pending visibility","src/shaka.js","      if (id === null) {\n        textCommand++;","      if (id === null) {","test/shaka.test.js"],

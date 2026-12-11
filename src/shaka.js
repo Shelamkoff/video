@@ -87,6 +87,7 @@ export function createShakaProvider(video, engine, options) {
     subscribeErrors(listener){return subscribeShakaPlaybackErrors(video,engine,listener)},
     async loadSource(source) {
       const url = requireMediaUrl(requireSourceKind(source, 'shaka'), false);
+      qualityCommand++;
       generation++;
       textCommand++;
       ids.clear();
@@ -119,7 +120,11 @@ export function createShakaProvider(video, engine, options) {
         if (!engine.configure('abr.enabled', true)) throw new Error('Shaka rejected automatic quality configuration');
         return;
       }
+      const admission = qualityCommand;
       const track = variants().find(track => idFor('quality', track.id) === id);
+      // A synchronous SDK observation can admit a newer quality command
+      // or source replacement before this lookup has returned.
+      if (admission !== qualityCommand) return;
       if (!track) throw new RangeError('Unknown Shaka quality');
       const command = ++qualityCommand;
       if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');
