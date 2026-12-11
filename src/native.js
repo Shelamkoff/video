@@ -33,7 +33,7 @@ function createNativeDisplayFeatures(video,target){
   return provider;
 }
 
-function createNativeTextTrackFeatures(video){
+function createNativeTextTrackFeatures(video,readGeneration){
   if(!video.textTracks)return {};
   const ids=new WeakMap();
   let nextId=0;
@@ -48,11 +48,14 @@ function createNativeTextTrackFeatures(video){
       return getTracks().map(track=>({id:getId(track),label:track.label,language:track.language,kind:track.kind,active:track.mode==="showing"}));
     },
     setTextTrack(id){
+      const admission=selection,generation=readGeneration();
       const tracks=getTracks();
       const selected=id===null?null:tracks.find(track=>getId(track)===id);
+      if(admission!==selection||generation!==readGeneration())return;
       if(id!==null&&!selected)throw new RangeError("Unknown text track");
       const command=++selection;
       for(const track of tracks){
+        if(generation!==readGeneration())return;
         if(command!==selection)return;
         track.mode=track===selected?"showing":"disabled";
       }
@@ -60,7 +63,7 @@ function createNativeTextTrackFeatures(video){
   };
 }
 
-function createNativeAudioTrackFeatures(video) {
+function createNativeAudioTrackFeatures(video,readGeneration) {
   if (!video.audioTracks) return {};
   const ids = new WeakMap();
   let nextId = 0;
@@ -79,11 +82,14 @@ function createNativeAudioTrackFeatures(video) {
       }));
     },
     setAudioTrack(id) {
+      const admission=selection,generation=readGeneration();
       const tracks = Array.from(video.audioTracks);
       const selected = tracks.find(track => getId(track) === id);
+      if(admission!==selection||generation!==readGeneration())return;
       if (!selected) throw new RangeError('Unknown native audio track');
       const command=++selection;
       for (const track of tracks){
+        if(generation!==readGeneration())return;
         if(command!==selection)return;
         track.enabled=track===selected;
       }
@@ -93,7 +99,8 @@ function createNativeAudioTrackFeatures(video) {
 
 export function createNativeProvider(video,{fullscreenTarget=video}={}){
   const document=video.ownerDocument;
-  let requestedSrc=null;
+  let requestedSrc=null,generation=0;
+  const readGeneration=()=>generation;
   function transitioning(){
     // currentSrc can still refer to the previous resource after src is
     // assigned. Do not attribute its terminal state to the new request.
@@ -107,8 +114,8 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
   }
   return {
     ...createNativeDisplayFeatures(video,fullscreenTarget),
-    ...createNativeTextTrackFeatures(video),
-    ...createNativeAudioTrackFeatures(video),
+    ...createNativeTextTrackFeatures(video,readGeneration),
+    ...createNativeAudioTrackFeatures(video,readGeneration),
     getPlaybackDiagnostics(){return transitioning()?{}:nativePlaybackDiagnostics(video)},
     getTimeline(){
       // HAVE_NOTHING has no media timeline. Avoid querying native ranges
@@ -152,6 +159,9 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
     ...(typeof video.load==="function"?{
       loadSource(source){
         const src=requireMediaUrl(requireSourceKind(source,"native"),true);
+        // A managed load supersedes in-flight selections, even if the
+        // browser retains the original track objects across resources.
+        generation++;
         if("srcObject" in video&&video.srcObject!==null)video.srcObject=null;
         // Setting src already runs HTML's media element load algorithm.
         video.src=src;
