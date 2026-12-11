@@ -3,7 +3,7 @@ import { requireSourceKind } from './source.js';
 export function createYouTubeProvider(player,{pollInterval=250}={}){
   if(!Number.isFinite(pollInterval)||pollInterval<100||pollInterval>60000)throw new RangeError("pollInterval must be between 100 and 60000 ms");
   const listeners=new Set();
-  let timer;
+  let polling,observationRevision=0;
   let previous;
   let requestedId=null;
   // getVideoUrl is a documented IFrame API, unlike getVideoData.
@@ -39,15 +39,31 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
       volume:player.getVolume()/100,muted:player.isMuted(),playbackRate:player.getPlaybackRate()
     };
   };
-  const poll=()=>{
+  const ownsObservation=(owner,revision)=>polling===owner&&revision===observationRevision;
+  const poll=owner=>{
+    if(polling!==owner)return;
+    const revision=observationRevision;
     let current;
     // A borrowed SDK may become temporarily unavailable; explicit reads still reject.
-    try{current=getState()}catch{previous=undefined;return}
+    try{current=getState()}catch{
+      if(ownsObservation(owner,revision))previous=undefined;
+      return;
+    }
+    // A synchronous SDK callback can replace the source or polling lifetime
+    // during the read. Do not populate the replacement's cache or notify it.
+    if(!ownsObservation(owner,revision))return;
     const changed=!previous||Object.keys(current).some(key=>!Object.is(current[key],previous[key]));
     previous=current;
-    if(changed)for(const listener of [...listeners])if(listeners.has(listener))listener();
+    if(changed)for(const listener of [...listeners]){
+      if(!ownsObservation(owner,revision))break;
+      if(listeners.has(listener))listener();
+    }
   };
-  const stop=()=>{if(timer!==undefined){clearInterval(timer);timer=undefined}previous=undefined};
+  const stop=()=>{
+    const owner=polling;
+    polling=undefined;previous=undefined;
+    if(owner)clearInterval(owner.timer);
+  };
   return {
     ...(typeof player.cueVideoById==="function"?{
       loadSource(source){
@@ -56,6 +72,7 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
         // Do not change the tracked identity if the SDK rejects synchronously.
         player.cueVideoById(id);
         requestedId=typeof player.getVideoUrl==="function"?id:null;
+        observationRevision++;
         previous=undefined;
       }
     }:{}),
@@ -64,9 +81,11 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
     subscribe(listener){
       const subscription=()=>listener();
       listeners.add(subscription);
-      if(timer===undefined){
-        try{timer=setInterval(poll,pollInterval)}
-        catch(error){listeners.delete(subscription);throw error}
+      if(!polling){
+        const owner={timer:undefined};
+        polling=owner;
+        try{owner.timer=setInterval(()=>poll(owner),pollInterval)}
+        catch(error){polling=undefined;listeners.delete(subscription);throw error}
       }
       return()=>{listeners.delete(subscription);if(!listeners.size)stop()};
     },

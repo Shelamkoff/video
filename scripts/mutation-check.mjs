@@ -463,6 +463,11 @@ const mutants=[
     "state.loading !== true && Number.isFinite(state.duration)",
     "test/resume.test.js"
   ],
+  ["YouTube retired timers cannot poll SDK","src/youtube.js","    if(polling!==owner)return;","","test/youtube-polling-ownership.test.js"],
+  ["YouTube ignores obsolete successful polling observations","src/youtube.js","    if(!ownsObservation(owner,revision))return;","","test/youtube-polling-ownership.test.js"],
+  ["YouTube ignores obsolete polling failures","src/youtube.js","      if(ownsObservation(owner,revision))previous=undefined;","      previous=undefined;","test/youtube-polling-ownership.test.js"],
+  ["YouTube cue admission invalidates pending observations","src/youtube.js","        observationRevision++;","","test/youtube-polling-ownership.test.js"],
+  ["YouTube stops obsolete polling delivery between subscribers","src/youtube.js","      if(!ownsObservation(owner,revision))break;","","test/youtube-polling-ownership.test.js"],
   [
     "YouTube unknown state handling",
     "src/youtube.js",
