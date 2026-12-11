@@ -40,14 +40,25 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
     const state=session.getSessionState?.();
     return state===undefined||state==='SESSION_STARTED'||state==='SESSION_RESUMED';
   }
-  function getMedia(){
-    return isConnected()?session.getMediaSession():null;
+  function requireConnected(message='No active Cast session'){
+    assertActive();
+    const connected=isConnected();
+    // SDK discovery can synchronously dispose the provider.
+    assertActive();
+    if(!connected)throw new Error(message);
   }
   function currentMedia(){
+    requireConnected('No active Cast media session');
+    const media=session.getMediaSession();
     assertActive();
-    const media=getMedia();
     if(!media)throw new Error('No active Cast media session');
     return media;
+  }
+  async function receiverCommand(name,value){
+    assertActive();
+    const method=session[name];
+    requireConnected();
+    await Reflect.apply(method,session,[value]);
   }
   function getState(){
     assertActive();
@@ -75,9 +86,11 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
   function command(name,request){
     return new Promise((resolve,reject)=>{
       const media=currentMedia();
+      const method=media[name];
+      requireConnected('No active Cast media session');
       // The receiver acknowledges explicit commands. Never infer success from
       // optimistic local mutations or toggle a potentially stale paused state.
-      media[name](request,()=>resolve(),reject);
+      Reflect.apply(method,media,[request,()=>resolve(),reject]);
     });
   }
   const ownsObservation=(owner,revision)=>polling===owner&&revision===observationRevision;
@@ -119,8 +132,7 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       return()=>{listeners.delete(subscription);if(!listeners.size)stop()};
     },
     async loadSource(source){
-      assertActive();
-      if(!isConnected())throw new Error('No active Cast session');
+      requireConnected();
       const url=sourceUrl(source);
       const mime=contentType(url);
       if(typeof mime!=='string'||!mime.trim()||/[\r\n]/.test(mime))throw new TypeError('Cast requires a known media content type');
@@ -130,10 +142,11 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       // before admission. Do not send a load if they disposed this provider
       // or the receiver disconnected in the meantime.
       assertActive();
-      if(!isConnected())throw new Error('No active Cast session');
+      const method=session.loadMedia;
+      requireConnected();
       pendingLoads++;
       observationRevision++;previous=undefined;
-      try{await session.loadMedia(request)}
+      try{await Reflect.apply(method,session,[request])}
       finally{
         // Direct provider loads can overlap. An individual acknowledgement
         // does not complete another outstanding receiver request.
@@ -147,8 +160,8 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       request.currentTime=seconds;
       return command('seek',request);
     },
-    async setVolume(value){assertActive();if(!isConnected())throw new Error('No active Cast session');await session.setVolume(value)},
-    async setMuted(value){assertActive();if(!isConnected())throw new Error('No active Cast session');await session.setMute(value)},
+    setVolume(value){return receiverCommand('setVolume',value)},
+    setMuted(value){return receiverCommand('setMute',value)},
     destroy(){if(destroyed)return;destroyed=true;listeners.clear();stop()}
   };
 }

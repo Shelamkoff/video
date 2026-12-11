@@ -71,6 +71,10 @@ const mutants=[
   ["analytics isolates rejected async error callbacks","src/plugins/analytics.js","      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});","","test/analytics-observer-errors.test.js"],
   ["remote playback forwards rejected async subscriber promises","src/remote-playback.js","        if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);","","test/remote-playback-observer-errors.test.js"],
   ["remote playback isolates rejected async error callbacks","src/remote-playback.js","      const result=onError(error);\n      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});","      const result=onError(error);","test/remote-playback-observer-errors.test.js"],
+  ["Cast rechecks active lifetime after connection observation","src/cast.js","    const connected=isConnected();\n    // SDK discovery can synchronously dispose the provider.\n    assertActive();","    const connected=isConnected();","test/cast-command-admission.test.js"],
+  ["Cast rechecks active lifetime after media discovery","src/cast.js","    const media=session.getMediaSession();\n    assertActive();","    const media=session.getMediaSession();","test/cast-command-admission.test.js"],
+  ["Cast rechecks receiver admission after playback method lookup","src/cast.js","      const method=media[name];\n      requireConnected('No active Cast media session');","      const method=media[name];","test/cast-command-admission.test.js"],
+  ["Cast rechecks receiver admission after receiver method lookup","src/cast.js","    const method=session[name];\n    requireConnected();","    const method=session[name];","test/cast-command-admission.test.js"],
   ["Cast counts each admitted receiver load","src/cast.js","      pendingLoads++;","      pendingLoads=1;","test/cast-load-ownership.test.js"],
   ["Cast reports loading while any receiver request remains","src/cast.js","loading:pendingLoads>0","loading:pendingLoads===1","test/cast-load-ownership.test.js"],
   ["Cast settles only the completed receiver load","src/cast.js","if(--pendingLoads===0)previous=undefined;","pendingLoads=0;previous=undefined;","test/cast-load-ownership.test.js"],
@@ -277,8 +281,8 @@ const mutants=[
     "if(current.active)current.id=id;",
     "test/remote-playback.test.js"
   ],
-  ["Cast rechecks lifetime after request construction","src/cast.js","      assertActive();\n      if(!isConnected())throw new Error('No active Cast session');\n      pendingLoads++;","      if(!isConnected())throw new Error('No active Cast session');\n      pendingLoads++;","test/cast.test.js"],
-  ["Cast rechecks receiver connection at load admission","src/cast.js","      if(!isConnected())throw new Error('No active Cast session');\n      pendingLoads++;","      pendingLoads++;","test/cast.test.js"],
+  ["Cast rechecks lifetime after request construction","src/cast.js","      assertActive();\n      const method=session.loadMedia;\n      requireConnected();\n      pendingLoads++;","      const method=session.loadMedia;\n      const connected=isConnected();\n      if(!connected)throw new Error('No active Cast session');\n      pendingLoads++;","test/cast.test.js"],
+  ["Cast rechecks receiver connection at load admission","src/cast.js","      const method=session.loadMedia;\n      requireConnected();\n      pendingLoads++;","      const method=session.loadMedia;\n      assertActive();\n      pendingLoads++;","test/cast.test.js"],
   [
     "Cast autoplay default",
     "src/cast.js",
