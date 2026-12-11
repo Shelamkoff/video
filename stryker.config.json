@@ -5,7 +5,7 @@
   ],
   "testRunner": "command",
   "commandRunner": {
-    "command": "node --test --test-concurrency=1 test/*.test.js"
+    "command": "node --test --test-concurrency=1"
   },
   "coverageAnalysis": "off",
   "reporters": [
