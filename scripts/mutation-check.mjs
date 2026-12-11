@@ -88,6 +88,10 @@ const mutants=[
   ["Cast releases failed timer registration ownership","src/cast.js","        catch(error){polling=undefined;listeners.delete(subscription);throw error}","        catch(error){listeners.delete(subscription);throw error}","test/cast-polling-ownership.test.js"],
   ["Cast live status uses the sampled stream type","src/cast.js","live:streamType==='LIVE'?true:streamType==='BUFFERED'?false:null,","live:info?.streamType==='LIVE'?true:info?.streamType==='BUFFERED'?false:null,","test/cast-observation-snapshots.test.js"],
   ["Cast duration uses the sampled media descriptor","src/cast.js","finite(info?.duration)","finite(media?.media?.duration)","test/cast-observation-snapshots.test.js"],
+  ["Vimeo counts each admitted SDK load","src/vimeo.js","        pendingLoads++;","        pendingLoads=1;","test/vimeo-load-ownership.test.js"],
+  ["Vimeo preserves loading while any SDK load remains","src/vimeo.js","loading:pendingLoads>0?true:null","loading:pendingLoads===1?true:null","test/vimeo-load-ownership.test.js"],
+  ["Vimeo releases only the completed SDK load","src/vimeo.js","        finally{pendingLoads--}","        finally{pendingLoads=0}","test/vimeo-load-ownership.test.js"],
+  ["Vimeo releases final load ownership","src/vimeo.js","        finally{pendingLoads--}","        finally{}","test/vimeo-load-ownership.test.js"],
   ["Vimeo track commands use invocation identity","src/vimeo.js","const command=++sequence,generation=readGeneration();","const command=sequence+1,generation=readGeneration();","test/vimeo-track-admission.test.js"],
   ["Vimeo stale track commands respect newer accepted choices","src/vimeo.js","command>accepted&&generation===readGeneration()","generation===readGeneration()","test/vimeo-track-admission.test.js"],
   ["Vimeo track commands respect source generation","src/vimeo.js","command>accepted&&generation===readGeneration()","command>accepted","test/vimeo-track-admission.test.js"],
@@ -424,7 +428,7 @@ const mutants=[
   [
     "Vimeo pending loading",
     "src/vimeo.js",
-    "loading:loading?true:null",
+    "loading:pendingLoads>0?true:null",
     "loading:null",
     "test/providers.test.js"
   ],

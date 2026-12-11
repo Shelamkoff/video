@@ -99,7 +99,7 @@ export function createVimeoProvider(player){
   // When nobody observes events we cannot know whether it changed.
   let buffering=null;
   let subscriptions=0;
-  let loading=false,generation=0;
+  let pendingLoads=0,generation=0;
   return {
     ...createVimeoFeatures(player,()=>generation),
     ...(typeof player.loadVideo==="function"?{
@@ -116,9 +116,9 @@ export function createVimeoProvider(player){
         }
         generation++;
         buffering=null;
-        loading=true;
+        pendingLoads++;
         try{await player.loadVideo(value)}
-        finally{loading=false}
+        finally{pendingLoads--}
       }
     }:{}),
     async getState(){
@@ -126,7 +126,7 @@ export function createVimeoProvider(player){
         player.getCurrentTime(),player.getDuration(),player.getPaused(),player.getEnded(),
         player.getSeeking(),player.getVolume(),player.getMuted(),player.getPlaybackRate()
       ]);
-      return {currentTime,duration,paused,ended,seeking,volume,muted,playbackRate,buffering,loading:loading?true:null};
+      return {currentTime,duration,paused,ended,seeking,volume,muted,playbackRate,buffering,loading:pendingLoads>0?true:null};
     },
     subscribeErrors(listener){return subscribeVimeoPlaybackErrors(player,listener)},
     subscribe(listener){
