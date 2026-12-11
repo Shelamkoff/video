@@ -9,7 +9,8 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
   // getVideoUrl is a documented IFrame API, unlike getVideoData.
   // Identity confirmation is not a guarantee of decoder readiness.
   const transitioning=()=>{
-    if(requestedId===null)return false;
+    const expected=requestedId,revision=observationRevision;
+    if(expected===null)return false;
     let id;
     try{
       const url=new URL(player.getVideoUrl());
@@ -19,25 +20,46 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
         else if(["youtube.com","www.youtube.com","youtube-nocookie.com","www.youtube-nocookie.com"].includes(url.hostname))id=/^\/(?:embed|shorts|live)\/([A-Za-z0-9_-]{11})\/?$/.exec(url.pathname)?.[1];
       }
     }catch{/* Unknown identity during asynchronous cueing. */}
-    if(id===requestedId){requestedId=null;return false}
+    // Identity discovery belongs to the cue that initiated the observation.
+    if(revision!==observationRevision)return true;
+    if(id===expected){requestedId=null;return false}
     return true;
   };
+  const unavailableState=()=>({
+    currentTime:null,duration:null,paused:null,ended:null,seeking:null,
+    volume:null,muted:null,playbackRate:null,buffering:null,loading:requestedId===null?null:true,live:null
+  });
   const getState=()=>{
-    if(transitioning())return {
-      currentTime:null,duration:null,paused:null,ended:null,seeking:null,
-      volume:null,muted:null,playbackRate:null,buffering:null,loading:true,live:null
-    };
-    const state=player.getPlayerState();
-    const duration=player.getDuration();
-    const currentTime=player.getCurrentTime();
-    const knownState=[-1,0,1,2,3,5].includes(state);
-    return {
-      currentTime:Number.isFinite(currentTime)&&currentTime>=0?currentTime:null,
-      duration:Number.isFinite(duration)&&duration>0?duration:null,
-      paused:state===1?false:[-1,0,2,5].includes(state)?true:null,
-      ended:knownState?state===0:null,seeking:null,buffering:knownState?state===3:null,loading:null,live:null,
-      volume:player.getVolume()/100,muted:player.isMuted(),playbackRate:player.getPlaybackRate()
-    };
+    const revision=observationRevision;
+    if(transitioning())return unavailableState();
+    try{
+      const state=player.getPlayerState();
+      const duration=player.getDuration();
+      const currentTime=player.getCurrentTime();
+      const knownState=[-1,0,1,2,3,5].includes(state);
+      const snapshot={
+        currentTime:Number.isFinite(currentTime)&&currentTime>=0?currentTime:null,
+        duration:Number.isFinite(duration)&&duration>0?duration:null,
+        paused:state===1?false:[-1,0,2,5].includes(state)?true:null,
+        ended:knownState?state===0:null,seeking:null,buffering:knownState?state===3:null,loading:null,live:null,
+        volume:player.getVolume()/100,muted:player.isMuted(),playbackRate:player.getPlaybackRate()
+      };
+      return revision===observationRevision?snapshot:unavailableState();
+    }catch(error){
+      if(revision===observationRevision)throw error;
+      return unavailableState();
+    }
+  };
+  const getPlaybackRates=()=>{
+    const revision=observationRevision;
+    if(transitioning())return [];
+    try{
+      const rates=player.getAvailablePlaybackRates();
+      return revision===observationRevision?rates:[];
+    }catch(error){
+      if(revision===observationRevision)throw error;
+      return [];
+    }
   };
   const ownsObservation=(owner,revision)=>polling===owner&&revision===observationRevision;
   const poll=owner=>{
@@ -70,13 +92,18 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
         const id=requireSourceKind(source,"youtube");
         if(!/^[A-Za-z0-9_-]{11}$/.test(id))throw new TypeError("Expected an 11-character YouTube video id");
         // Do not change the tracked identity if the SDK rejects synchronously.
+        const revision=observationRevision;
         player.cueVideoById(id);
-        requestedId=typeof player.getVideoUrl==="function"?id:null;
+        const nextId=typeof player.getVideoUrl==="function"?id:null;
+        // A nested, accepted cue owns the identity even if the outer SDK
+        // invocation completes afterwards.
+        if(revision!==observationRevision)return;
+        requestedId=nextId;
         observationRevision++;
         previous=undefined;
       }
     }:{}),
-    ...(typeof player.getAvailablePlaybackRates==="function"?{getPlaybackRates:()=>transitioning()?[]:player.getAvailablePlaybackRates()}:{}),
+    ...(typeof player.getAvailablePlaybackRates==="function"?{getPlaybackRates}:{}),
     getState,
     subscribe(listener){
       const subscription=()=>listener();

@@ -463,6 +463,12 @@ const mutants=[
     "state.loading !== true && Number.isFinite(state.duration)",
     "test/resume.test.js"
   ],
+  ["YouTube confirmation belongs to the initiating cue","src/youtube.js","    if(revision!==observationRevision)return true;","","test/youtube-source-observation.test.js"],
+  ["YouTube successful state read respects source revision","src/youtube.js","return revision===observationRevision?snapshot:unavailableState();","return snapshot;","test/youtube-source-observation.test.js"],
+  ["YouTube obsolete state read failures are ignored","src/youtube.js","      if(revision===observationRevision)throw error;\n      return unavailableState();","      throw error;","test/youtube-source-observation.test.js"],
+  ["YouTube successful rate read respects source revision","src/youtube.js","return revision===observationRevision?rates:[];","return rates;","test/youtube-source-observation.test.js"],
+  ["YouTube obsolete rate read failures are ignored","src/youtube.js","      if(revision===observationRevision)throw error;\n      return [];","      throw error;","test/youtube-source-observation.test.js"],
+  ["YouTube accepted nested cue supersedes older identity assignment","src/youtube.js","        if(revision!==observationRevision)return;\n        requestedId=nextId;","        requestedId=nextId;","test/youtube-source-observation.test.js"],
   ["YouTube retired timers cannot poll SDK","src/youtube.js","    if(polling!==owner)return;","","test/youtube-polling-ownership.test.js"],
   ["YouTube ignores obsolete successful polling observations","src/youtube.js","    if(!ownsObservation(owner,revision))return;","","test/youtube-polling-ownership.test.js"],
   ["YouTube ignores obsolete polling failures","src/youtube.js","      if(ownsObservation(owner,revision))previous=undefined;","      previous=undefined;","test/youtube-polling-ownership.test.js"],
@@ -740,15 +746,15 @@ const mutants=[
   [
     "YouTube managed cue identity guard",
     "src/youtube.js",
-    "requestedId=typeof player.getVideoUrl===\"function\"?id:null;",
+    "requestedId=nextId;",
     "requestedId=null;",
     "test/providers.test.js"
   ],
   [
     "YouTube stale rate observations",
     "src/youtube.js",
-    "getPlaybackRates:()=>transitioning()?[]:player.getAvailablePlaybackRates()",
-    "getPlaybackRates:()=>player.getAvailablePlaybackRates()",
+    "    if(transitioning())return [];\n    try{",
+    "    try{",
     "test/providers.test.js"
   ],
   [
