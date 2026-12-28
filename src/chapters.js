@@ -7,11 +7,11 @@ import {resolveContentCoordinates,projectContentState,planContentSeek} from './c
 export function createVideoChapters(input = []) {
   if (!Array.isArray(input)) throw new TypeError('Chapters must be an array');
   const chapters = Array.from(input, entry => {
-    if (!entry || !Number.isFinite(entry.start) || entry.start < 0 ||
-        typeof entry.title !== 'string' || !entry.title.trim()) {
+    const { start, title } = entry ?? {};
+    if (!Number.isFinite(start) || start < 0 || typeof title !== 'string' || !title.trim()) {
       throw new TypeError('Chapter requires a nonnegative finite start and a nonempty title');
     }
-    const { start, title, end } = entry;
+    const { end } = entry;
     if (end !== undefined && (!Number.isFinite(end) || end <= start)) {
       throw new RangeError('Chapter end must be finite and greater than start');
     }

@@ -5,13 +5,14 @@ export function createVideoSegments(input=[]){
   if(!Array.isArray(input))throw new TypeError('Expected video segments');
   const ids=new Set();
   const items=Array.from(input,segment=>{
-    if(!segment||typeof segment.id!=='string'||!segment.id.trim()||ids.has(segment.id))throw new TypeError('Segment ids must be unique nonempty strings');
-    if(typeof segment.kind!=='string'||!segment.kind.trim())throw new TypeError('Segment kind must be nonempty');
-    if(segment.label!==undefined&&typeof segment.label!=='string')throw new TypeError('Segment label must be a string');
-    const {id,kind,start,end}=segment;
+    const {id,kind,label}=segment??{};
+    if(typeof id!=='string'||!id.trim()||ids.has(id))throw new TypeError('Segment ids must be unique nonempty strings');
+    if(typeof kind!=='string'||!kind.trim())throw new TypeError('Segment kind must be nonempty');
+    if(label!==undefined&&typeof label!=='string')throw new TypeError('Segment label must be a string');
+    const {start,end}=segment;
     if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start)throw new RangeError('Invalid segment interval');
     ids.add(id);
-    return Object.freeze({id,kind,start,end,label:segment.label??kind});
+    return Object.freeze({id,kind,start,end,label:label??kind});
   }).sort((a,b)=>a.start-b.start);
   for(let i=1;i<items.length;i++)if(items[i-1].end>items[i].start)throw new RangeError('Video segments must not overlap');
   Object.freeze(items);

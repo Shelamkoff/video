@@ -116,3 +116,15 @@ test('series supplies independent immutable indexes for each episode',()=>{
   assert.equal(series.getState().series.seasons[0].episodes[1].segments.items.length,0);
   series.destroy();f.player.destroy();
 });
+
+test('the validated segment id and labels are captured once before indexing',()=>{
+  let ids=0,kinds=0,labels=0;
+  const index=createVideoSegments([intro,{
+    get id(){return ++ids===1?'recap':'intro';},
+    get kind(){return ++kinds===1?'recap':'';},
+    get label(){return ++labels===1?'Skip recap':null;},
+    start:10,end:15
+  }]);
+  assert.deepEqual(index.at(10),{...recap,label:'Skip recap'});
+  assert.deepEqual([ids,kinds,labels],[1,1,1]);
+});

@@ -27,3 +27,14 @@ test('overlapping chapters, duplicates and invalid inputs reject',()=>{
   assert.throws(()=>createVideoChapters([{...a,end:1}]),RangeError);
   for(const input of [null,[null],[{start:NaN,title:'X'}],[{start:-1,title:'X'}],[{start:0,title:''}]])assert.throws(()=>createVideoChapters(input),TypeError);
 });
+
+test('chapter lookup uses the same snapshot that passed validation',()=>{
+  let starts=0,titles=0;
+  const index=createVideoChapters([{
+    get start(){return ++starts===1?2:NaN;},
+    get title(){return ++titles===1?'Opening':'';}
+  }]);
+  assert.equal(index.at(1),null);
+  assert.equal(index.at(2).title,'Opening');
+  assert.deepEqual([starts,titles],[1,1]);
+});
