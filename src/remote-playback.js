@@ -18,13 +18,14 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
   const assertActive=()=>{if(destroyed)throw new Error('Remote playback has been destroyed')};
   function snapshot(){
     const connected=mode==='airplay'?video.webkitCurrentPlaybackTargetIsWireless===true:false;
-    const state=mode==='remote'&&['connecting','connected','disconnected'].includes(remote.state)?remote.state:mode==='airplay'?(connected?'connected':'disconnected'):null;
+    const observed=mode==='remote'?remote.state:null;
+    const state=['connecting','connected','disconnected'].includes(observed)?observed:mode==='airplay'?(connected?'connected':'disconnected'):null;
     const enabled=mode!==null&&video.disableRemotePlayback!==true;
     return Object.freeze({mode,supported:enabled,available:enabled?availability:null,state});
   }
   function notify(){
     if(destroyed)return;
-    const state=snapshot(),ticket=++publication;
+    const ticket=++publication,state=snapshot();
     for(const listener of [...listeners]){
       if(destroyed||ticket!==publication)break;
       if(!listeners.has(listener))continue;
@@ -49,13 +50,18 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
     cancelWatch(current.id);
   }
   function start(){
-    if(!mode||video.disableRemotePlayback===true)return;
+    if(!mode||video.disableRemotePlayback===true||destroyed)return;
     const current={active:true,watching:false,id:undefined,removers:[]};
     monitor=current;
     const listen=(target,name,fn)=>{
       if(!current.active)return;
-      current.removers.push(()=>target.removeEventListener(name,fn));
-      target.addEventListener(name,fn);
+      const remove=()=>target.removeEventListener(name,fn);
+      // A host may notify before it actually stores the handler, or throw after storing it.
+      try{target.addEventListener(name,fn)}
+      finally{
+        if(current.active)current.removers.push(remove);
+        else try{remove()}catch(error){report(error)}
+      }
     };
     try{
       if(mode==='remote'){
@@ -105,8 +111,11 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
       assertActive();
       if(!snapshot().supported)throw new Error('Remote playback is unavailable');
       // Invoke before awaiting: browser route selection requires user activation.
-      if(mode==='remote')await remote.prompt();
-      else video.webkitShowPlaybackTargetPicker();
+      const target=mode==='remote'?remote:video;
+      const prompt=mode==='remote'?remote.prompt:video.webkitShowPlaybackTargetPicker;
+      assertActive();
+      if(mode==='remote')await prompt.call(target);
+      else prompt.call(target);
     },
     destroy(){
       if(destroyed)return;

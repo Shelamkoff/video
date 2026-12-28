@@ -261,3 +261,63 @@ test('destruction during remote event registration prevents further registration
   assert.equal(handlers.size,0);assert.equal(watchCalls,0);
   off();
 });
+
+test('destroy during route registration releases handlers even if the target stores them after notifying',()=>{
+  for(const mode of ['remote','airplay']){
+    const handlers=new Map();
+    const target={
+      addEventListener(name,fn){fn({availability:'available'});handlers.set(name,fn)},
+      removeEventListener(name,fn){if(handlers.get(name)===fn)handlers.delete(name)}
+    };
+    const video=mode==='remote'?{...boundary(),remote:{...target,prompt(){}}}:{...target,webkitShowPlaybackTargetPicker(){}};
+    const controller=createRemotePlayback(video);
+    controller.subscribe(()=>controller.destroy());
+    assert.equal(handlers.size,0,mode);
+  }
+});
+
+test('a route event raised while reading state supersedes the older observation',()=>{
+  let transition=false;
+  const remote={...boundary(),state:'connecting',prompt(){}};
+  const media={...boundary(),remote,get disableRemotePlayback(){
+    if(transition){
+      transition=false;
+      remote.state='connected';
+      remote.emit('connect');
+    }
+    return false;
+  }};
+  const controller=createRemotePlayback(media),states=[];
+  controller.subscribe(value=>states.push(value.state));
+  transition=true;
+  remote.emit('connecting');
+  assert.deepEqual(states,['connected']);
+  controller.destroy();
+});
+
+test('route state exposes only the value that passed validation',()=>{
+  let state='connected';
+  const remote={...boundary(),prompt(){},get state(){
+    const value=state;
+    state='unknown';
+    return value;
+  }};
+  const controller=createRemotePlayback({...boundary(),remote});
+  assert.equal(controller.getState().state,'connected');
+  assert.equal(controller.getState().state,null);
+  controller.destroy();
+});
+
+test('destroying a route controller during admission prevents monitoring and prompting',async()=>{
+  for(const operation of ['subscribe','prompt']){
+    const calls=[];
+    const remote={prompt(){calls.push('prompt')},addEventListener(name){calls.push(name)},removeEventListener(){}};
+    const controller=createRemotePlayback({...boundary(),remote,get disableRemotePlayback(){
+      controller.destroy();
+      return false;
+    }});
+    if(operation==='subscribe')controller.subscribe(()=>{});
+    else await assert.rejects(controller.prompt(),/destroyed/);
+    assert.deepEqual(calls,[]);
+  }
+});
