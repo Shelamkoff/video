@@ -444,3 +444,51 @@ test('stitched coordinate seek stops before policy dispatch after synchronous so
     f.destroy();
   }
 });
+
+test('mapping replacement inside a storage write keeps its independent autosave baseline',async()=>{
+  const f=fixture();
+  const write=f.storage.setItem;
+  f.storage.setItem=(key,value)=>{
+    write(key,value);
+    f.storage.setItem=write;
+    f.remap();
+  };
+  try{
+    f.player.use(f.resume.plugin);
+    f.update({currentTime:22,paused:false});await flush();
+    assert.deepEqual(f.writes,['12','12']);
+  }finally{f.destroy()}
+});
+
+test('the first observation of an unchanged mapping respects the explicit save interval',async()=>{
+  const f=fixture();
+  try{
+    f.player.use(f.resume.plugin);
+    assert.equal(await f.resume.save(),1);
+    f.update({currentTime:7});await flush();
+    assert.deepEqual(f.writes,['1']);
+    f.remap();await flush();
+    assert.deepEqual(f.writes,['1','2']);
+  }finally{f.destroy()}
+});
+
+test('saving with new coordinates detaches a stalled autosave on the next notification',async()=>{
+  const f=fixture(),old=deferred();
+  let mapping=f.mapping(),read=old.promise;
+  const session=createVideoResume(f.player,{key:'next',storage:f.storage,minPosition:1,endThreshold:0,coordinates:()=>mapping});
+  try{
+    f.player.use(session.plugin);
+    f.reader(()=>read);await flush();
+    mapping=createStitchedContentCoordinates(f.player,f.timeline);
+    read={...f.state(),currentTime:7};
+    assert.equal(await session.save(),2);
+    read={...read,currentTime:8};
+    f.emit();await flush();
+    assert.deepEqual(f.writes,['2']);
+    read={...read,currentTime:27};
+    f.emit();await flush();
+    assert.deepEqual(f.writes,['2','17']);
+    old.resolve(f.state());await flush();
+    assert.deepEqual(f.writes,['2','17']);
+  }finally{f.destroy()}
+});

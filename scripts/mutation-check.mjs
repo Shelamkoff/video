@@ -613,9 +613,12 @@ const mutants=[
     "write===lastWrite",
     "test/resume.test.js"
   ],
-  ["resume autosave detaches obsolete coordinate observations","src/resume.js","if(observedMapping!==mapping){\n          readToken=null;observedMapping=mapping;","if(observedMapping!==mapping){\n          observedMapping=mapping;","test/content-time.test.js"],
+  ["resume preserves newer playback observations","src/resume.js","if(sequence<=lastObservation)return;","","test/resume.test.js"],
+  ["resume respects clears inside storage callbacks","src/resume.js","if(sequence<=lastWrite)return null;","","test/resume.test.js"],
+  ["resume explicit writes remember their coordinates","src/resume.js","baselineMapping=mapping;\n    lastWriteWasClear=complete;","lastWriteWasClear=complete;","test/content-time.test.js"],
+  ["resume autosave detaches obsolete coordinate observations","src/resume.js","if(readToken&&readToken.mapping!==mapping)readToken=null;","","test/content-time.test.js"],
   ["resume autosave suppresses obsolete read failures","src/resume.js","if(alive()){\n              try{if(valid())report(error)}catch(mappingError){if(alive())report(mappingError)}\n            }","report(error);","test/content-time.test.js"],
-  ["resume autosave resets throttling on mapping replacement","src/resume.js","previousTime=null;previousPaused=null;previousEnded=false;\n        }","previousPaused=null;previousEnded=false;\n        }","test/content-time.test.js"],
+  ["resume autosave resets throttling on mapping replacement","src/resume.js","previousTime=null;previousPaused=null;previousEnded=false;\n  }","previousPaused=null;previousEnded=false;\n  }","test/content-time.test.js"],
   [
     "resume loading exclusion",
     "src/resume.js",

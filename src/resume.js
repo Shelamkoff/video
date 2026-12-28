@@ -23,6 +23,20 @@ export function createVideoResume(player, {
   const storageKey = 'video.resume.v1:' + key;
   const current = () => !player.destroyed && player.sourceRevision === revision;
   let observationSequence=0,lastWrite=0,restoreSequence=0,lastWriteWasClear=false;
+  // Both explicit saves and plugin observations move the throttle baseline.
+  let previousTime=null,previousPaused=null,previousEnded=false,baselineRevision=0;
+  let baselineMapping,lastObservation=0;
+  function resetBaseline(mapping){
+    baselineMapping=mapping;
+    baselineRevision++;
+    previousTime=null;previousPaused=null;previousEnded=false;
+  }
+  // An explicit write can finish after a more recent, throttled observation.
+  function observePlayback(sequence,paused,ended){
+    if(sequence<=lastObservation)return;
+    lastObservation=sequence;
+    previousPaused=paused;previousEnded=ended;
+  }
   const validDuration = state => !!state && state.live !== true && state.loading !== true && Number.isFinite(state.duration) && state.duration > 0;
   const validPosition = (seconds,duration) => Number.isFinite(seconds) && seconds >= minPosition && seconds > 0 && seconds < duration && duration-seconds > endThreshold;
 
@@ -33,16 +47,21 @@ export function createVideoResume(player, {
 
   function persist(state, sequence,mapping,valid=()=>validMapping(mapping)) {
     if (!valid() || sequence<=lastWrite || !validDuration(state)) return null;
-    if (completed(state)) {
-      storage.removeItem(storageKey);
-      lastWrite=sequence;lastWriteWasClear=true;
-      return null;
+    const complete=completed(state),time=state.currentTime,baseline=baselineRevision;
+    if (complete) storage.removeItem(storageKey);
+    else {
+      if (!validPosition(time,state.duration)) return null;
+      storage.setItem(storageKey, String(time));
     }
-    const time=state.currentTime;
-    if (!validPosition(time,state.duration)) return null;
-    storage.setItem(storageKey, String(time));
-    lastWrite=sequence;lastWriteWasClear=false;
-    return time;
+    // A synchronous storage hook can clear the key or replace the timeline.
+    if(sequence<=lastWrite)return null;
+    lastWrite=sequence;
+    if(baseline!==baselineRevision)return complete?null:time;
+    baselineMapping=mapping;
+    lastWriteWasClear=complete;
+    previousTime=Number.isFinite(time)?time:null;
+    observePlayback(sequence,state.paused===true,state.ended===true);
+    return complete?null:time;
   }
 
   async function save() {
@@ -62,7 +81,8 @@ export function createVideoResume(player, {
     const raw=storage.getItem(storageKey);
     if (typeof raw !== 'string' || !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(raw)) return null;
     const time=Number(raw);
-    if(mapping!==undefined&&!restorable())return null;
+    // Synchronous storage can also remove the session or destroy the player.
+    if(!restorable())return null;
     const observed=await player.getState();
     if(mapping!==undefined&&!restorable())return null;
     const state=projectContentState(observed,mapping);
@@ -89,8 +109,8 @@ export function createVideoResume(player, {
     setup({player: owner,onCleanup}){
       if (owner!==player) throw new TypeError('Resume plugin belongs to a different player');
       if (!current()) throw new Error('Resume session source has changed');
-      let active=true,readToken=null,dirty=false,sampling=false,observedMapping;
-      let previousTime=null, previousPaused=null, previousEnded=false;
+      let active=true,readToken=null,dirty=false,sampling=false;
+      resetBaseline(undefined);
       const report=error=>{
         if(active&&current()){
           try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Error observers must not break playback. */}
@@ -107,11 +127,12 @@ export function createVideoResume(player, {
         let mapping;
         try{mapping=sampleMapping()}catch(error){report(error);return}
         if(!active||!current())return;
-        if(observedMapping!==mapping){
-          readToken=null;observedMapping=mapping;
+        // An explicit save can advance the baseline while an older read stalls.
+        if(readToken&&readToken.mapping!==mapping)readToken=null;
+        if(baselineMapping!==mapping){
           // Previous positions are relative to the old mapping; compare
           // throttling thresholds only within one authoritative instance.
-          previousTime=null;previousPaused=null;previousEnded=false;
+          resetBaseline(mapping);
         }
         if(mapping===null){dirty=false;return}
         if(readToken)return;
@@ -124,7 +145,7 @@ export function createVideoResume(player, {
             const raw=await player.getState();
             if(!valid())return;
             const state=projectContentState(raw,mapping);
-            if(!valid()||!validDuration(state))return;
+            if(!valid()||sequence<=lastWrite||!validDuration(state))return;
             const ended=state.ended===true;
             const paused=state.paused===true;
             const time=state.currentTime;
@@ -132,11 +153,8 @@ export function createVideoResume(player, {
             const complete=completed(state);
             const shouldSave=complete!==lastWriteWasClear || ended&&!previousEnded || paused&&previousPaused===false ||
               Number.isFinite(time)&&(previousTime===null||Math.abs(time-previousTime)>=intervalSeconds);
-            previousPaused=paused;previousEnded=ended;
-            if(shouldSave){
-              persist(state,sequence,mapping,valid);
-              if(alive()&&sequence===lastWrite)previousTime=Number.isFinite(time)?time:null;
-            }
+            observePlayback(sequence,paused,ended);
+            if(shouldSave)persist(state,sequence,mapping,valid);
           }catch(error){
             if(alive()){
               try{if(valid())report(error)}catch(mappingError){if(alive())report(mappingError)}

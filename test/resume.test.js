@@ -287,3 +287,70 @@ test('an explicit save during a pending autosave changes which side of the thres
   assert.equal(f.values.has(key),false);
   f.player.destroy();
 });
+
+test('unmapped restore does not read a destroyed player after synchronous storage callbacks',async()=>{
+  const f=fixture();
+  f.storage.getItem=()=>{f.player.destroy();return '25'};
+  assert.equal(await f.session.restore(),null);
+  assert.deepEqual(f.seeks,[]);
+});
+
+for(const [description,paused,time] of [
+  ['a short seek near the obsolete position',false,21],
+  ['a pause just after the explicit save',true,91]
+]){
+  test('autosave uses the latest explicit write for '+description,async()=>{
+    const f=fixture(),pending=deferred();
+    f.player.use(f.session.plugin);
+    try{
+      f.emit();await flush();
+      let read=pending.promise;
+      f.reader(()=>read);
+      read={duration:120,currentTime:90,paused:false};
+      assert.equal(await f.session.save(),90);
+      pending.resolve({...read,currentTime:20,paused});
+      await flush();
+      read={...read,currentTime:time,paused};
+      f.emit();await flush();
+      assert.deepEqual(f.writes,['20','90',String(time)]);
+      read={...read,currentTime:time+1};
+      f.emit();await flush();
+      assert.deepEqual(f.writes,['20','90',String(time)]);
+    }finally{f.player.destroy()}
+  });
+}
+
+test('a late explicit write does not hide a pause after a newer throttled observation',async()=>{
+  const f=fixture(),pending=deferred();
+  let read={duration:120,currentTime:20,paused:false};
+  f.reader(()=>read);
+  f.player.use(f.session.plugin);
+  try{
+    f.emit();await flush();
+    read=pending.promise;
+    const saving=f.session.save();
+    read={duration:120,currentTime:23,paused:false};
+    f.emit();await flush();
+    pending.resolve({...read,currentTime:22,paused:true});
+    assert.equal(await saving,22);
+    read={...read,currentTime:24,paused:true};
+    f.emit();await flush();
+    assert.deepEqual(f.writes,['20','22','24']);
+  }finally{f.player.destroy()}
+});
+
+test('clearing inside a storage callback also invalidates a nested save',async()=>{
+  const f=fixture(),write=f.storage.setItem;
+  let nested;
+  f.storage.setItem=(key,value)=>{
+    write(key,value);
+    f.storage.setItem=write;
+    nested=f.session.save();
+    f.session.clear();
+  };
+  try{
+    assert.equal(await f.session.save(),null);
+    assert.equal(await nested,null);
+    assert.deepEqual(f.writes,['20',null]);
+  }finally{f.player.destroy()}
+});
