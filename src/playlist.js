@@ -124,6 +124,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
         // notification: ownership can change while queued or in an observer.
         // Recheck the existing cancellation/identity guards after host code.
         if(job.canLoad!==undefined&&!job.signal?.aborted&&conditionalSourceMatches(job)){
+          if (destroyed) throw new PlaylistDestroyedError();
           const permitted=job.canLoad();
           if(destroyed)throw new PlaylistDestroyedError();
           if(typeof permitted!=='boolean')throw new TypeError('Source admission policy must return a boolean');
@@ -145,6 +146,8 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
         }
         if(job.reload&&player.sourceRevision!==job.expectedSourceRevision)throw new PlaylistReloadConflictError();
         const previousSourceRevision = player.sourceRevision;
+        // Reading the signal or source identity can synchronously dispose the playlist.
+        if (destroyed) throw new PlaylistDestroyedError();
         try { if(job.reload)await player.reloadSource();else await player.loadSource(items[index].source); }
         catch (error) {
           if (!destroyed) {
@@ -169,7 +172,10 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
       // Playback belongs to the accepted selection, even for an
       // unconditional manual navigation request. A commit observer may
       // already have replaced the source before this follow-up command.
-      if (job.play && !player.sourceLoading && currentSourceRevision === player.sourceRevision) await player.play();
+      if (job.play && !player.sourceLoading && currentSourceRevision === player.sourceRevision) {
+        if (destroyed) throw new PlaylistDestroyedError();
+        await player.play();
+      }
       if (destroyed) throw new PlaylistDestroyedError();
       return snapshot();
     } finally {

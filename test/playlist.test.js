@@ -357,3 +357,26 @@ test('playlist validates and stores the same item identity for accessor-backed m
     } finally { playlist.destroy(); }
   } finally { player.destroy(); }
 });
+
+for (const stage of ['pending', 'pending with policy', 'committed']) {
+  test('destroying the playlist while reading cancellation after '+stage+' notification prevents further commands', async()=>{
+    let played=false, armed=false, checked=false;
+    const {player,items,calls}=fixture(undefined,()=>{played=true;});
+    const playlist=createVideoPlaylist(player,items,{initialIndex:0});
+    const {signal}=new AbortController();
+    playlist.subscribe(state=>{
+      armed=stage==='committed' ? state.currentIndex===1 : state.pendingIndex===1;
+    });
+    Object.defineProperty(signal,'aborted',{get(){
+      if(armed) playlist.destroy();
+      return false;
+    }});
+    try {
+      const canLoad=stage==='pending with policy' ? ()=>{checked=true;return true;} : undefined;
+      await assert.rejects(playlist.next({signal,play:true,canLoad}),PlaylistDestroyedError);
+      assert.equal(checked,false);
+      assert.deepEqual(calls,stage==='committed'?['b']:[]);
+      assert.equal(played,false);
+    } finally { playlist.destroy();player.destroy(); }
+  });
+}
