@@ -24,7 +24,7 @@ permissions:
   contents: read
 jobs:
   external:
-    runs-on: macos-15-intel
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -34,8 +34,8 @@ jobs:
       - run: npm install --ignore-scripts --no-package-lock
       # The hosted image includes stable Chrome with media support that
       # Playwright's Chromium headless shell does not ship (Vimeo CDM).
-      - run: '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version'
-      - run: npm run test:external -- --headed
+      - run: google-chrome --version
+      - run: xvfb-run -a npm run test:external -- --headed
         env:
           VIDEO_TEST_CHANNEL: chrome
           VIDEO_TEST_YOUTUBE_ID: ${{ inputs.youtube_id || vars.VIDEO_TEST_YOUTUBE_ID }}
