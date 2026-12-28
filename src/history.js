@@ -184,7 +184,12 @@ export function createVideoHistory(player,playlist,{
       return items.slice(items.findIndex(item=>item.id===latest.itemId)+1).find(item=>!completed.has(item.id))??null;
     },
     clear(itemId){
-      checkId(itemId);lastWrite=++sequence;restoreSequence++;
+      checkId(itemId);
+      // Only the current selection can still have a valid pending read.
+      // Removing an unrelated episode must not cancel that save or seek.
+      if(active&&playlist.getState().current?.id===itemId){
+        lastWrite=++sequence;restoreSequence++;
+      }
       storage.removeItem(storageKey(itemId));changed(itemId,null);
     }
   });

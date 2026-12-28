@@ -212,3 +212,29 @@ test('starting playback while restoration awaits the timeline prevents a late se
   assert.equal(await restoring,null);assert.deepEqual(f.seeks,[]);
   f.destroy();
 });
+
+test('clearing another episode preserves an in-flight save of the current episode',async()=>{
+  const f=fixture(),pending=deferred();
+  try{
+    f.reader(()=>pending.promise);
+    const saving=f.history.save();
+    f.history.clear('b');
+    pending.resolve({duration:100,currentTime:41,paused:true,ended:false});
+    assert.equal((await saving)?.position,41);
+    assert.equal(f.history.get('a')?.position,41);
+    assert.equal(f.history.get('b'),null);
+  }finally{f.destroy()}
+});
+
+test('clearing another episode preserves a restore awaiting the current seek range',async()=>{
+  const f=fixture(),pending=deferred();
+  try{
+    f.update({currentTime:37});await f.history.save();
+    f.update({currentTime:0});f.timeline(()=>pending.promise);
+    const restoring=f.history.restore();await flush();
+    f.history.clear('c');
+    pending.resolve({buffered:[],seekable:[[0,100]]});
+    assert.equal(await restoring,37);
+    assert.deepEqual(f.seeks,[37]);
+  }finally{f.destroy()}
+});
