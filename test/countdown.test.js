@@ -183,3 +183,37 @@ test('a clock-triggered replacement keeps the new decision instead of publishing
   assert.equal(await replacement,true);
   countdown.destroy();
 });
+
+test('reading the next item cannot restart a disposed countdown or replace a nested wait',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const action of ['destroy','wait']){
+    const countdown=createNextItemCountdown(),outer=context(),inner=context();
+    let pending;
+    outer.value.next={id:'a',get title(){
+      if(action==='destroy')countdown.destroy();
+      else pending??=countdown.wait(inner.value);
+      return 'Episode 1';
+    }};
+    try{
+      const result=countdown.wait(outer.value);
+      assert.equal(countdown.getState().next?.id,action==='destroy'?undefined:'b');
+      await assert.rejects(result,action==='destroy'?/disposed/:/already pending/);
+      if(pending){
+        assert.equal(countdown.advance(),true);
+        assert.equal(await pending,true);
+      }
+    }finally{countdown.destroy()}
+  }
+});
+
+test('abort takes priority over an earlier signal listener trying to advance',async()=>{
+  const countdown=createNextItemCountdown(),r=context();
+  let advanced;
+  r.value.signal.addEventListener('abort',()=>{advanced=countdown.advance()});
+  const result=countdown.wait(r.value);
+  r.controller.abort();
+  assert.equal(await result,false);
+  assert.equal(advanced,false);
+  assert.equal(countdown.getState().phase,'idle');
+  countdown.destroy();
+});

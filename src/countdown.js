@@ -60,13 +60,18 @@ export function createNextItemCountdown({
     async wait({sourceRevision,signal,next}){
       if(disposed)throw new Error('Countdown has been disposed');
       if(active)throw new Error('A countdown is already pending');
+      const id=next?.id,title=next?.title;
       if(!Number.isSafeInteger(sourceRevision)||sourceRevision<0||
         !signal||typeof signal.addEventListener!=='function'||typeof signal.removeEventListener!=='function'||
-        !next||typeof next.id!=='string'||!next.id.trim()||typeof next.title!=='string')throw new TypeError('Invalid next-item countdown context');
-      if(signal.aborted)return false;
+        typeof id!=='string'||!id.trim()||typeof title!=='string')throw new TypeError('Invalid next-item countdown context');
+      const aborted=signal.aborted;
+      // Reading application-supplied context can dispose the gate or start another wait.
+      if(disposed)throw new Error('Countdown has been disposed');
+      if(active)throw new Error('A countdown is already pending');
+      if(aborted)return false;
       if(delayMs===0)return true;
       return new Promise((resolve,reject)=>{
-        const decision={signal,sourceRevision,next:Object.freeze({id:next.id,title:next.title}),deadline:null,previous:null,
+        const decision={signal,sourceRevision,next:Object.freeze({id,title}),deadline:null,previous:null,
           timer:undefined,resolve,reject,abort:null};
         decision.abort=()=>finish(decision,false);
         // Reserve before calling the host clock so reentrant wait/cancel and
@@ -86,7 +91,11 @@ export function createNextItemCountdown({
       });
     },
     cancel(){return active?finish(active,false):false},
-    advance(){return active?finish(active,true):false},
+    advance(){
+      if(!active)return false;
+      if(active.signal.aborted){finish(active,false);return false}
+      return finish(active,true);
+    },
     destroy(){
       if(disposed)return;
       disposed=true;
