@@ -1,6 +1,11 @@
 name: External iframe SDK smoke
 on:
   workflow_dispatch:
+    inputs:
+      youtube_id:
+        description: Optional public, embeddable YouTube video ID for both playback tests
+        type: string
+        required: false
   push:
     branches: [master]
     paths:
@@ -19,7 +24,7 @@ permissions:
   contents: read
 jobs:
   external:
-    runs-on: ubuntu-latest
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -29,11 +34,11 @@ jobs:
       - run: npm install --ignore-scripts --no-package-lock
       # The hosted image includes stable Chrome with media support that
       # Playwright's Chromium headless shell does not ship (Vimeo CDM).
-      - run: google-chrome --version
-      - run: xvfb-run -a npm run test:external -- --headed
+      - run: '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version'
+      - run: npm run test:external -- --headed
         env:
           VIDEO_TEST_CHANNEL: chrome
-          VIDEO_TEST_YOUTUBE_ID: ${{ vars.VIDEO_TEST_YOUTUBE_ID }}
+          VIDEO_TEST_YOUTUBE_ID: ${{ inputs.youtube_id || vars.VIDEO_TEST_YOUTUBE_ID }}
           VIDEO_TEST_VIMEO_URL: ${{ vars.VIDEO_TEST_VIMEO_URL }}
       - uses: actions/upload-artifact@v4
         if: always()
