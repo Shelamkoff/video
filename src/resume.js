@@ -22,24 +22,26 @@ export function createVideoResume(player, {
   const revision = player.sourceRevision;
   const storageKey = 'video.resume.v1:' + key;
   const current = () => !player.destroyed && player.sourceRevision === revision;
-  let observationSequence=0,lastWrite=0,restoreSequence=0;
+  let observationSequence=0,lastWrite=0,restoreSequence=0,lastWriteWasClear=false;
   const validDuration = state => !!state && state.live !== true && state.loading !== true && Number.isFinite(state.duration) && state.duration > 0;
   const validPosition = (seconds,duration) => Number.isFinite(seconds) && seconds >= minPosition && seconds > 0 && seconds < duration && duration-seconds > endThreshold;
+
+  const completed = state => state.ended === true || (Number.isFinite(state.currentTime) && state.duration-state.currentTime <= endThreshold);
 
   const capture=()=>resolveContentCoordinates(player,coordinates);
   const validMapping=mapping=>current()&&capture()===mapping&&current();
 
   function persist(state, sequence,mapping,valid=()=>validMapping(mapping)) {
     if (!valid() || sequence<=lastWrite || !validDuration(state)) return null;
-    if (state.ended === true || (Number.isFinite(state.currentTime) && state.duration-state.currentTime <= endThreshold)) {
+    if (completed(state)) {
       storage.removeItem(storageKey);
-      lastWrite=sequence;
+      lastWrite=sequence;lastWriteWasClear=true;
       return null;
     }
     const time=state.currentTime;
     if (!validPosition(time,state.duration)) return null;
     storage.setItem(storageKey, String(time));
-    lastWrite=sequence;
+    lastWrite=sequence;lastWriteWasClear=false;
     return time;
   }
 
@@ -126,12 +128,14 @@ export function createVideoResume(player, {
             const ended=state.ended===true;
             const paused=state.paused===true;
             const time=state.currentTime;
-            const shouldSave=ended&&!previousEnded || paused&&previousPaused===false ||
+            // A small seek can switch between clearing and saving a position.
+            const complete=completed(state);
+            const shouldSave=complete!==lastWriteWasClear || ended&&!previousEnded || paused&&previousPaused===false ||
               Number.isFinite(time)&&(previousTime===null||Math.abs(time-previousTime)>=intervalSeconds);
             previousPaused=paused;previousEnded=ended;
             if(shouldSave){
               persist(state,sequence,mapping,valid);
-              if(alive()&&Number.isFinite(time))previousTime=time;
+              if(alive()&&sequence===lastWrite)previousTime=Number.isFinite(time)?time:null;
             }
           }catch(error){
             if(alive()){

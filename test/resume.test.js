@@ -259,3 +259,31 @@ test('resume restores return null if the key is cleared while an accepted seek i
   assert.equal(f.values.has(key),false);
   player.destroy();f.player.destroy();
 });
+
+test('autosave crosses the completion threshold even within a throttle interval',async()=>{
+  const f=fixture();
+  f.player.use(f.session.plugin);
+  f.update({currentTime:109});await flush();
+  f.update({currentTime:110});await flush();
+  assert.equal(f.values.has(key),false);
+  f.update({currentTime:111});await flush();
+  f.update({currentTime:109});await flush();
+  assert.deepEqual(f.writes,['109',null,'109']);
+  f.player.destroy();
+});
+
+test('an explicit save during a pending autosave changes which side of the threshold is stored',async()=>{
+  const f=fixture(),wait=deferred();
+  f.player.use(f.session.plugin);
+  f.update({currentTime:110});await flush();
+  let read=wait.promise;
+  f.reader(()=>read);
+  read={duration:120,currentTime:109,paused:false};
+  assert.equal(await f.session.save(),109);
+  wait.resolve(read);
+  await flush();
+  read={...read,currentTime:110};
+  f.emit();await flush();
+  assert.equal(f.values.has(key),false);
+  f.player.destroy();
+});
