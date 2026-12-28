@@ -15,11 +15,12 @@ function normalizeItems(items) {
   if (!Array.isArray(items)) throw new TypeError('Playlist items must be an array');
   const ids = new Set();
   return Object.freeze(Array.from(items, item => {
-    if (!item || typeof item.id !== 'string' || !item.id.trim() || ids.has(item.id)) {
+    const id = item?.id;
+    if (typeof id !== 'string' || !id.trim() || ids.has(id)) {
       throw new TypeError('Playlist item ids must be unique nonempty strings');
     }
-    ids.add(item.id);
-    const { id, title } = item;
+    ids.add(id);
+    const { title } = item;
     if (title !== undefined && typeof title !== 'string') throw new TypeError('Item title must be a string');
     return Object.freeze({ id, title: title ?? '', source: normalizeVideoSource(item.source) });
   }));
@@ -200,6 +201,8 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
     if(signal!==undefined&&(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function'||typeof signal.removeEventListener!=='function'))return Promise.reject(new TypeError('Expected an AbortSignal'));
     if(canLoad!==undefined&&typeof canLoad!=='function')return Promise.reject(new TypeError('Expected a source admission policy'));
     if(signal?.aborted)return reload?Promise.reject(new PlaylistReloadConflictError()):Promise.resolve(snapshot());
+    // Option and AbortSignal accessors can dispose the queue during admission.
+    if (destroyed) return Promise.reject(new PlaylistDestroyedError());
     if (queue.length >= 32) return Promise.reject(new RangeError('Playlist navigation queue is full'));
     return new Promise((resolve, reject) => {
       queue.push({ index, direction, play, expectedRevision, reload, expectedSourceRevision:reload?currentSourceRevision:undefined, guardSourceRevision:expectedSourceRevision, signal, canLoad, resolve, reject });

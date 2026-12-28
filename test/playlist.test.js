@@ -332,3 +332,28 @@ test('source admission validates policy output and rechecks cancellation and sou
   assert.equal(list.getState().pendingIndex,null);
   list.destroy();player.destroy();
 });
+
+test('destroy during navigation option reads rejects instead of queuing an orphan job', async()=>{
+  const {player,items,calls}=fixture();
+  const playlist=createVideoPlaylist(player,items,{initialIndex:0});
+  try {
+    const next=playlist.next({get play(){playlist.destroy();return true;}});
+    await assert.rejects(Promise.race([
+      next,
+      new Promise(resolve=>setImmediate(resolve))
+    ]),PlaylistDestroyedError);
+    assert.deepEqual(calls,[]);
+  } finally { playlist.destroy();player.destroy(); }
+});
+
+test('playlist validates and stores the same item identity for accessor-backed metadata',()=>{
+  const {player,items}=fixture();
+  let reads=0;
+  Object.defineProperty(items[1],'id',{get:()=>++reads===1?'b':'a'});
+  try {
+    const playlist=createVideoPlaylist(player,items);
+    try {
+      assert.deepEqual(playlist.getState().items.map(item=>item.id),['a','b','c']);
+    } finally { playlist.destroy(); }
+  } finally { player.destroy(); }
+});
