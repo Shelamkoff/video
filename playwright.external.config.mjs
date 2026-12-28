@@ -7,6 +7,8 @@ export default defineConfig({
   timeout:90000,
   use:{
     browserName:'chromium',
+    // External hosts may require a browser with a licensed media module.
+    channel:process.env.VIDEO_TEST_CHANNEL||undefined,
     baseURL:'http://127.0.0.1:4173',
     viewport:{width:1280,height:900},
     screenshot:'only-on-failure',

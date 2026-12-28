@@ -12,6 +12,18 @@ const sources={
   vimeo:vimeoSource.href
 };
 
+// Record provider admission separately from SDK events. Error 150 can
+// correspond to several restrictions. Never print the full player response.
+test.beforeEach(async({page})=>{
+  page.on('response',async response=>{
+    const url=new URL(response.url());
+    if(url.hostname!=='www.youtube.com'||url.pathname!=='/youtubei/v1/player')return;
+    const body=await response.json().catch(()=>null);
+    const status=body?.playabilityStatus?.status;
+    if(typeof status==='string')console.log('YouTube playability',status);
+  });
+});
+
 // Lifecycle acceptance is independent of permission to play the fixture.
 // Keep the full playback test and its direct SDK control as separate gates.
 for(const kind of ['youtube','vimeo'])for(const scenario of ['lifecycle','playback']){
