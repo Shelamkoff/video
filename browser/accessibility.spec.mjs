@@ -272,3 +272,121 @@ test('silent source loading invalidates view and analytics without provider even
   });
   expect(result).toEqual({initial:{time:'1:10',quality:'old'},pending:{time:'–:––',seekDisabled:true,spinner:true,menuClosed:true,qualityOptions:0,phase:'loading'},loaded:{time:'0:03',seekEnabled:true,spinner:false,quality:'new',phase:'paused',position:3},failed:{error:'network error',spinner:false,time:'0:03',sourceLoading:false}});
 });
+
+test('native focus transitions into settings keep playback controls operable',async({page})=>{
+  const root=page.locator('#accessible-0'),settings=root.getByRole('button',{name:'Settings'}),menu=root.getByRole('group',{name:'Playback settings'}),rate=root.getByRole('combobox',{name:'Playback speed'}),outside=page.locator('#outside');
+  await settings.click();
+  await expect(rate).toBeEnabled();
+  // Programmatic focus completes within one JS turn. These actual keyboard
+  // and pointer interactions exercise the native focusout/focusin boundary.
+  await page.keyboard.press('Tab');
+  await expect(rate).toBeFocused();
+  await expect(settings).toHaveAttribute('aria-expanded','true');
+  await page.keyboard.press('ArrowDown');
+  await expect(rate).toHaveValue('1.25');
+  await expect.poll(()=>page.evaluate(async()=>{
+    const state=await window.accessibilityTest[0].player.getState();return state.playbackRate;
+  })).toBe(1.25);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(settings).toBeFocused();
+  await settings.click();
+  await expect(rate).toBeEnabled();
+  await rate.click();
+  await expect(rate).toBeFocused();
+  await expect(menu).toBeVisible();
+  // A native select popup can consume the first Escape; outside pointer
+  // dismissal must still operate without stealing focus from its destination.
+  await page.keyboard.press('Escape');
+  await outside.click();
+  await expect(menu).toBeHidden();
+  await expect(outside).toBeFocused();
+  // A host can redirect focus during the original focusout. Do not retain
+  // a disclosure merely because relatedTarget initially pointed inside it.
+  await settings.click();
+  await expect(rate).toBeEnabled();
+  await page.evaluate(()=>{
+    const root=window.accessibilityTest[0].root;
+    root.addEventListener('focusout',event=>{
+      if(event.relatedTarget?.dataset.vp==='rate')document.querySelector('#outside').focus();
+    },{once:true});
+  });
+  await page.keyboard.press('Tab');
+  await expect(outside).toBeFocused();
+  await expect(menu).toBeHidden();
+});
+
+test('native settings focus stays in the owning iframe disclosure',async({page})=>{
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const frame=document.createElement('iframe');frame.id='view-focus-frame';frame.style.cssText='width:750px;height:450px;border:0';document.body.prepend(frame);
+    const doc=frame.contentDocument,style=doc.createElement('link'),root=doc.createElement('div'),video=doc.createElement('video');
+    style.rel='stylesheet';style.href=location.origin+'/src/styles.css';const loaded=new Promise((resolve,reject)=>{style.onload=resolve;style.onerror=reject});doc.head.append(style);await loaded;
+    root.id='iframe-player';root.style.width='640px';root.append(video);doc.body.append(root);
+    const outside=doc.createElement('button');outside.id='iframe-outside';outside.textContent='Outside';doc.body.append(outside);
+    let state={paused:true,ended:false,currentTime:8,duration:30,playbackRate:1};const listeners=new Set();
+    const player=createVideoPlayer({getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},play(){},pause(){},seek(){},setPlaybackRate(rate){state={...state,playbackRate:rate};for(const fn of listeners)fn()}});
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0});
+    window.iframeFocusFixture={frame,view,player};
+  });
+  const frame=page.frameLocator('#view-focus-frame'),settings=frame.getByRole('button',{name:'Settings'}),rate=frame.getByRole('combobox',{name:'Playback speed'}),menu=frame.getByRole('group',{name:'Playback settings'});
+  try{
+    await settings.click();await expect(rate).toBeEnabled();
+    await page.keyboard.press('Tab');await expect(rate).toBeFocused();await expect(menu).toBeVisible();
+    await page.keyboard.press('ArrowDown');await expect(rate).toHaveValue('1.25');
+    await page.keyboard.press('Escape');await expect(menu).toBeHidden();await expect(settings).toBeFocused();
+    await settings.click();await expect(rate).toBeEnabled();await rate.click();await expect(rate).toBeFocused();await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');await frame.locator('#iframe-outside').click();await expect(menu).toBeHidden();
+  }finally{await page.evaluate(()=>{const f=window.iframeFocusFixture;f.view.destroy();f.player.destroy();f.frame.remove()})}
+});
+
+test('settled focus review retires on reopening and teardown, without breaking control auto-hide',async({page})=>{
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.id='focus-review';root.style.width='640px';root.append(video);document.body.prepend(root);
+    let state={paused:true,ended:false,currentTime:8,duration:30,playbackRate:1};const listeners=new Set();
+    const player=createVideoPlayer({getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},play(){},pause(){},seek(){},setPlaybackRate(){} });
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:40});
+    const track=operation=>{
+      const set=window.setTimeout,clear=window.clearTimeout,pending=new Set();let peak=0;
+      window.setTimeout=(fn,delay,...args)=>{
+        if(delay!==0)return set.call(window,fn,delay,...args);
+        const id=set.call(window,(...values)=>{pending.delete(id);fn(...values)},delay,...args);
+        pending.add(id);peak=Math.max(peak,pending.size);return id;
+      };
+      window.clearTimeout=id=>{pending.delete(id);return clear.call(window,id)};
+      try{const before=operation();return {before,pending:pending.size,peak};}
+      finally{window.setTimeout=set;window.clearTimeout=clear;}
+    };
+    window.focusReviewFixture={root,view,player,track,setPlaying(){state={...state,paused:false};for(const fn of listeners)fn()}};
+  });
+  const root=page.locator('#focus-review'),settings=root.getByRole('button',{name:'Settings'}),rate=root.getByRole('combobox',{name:'Playback speed'}),menu=root.getByRole('group',{name:'Playback settings'}),layer=root.locator('.vp-layer'),outside=page.locator('#outside');
+  try{
+    await settings.click();await expect(rate).toBeEnabled();await rate.focus();
+    const reopen=await page.evaluate(()=>{
+      const f=window.focusReviewFixture,settings=f.root.querySelector('[data-vp=settings]'),rate=f.root.querySelector('[data-vp=rate]'),outside=document.querySelector('#outside');
+      return f.track(()=>{settings.focus();rate.focus();outside.focus();settings.click();settings.click();return settings.getAttribute('aria-expanded')});
+    });
+    expect(reopen).toEqual({before:'true',pending:0,peak:1});
+    await expect(menu).toBeVisible();
+    await settings.click();await expect(menu).toBeHidden();
+    // Auto-hide still respects focus inside the controls and resumes after
+    // a real departure from them while playing.
+    await page.mouse.move(2,2);
+    await settings.focus();
+    await page.evaluate(()=>window.focusReviewFixture.setPlaying());
+    await page.waitForTimeout(100);
+    await expect(layer).not.toHaveClass(/vp-idle/);
+    await outside.focus();
+    await expect(layer).toHaveClass(/vp-idle/);
+    await settings.focus();await expect(layer).not.toHaveClass(/vp-idle/);
+    await settings.click();await expect(rate).toBeEnabled();await rate.focus();
+    const destroyed=await page.evaluate(()=>{
+      const f=window.focusReviewFixture,outside=document.querySelector('#outside');
+      return f.track(()=>{outside.focus();f.view.destroy();return f.root.querySelectorAll('.vp-layer').length});
+    });
+    expect(destroyed).toEqual({before:0,pending:0,peak:1});
+  }finally{await page.evaluate(()=>{const f=window.focusReviewFixture;f.view.destroy();f.player.destroy();f.root.remove()})}
+});

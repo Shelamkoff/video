@@ -172,6 +172,7 @@ export function mountVideoView(root, player, options) {
   let mediaEpoch = 0;
   let observedRevision = player.sourceRevision;
   let hideTimer;
+  let focusTimer;
   let previewTimer;
   let requestedPreview = null;
   let previewFraction = .5;
@@ -268,8 +269,29 @@ export function mountVideoView(root, player, options) {
     settingReads.clear();
   }
 
+  function cancelFocusReview() {
+    window.clearTimeout(focusTimer);
+    focusTimer = undefined;
+  }
+
+  function reviewFocusAfterTransition() {
+    cancelFocusReview();
+    const revision = menu.hidden ? null : menuRevision;
+    // During a trusted focus change, a microtask can run between focusout
+    // and the browser's subsequent focusin. Wait for the settled focus so
+    // a control within the disclosure is not hidden before it receives it.
+    focusTimer = window.setTimeout(() => {
+      focusTimer = undefined;
+      if (!active) return;
+      const focused = document.activeElement;
+      if (revision !== null && revision === menuRevision && !menu.hidden && !menu.contains(focused) && focused !== settings) closeMenu();
+      showControls();
+    }, 0);
+  }
+
   function closeMenu(returnFocus = false) {
     menuRevision++;
+    cancelFocusReview();
     stopMenuRefresh();
     lastMenuChapter = null;
     const focused=menu.contains(document.activeElement);
@@ -282,6 +304,7 @@ export function mountVideoView(root, player, options) {
   }
 
   function openMenu() {
+    cancelFocusReview();
     menu.hidden=false;
     settings.setAttribute('aria-expanded','true');
     menuEvents=new window.AbortController();
@@ -996,6 +1019,7 @@ export function mountVideoView(root, player, options) {
       cleanup(()=>menuEvents?.abort());menuEvents=null;
       cleanup(stopMenuRefresh);pendingSettings.clear();settingReads.clear();
       cleanup(clearHide);
+      cleanup(cancelFocusReview);
       if(refreshFrame!==null)cleanup(()=>window.cancelAnimationFrame(refreshFrame));
       refreshFrame=null;pendingReads.clear();dirtyReads.clear();renderTicket=null;capabilitiesDirty=false;
       cleanup(resetGesture);
@@ -1100,12 +1124,7 @@ export function mountVideoView(root, player, options) {
     listen(video,'emptied',()=>{invalidateMedia();requestRefresh()});
     listen(root, 'pointermove', showControls);
     listen(root, 'focusin', showControls);
-    listen(root,'focusout',()=>{window.queueMicrotask(()=>{
-      if(!active)return;
-      const focused=document.activeElement;
-      if(!menu.hidden&&!menu.contains(focused)&&focused!==settings)closeMenu();
-      showControls();
-    })});
+    listen(root,'focusout',reviewFocusAfterTransition);
     const bottom = layer.querySelector('.vp-bottom');
     listen(bottom, 'pointerenter', () => { hovering = true; showControls(); });
     listen(bottom, 'pointerleave', () => { hovering = false; showControls(); });
