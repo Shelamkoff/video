@@ -36,14 +36,14 @@ export function createAdPlaylistCompletion(player,playlist,play,{beforeNext}={})
         if(!valid())return;
         dirty=false;
         state=await Promise.race([player.getState(),cancelled]);
-        if(!valid())return;
+        if(state===null||!valid())return;
       }while(dirty);
     }finally{
       signal.removeEventListener('abort',cancel);
       cancel();
       unsubscribe();
     }
-    if(!valid()||state?.ended!==true||state.loading===true||state.live===true||state.seeking===true)return;
+    if(!valid()||state.ended!==true||state.loading===true||state.live===true||state.seeking===true)return;
     const accepted=await playlist.next({expectedRevision:before.revision,expectedSourceRevision:sourceRevision,play:false,signal});
     // A source change performed by this command invalidates the old end signal.
     // Revalidate the accepted selection instead of relying on that signal.
