@@ -291,6 +291,66 @@ test('dynamic provider capabilities are checked at each action rather than at in
   player.destroy();
 });
 
+for(const scenario of [
+  {name:'available range',expected:[30]},
+  {name:'no timeline capability',noTimeline:true,expected:[80]},
+  {name:'capability removed while range is pending',removeTimeline:'range',expected:[80]},
+  {name:'capability removed while state is rechecked',removeTimeline:'state',expected:[80]},
+  {name:'retired empty range',removeTimeline:'range',ranges:[],expected:[80]},
+  {name:'available empty range',ranges:[],expected:[]},
+  {name:'retired failed range',removeTimeline:'range',failure:true,expected:[80]},
+  {name:'current failed range',failure:true,expected:[],expectedError:true},
+  {name:'seek capability removed',removeSeek:true,expected:[]},
+  {name:'VOD classification lost',removeTimeline:'range',live:null,expected:[]},
+  {name:'relative seek uses refreshed position without retired range',removeTimeline:'state',relative:true,expected:[45]}
+]){
+  test('system seek follows current timeline capability: '+scenario.name,async()=>{
+    const p=platform(),range=deferred(),fresh=deferred(),calls=[],errors=[];
+    const initial={currentTime:20,duration:100,paused:true,ended:false,playbackRate:1,live:false};
+    const updated={...initial,currentTime:35,...('live' in scenario?{live:scenario.live}:{})};
+    let rangeReads=0,stateReads=0,delayingState=false;
+    const provider={
+      getState(){if(delayingState){stateReads++;return fresh.promise}return initial},
+      subscribe:()=>()=>{},play(){},pause(){},seek:value=>calls.push(value)
+    };
+    if(!scenario.noTimeline)provider.getTimeline=()=>{rangeReads++;return range.promise};
+    const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+    const controller=createVideoMediaSession(player,{session:p.session,onError:error=>errors.push(error)});
+    player.use(controller.plugin);await flush();
+    const failure=Error('range unavailable');
+    try{
+      p.action(scenario.relative?'seekforward':'seekto',scenario.relative?{seekOffset:10}:{seekTime:80});
+      await flush();
+      assert.equal(rangeReads,scenario.noTimeline?0:1);
+      if(!scenario.noTimeline){
+        delayingState=true;
+        if(scenario.removeTimeline==='range')delete provider.getTimeline;
+        if(scenario.removeSeek)delete provider.seek;
+        if(scenario.failure)range.reject(failure);
+        else range.resolve({buffered:[],seekable:scenario.ranges??[[10,30]]});
+        await flush();
+        if(scenario.removeTimeline==='state'){
+          assert.ok(stateReads>0,'the post-range state read must be pending');
+          delete provider.getTimeline;
+        }
+        fresh.resolve(updated);
+        await flush();
+      }
+      assert.deepEqual(calls,scenario.expected);
+      assert.deepEqual(errors,scenario.expectedError?[failure]:[]);
+      if(scenario.removeTimeline){
+        // A later available timeline again constrains a new system action.
+        provider.getTimeline=()=>({buffered:[],seekable:[[10,30]]});
+        delayingState=false;
+        p.action('seekto',{seekTime:80});await flush();
+        assert.deepEqual(calls,[...scenario.expected,30]);
+      }
+    }finally{
+      range.resolve({buffered:[],seekable:[]});fresh.resolve(initial);player.destroy();
+    }
+  });
+}
+
 test('partial API support does not manufacture metadata or repeatedly call unsupported position state',async()=>{
   const f=fixture(),p=platform();let count=0;
   p.session.metadata={title:'Old'};

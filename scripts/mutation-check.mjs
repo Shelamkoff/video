@@ -1105,6 +1105,8 @@ const mutants=[
   ["media session retains failed rollback ownership","src/media-session.js","for(const name of cleanupActions)cleanup","for(const name of registered)cleanup","test/media-session.test.js"],
   ["media session rechecks action lifetime after host gate","src/media-session.js","const valid=()=>alive()&&(ad||!blocked())&&alive()&&(ad||token.epoch===gateEpoch);","const valid=()=>alive()&&(ad||!blocked())&&(ad||token.epoch===gateEpoch);","test/media-session.test.js"],
   ["media session rechecks observation lifetime after host gate","src/media-session.js","const valid=()=>alive()&&!blocked()&&alive();","const valid=()=>alive()&&!blocked();","test/media-session.test.js"],
+  ["media session discards retired seekable ranges","src/media-session.js","}else ranges=null;","}","test/media-session.test.js"],
+  ["media session ignores only retired timeline errors","src/media-session.js","if(player.capabilities.timeline)throw error;","throw error;","test/media-session.test.js"],
   [
     "media session logical metadata identity",
     "src/media-session.js",

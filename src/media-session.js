@@ -167,12 +167,26 @@ export function createVideoMediaSession(player,{
             if(!canSeek(state))return;
             let ranges=null;
             if(player.capabilities.timeline){
-              ranges=(await player.getTimeline()).seekable;
-              if(!valid()||!ranges.length)return;
+              try{ranges=(await player.getTimeline()).seekable}
+              catch(error){
+                if(!valid())return;
+                // A removed timeline capability no longer owns this read.
+                if(player.capabilities.timeline)throw error;
+              }
+              if(!valid())return;
               // A deferred range observation can outlive the VOD status.
               state=await player.getState();
               if(!canSeek(state))return;
             }
+            if(!valid())return;
+            // Host policy and deferred reads can change provider capabilities.
+            // Never clamp against a retired range, or seek with an unread
+            // newly available timeline. Confirm ownership after discovery.
+            const capabilities=player.capabilities;
+            if(!alive()||token.epoch!==gateEpoch||!capabilities.seek)return;
+            if(capabilities.timeline){
+              if(!ranges?.length)return;
+            }else ranges=null;
             let target;
             if(seekTo)target=requested;
             else{
@@ -189,7 +203,7 @@ export function createVideoMediaSession(player,{
             }else{
               target=Math.max(0,Math.min(state.duration,target));
             }
-            if(valid())await player.seek(target);
+            await player.seek(target);
           }
         }
       }catch(error){if(current()&&!token.controller.signal.aborted&&token.revision===player.sourceRevision)report(error)}
