@@ -117,6 +117,51 @@ for(const kind of ['Audio','Text']){
   });
 }
 
+test('Vimeo closing the player revokes pending track choices on the borrowed SDK',async()=>{
+  const f=fixture();
+  const [audio]=await f.choices('Audio');
+  const [text]=await f.choices('Text');
+  f.hold();
+  const selecting=f.player.setAudioTrack(audio.id);
+  const enabling=f.player.setTextTrack(text.id);
+  f.player.destroy();
+
+  f.pending.Audio[0].resolve(f.tracks.Audio);
+  f.pending.Text[0].resolve(f.tracks.Text);
+  await Promise.all([selecting,enabling]);
+  assert.deepEqual(f.calls,[]);
+});
+
+test('Vimeo cannot restart playback or track discovery through a released provider',async()=>{
+  const {provider,player,sdk,calls}=fixture();
+  sdk.play=()=>calls.push('play');
+  sdk.getAudioTracks=async()=>{calls.push('read');return []};
+  player.destroy();
+  await assert.rejects(provider.play(),/destroyed/);
+  await assert.rejects(provider.loadSource({kind:'vimeo',src:'123'}),/destroyed/);
+  await assert.rejects(provider.setTextTrack(null),/destroyed/);
+  await assert.rejects(provider.getAudioTracks(),/destroyed/);
+  await assert.rejects(provider.setAudioTrack('old'),/destroyed/);
+  assert.deepEqual(calls,[]);
+});
+
+test('Vimeo preserves a dispatched rejection and drops a stale discovery failure after close',async()=>{
+  const f=fixture(),ack=deferred(),failure=Error('SDK rejected subtitle change');
+  const [audio]=await f.player.getAudioTracks();
+  f.hold();
+  const pending=f.player.setAudioTrack(audio.id);
+  f.sdk.disableTextTrack=function(){
+    assert.equal(this,f.sdk);
+    return ack.promise;
+  };
+  const disabling=f.player.setTextTrack(null);
+  f.player.destroy();
+
+  f.pending.Audio[0].reject(Error('obsolete track list'));
+  ack.reject(failure);
+  await Promise.all([pending,assert.rejects(disabling,error=>error===failure)]);
+});
+
 test('Vimeo disabling subtitles revokes an unresolved enable lookup',async()=>{
   const f=fixture();
   try{
@@ -124,6 +169,22 @@ test('Vimeo disabling subtitles revokes an unresolved enable lookup',async()=>{
     const older=f.choose('Text',choices[0].id);
     await f.choose('Text',null);
     f.pending.Text[0].resolve(f.tracks.Text);await older;
+    assert.deepEqual(f.calls,[['Text',null]]);
+  }finally{f.destroy()}
+});
+
+test('Vimeo keeps subtitles off when disabled during SDK method lookup',async()=>{
+  const f=fixture();
+  try{
+    const [text]=await f.player.getTextTracks();
+    const enable=f.sdk.enableTextTrack;
+    let disabling;
+    Object.defineProperty(f.sdk,'enableTextTrack',{get(){
+      disabling=f.player.setTextTrack(null);
+      return enable;
+    }});
+    await f.player.setTextTrack(text.id);
+    await disabling;
     assert.deepEqual(f.calls,[['Text',null]]);
   }finally{f.destroy()}
 });

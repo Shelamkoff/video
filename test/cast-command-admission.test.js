@@ -96,6 +96,42 @@ for(const name of ['play','pause','seek']){
   });
 }
 
+test('Cast seek does not follow a media change during request construction',async()=>{
+  const f=fixture();
+  try{
+    f.media.mediaSessionId=1;
+    const next={
+      mediaSessionId:2,
+      seek(request,ok){f.calls.push(['new seek',request.currentTime]);ok()}
+    };
+    f.api.SeekRequest=class{
+      constructor(){f.session.getMediaSession=()=>next}
+    };
+    await assert.rejects(f.player.seek(25),/Cast media session changed/);
+    assert.deepEqual(f.calls,[]);
+    await f.player.seek(10);
+    assert.deepEqual(f.calls,[['new seek',10]]);
+  }finally{f.player.destroy()}
+});
+
+test('Cast does not construct a playback request if reading the target id closes the player',async()=>{
+  const f=fixture();
+  f.api.PlayRequest=class{constructor(){f.calls.push('request')}};
+  duringLookup(f.media,'mediaSessionId',()=>f.player.destroy());
+  await assert.rejects(f.player.play(),/destroyed/);
+  assert.deepEqual(f.calls,[]);
+});
+
+test('Cast seek does not populate a request after its constructor closes the player',async()=>{
+  const f=fixture();
+  f.api.SeekRequest=class{
+    constructor(){f.player.destroy()}
+    set currentTime(seconds){f.calls.push(seconds)}
+  };
+  await assert.rejects(f.player.seek(25),/destroyed/);
+  assert.deepEqual(f.calls,[]);
+});
+
 test('Cast checks the sampled media id even if the SDK reuses the same object',async()=>{
   const f=fixture();
   try{
@@ -115,6 +151,25 @@ test('Cast does not dispatch an old command after a direct provider load during 
     await loading;
     assert.deepEqual(f.calls,['loadMedia']);
   }finally{f.player.destroy()}
+});
+
+test('Cast a new load cancels a pause being built but preserves the dispatched play result',async()=>{
+  const f=fixture(),failure=Error('receiver rejected playback');
+  let loading,failPlay;
+  f.media.play=(request,ok,fail)=>{f.calls.push('play');failPlay=fail};
+  f.api.PauseRequest=class{
+    constructor(){loading=f.provider.loadSource(source)}
+  };
+  const playing=f.player.play();
+  const pausing=f.player.pause();
+  f.player.destroy();
+  failPlay(failure);
+  await Promise.all([
+    loading,
+    assert.rejects(playing,error=>error===failure),
+    assert.rejects(pausing,/Cast media session changed/)
+  ]);
+  assert.deepEqual(f.calls,['play','loadMedia']);
 });
 
 test('Cast accepts another wrapper for the same id and keeps a dispatched acknowledgement',async()=>{
@@ -157,15 +212,18 @@ test('Cast checks provider lifetime after observing connection before looking up
   }finally{f.player.destroy()}
 });
 
-test('Cast destroyed during media discovery does not inspect a retired SDK method',async()=>{
+test('Cast destroyed during media discovery does not inspect the retired media',async()=>{
   const f=fixture();
-  let methodReads=0;
+  const reads=[];
   try{
     const method=f.media.play;
-    Object.defineProperty(f.media,'play',{get(){methodReads++;return method}});
+    Object.defineProperties(f.media,{
+      mediaSessionId:{get(){reads.push('id');return 5}},
+      play:{get(){reads.push('play');return method}}
+    });
     f.session.getMediaSession=()=>{f.player.destroy();return f.media};
     await assert.rejects(f.player.play(),/destroyed/);
-    assert.equal(methodReads,0);assert.deepEqual(f.calls,[]);
+    assert.deepEqual(reads,[]);assert.deepEqual(f.calls,[]);
   }finally{f.player.destroy()}
 });
 

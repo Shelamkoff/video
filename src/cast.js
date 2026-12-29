@@ -83,11 +83,20 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       buffering:knownStatus?status==='BUFFERING':null,loading:pendingLoads>0
     };
   }
-  function command(name,request){
+  function command(name,requestType,seconds){
     return new Promise((resolve,reject)=>{
       const revision=observationRevision;
       const media=currentMedia();
       const id=media.mediaSessionId;
+      // SDK constructors and request setters can replace the target too.
+      const Request=mediaApi[requestType];
+      assertActive();
+      const request=new Request();
+      assertActive();
+      if(name==='seek'){
+        request.currentTime=seconds;
+        assertActive();
+      }
       const method=media[name];
       requireConnected('No active Cast media session');
       // The receiver can remain connected while the SDK replaces its media.
@@ -163,13 +172,9 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
         if(--pendingLoads===0)previous=undefined;
       }
     },
-    play(){return command('play',new mediaApi.PlayRequest())},
-    pause(){return command('pause',new mediaApi.PauseRequest())},
-    seek(seconds){
-      const request=new mediaApi.SeekRequest();
-      request.currentTime=seconds;
-      return command('seek',request);
-    },
+    play(){return command('play','PlayRequest')},
+    pause(){return command('pause','PauseRequest')},
+    seek(seconds){return command('seek','SeekRequest',seconds)},
     setVolume(value){return receiverCommand('setVolume',value)},
     setMuted(value){return receiverCommand('setMute',value)},
     destroy(){if(destroyed)return;destroyed=true;listeners.clear();stop()}

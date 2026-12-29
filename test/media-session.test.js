@@ -188,16 +188,25 @@ test('pending host commands are coalesced and invalidated on source changes and 
   assert.equal(contexts.length,2);assert.deepEqual(errors,[]);
 });
 
-test('gate changes detach pending seek reads even when the gate reopens',async()=>{
-  const f=fixture(),p=platform(),held=deferred();let blocked=false;
-  const controller=bridge(f,p,{blocked:()=>blocked});f.player.use(controller.plugin);await flush();
-  f.rangeReader(()=>held.promise);p.action('seekto',{seekTime:90});await flush();
-  blocked=true;controller.refresh();blocked=false;controller.refresh();
-  held.resolve({buffered:[],seekable:[[0,100]]});await flush();
-  assert.deepEqual(f.calls,[]);
-  f.rangeReader(null);p.action('seekto',{seekTime:30});await flush();assert.deepEqual(f.calls,[['seek',30]]);
-  f.player.destroy();
-});
+for(const outcome of ['success','failure']){
+  test('gate changes detach pending seek reads even when the gate reopens: '+outcome,async()=>{
+    const f=fixture(),p=platform(),held=deferred(),errors=[];
+    let blocked=false;
+    const controller=bridge(f,p,{blocked:()=>blocked,onError:error=>errors.push(error)});
+    f.player.use(controller.plugin);await flush();
+    try{
+      f.rangeReader(()=>held.promise);p.action('seekto',{seekTime:90});await flush();
+      blocked=true;controller.refresh();blocked=false;controller.refresh();
+      if(outcome==='success')held.resolve({buffered:[],seekable:[[0,100]]});
+      else held.reject(Error('obsolete timeline'));
+      await flush();
+      assert.deepEqual(errors,[]);
+      assert.deepEqual(f.calls,[]);
+      f.rangeReader(null);p.action('seekto',{seekTime:30});await flush();
+      assert.deepEqual(f.calls,[['seek',30]]);
+    }finally{f.player.destroy()}
+  });
+}
 
 test('a session has one owner; unsupported actions and unsupported browser do not affect playback',async()=>{
   const f=fixture(),other=fixture(),p=platform(['seekto','seekforward']);
