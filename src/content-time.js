@@ -14,11 +14,36 @@ export function projectContentState(raw,coordinates){
 
 /** Resolve an authorized content seek against a fresh raw observation. */
 export async function planContentSeek(player,coordinates,seconds,valid,accept,allowEnd=false,execute=false){
-  if(!valid())return null;
-  const timeline=player.capabilities.timeline?await player.getTimeline():null;
-  if(!valid())return null;
-  const raw=await player.getState();
-  if(!valid())return null;
+  const revision=player.sourceRevision;
+  let timeline=null,raw,observedTimeline=false;
+  // A routed provider may gain or lose an optional timeline in the same
+  // source revision. Requalify a newly available range once, with a new raw
+  // observation; do not loop or replay content seek authorization.
+  for(let attempt=0;attempt<2;attempt++){
+    if(!valid())return null;
+    const supportsTimeline=player.capabilities.timeline;
+    if(!valid())return null;
+    timeline=null;
+    if(supportsTimeline){
+      observedTimeline=true;
+      try{timeline=await player.getTimeline()}
+      catch(error){
+        if(!valid())return null;
+        if(player.capabilities.timeline)throw error;
+      }
+      if(!valid())return null;
+      if(!player.capabilities.timeline)timeline=null;
+      if(!valid())return null;
+    }
+    raw=await player.getState();
+    if(!valid())return null;
+    const hasTimeline=player.capabilities.timeline;
+    if(!valid())return null;
+    if(!hasTimeline){timeline=null;break}
+    observedTimeline=true;
+    if(timeline!==null)break;
+    if(attempt===1)return null;
+  }
   const state=projectContentState(raw,coordinates);
   if(!state||!accept(state))return null;
   // Projection can synchronously revoke ownership before seek authorization.
@@ -26,7 +51,17 @@ export async function planContentSeek(player,coordinates,seconds,valid,accept,al
   const target=coordinates===undefined?seconds:coordinates?.resolveSeek(seconds,raw)??null;
   if(!valid()||target===null)return null;
   if(!Number.isFinite(target)||target<0||!Number.isFinite(raw.duration)||target>raw.duration||(!allowEnd&&target===raw.duration))return null;
+  // Projection, acceptance and authorization can themselves invoke host
+  // code. A newly admitted but unread timeline must not authorize dispatch.
+  const hasTimeline=player.capabilities.timeline;
+  if(!valid()||hasTimeline!==player.capabilities.timeline)return null;
+  if(hasTimeline&&!timeline)return null;
+  if(!hasTimeline){
+    if(observedTimeline&&state.live!==false)return null; // Only confirmed VOD may fall back after withdrawal.
+    timeline=null;
+  }
   if(timeline&&!timeline.seekable.some(([start,end])=>target>=start&&(target<end||allowEnd&&target===end&&target===raw.duration)))return null;
+  if(!valid()||hasTimeline!==player.capabilities.timeline||player.sourceRevision!==revision||player.destroyed||player.sourceLoading)return null;
   if(execute){await player.seek(target);if(!valid())return null}
   return target;
 }
