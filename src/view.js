@@ -199,7 +199,7 @@ export function mountVideoView(root, player, options) {
   let indexedSeek;
   let availableChapters = [];
   let chapterOptions = [];
-  let lastMenuChapter = null;
+  let lastMenuChapter = null, chapterRequest = null;
   let chapters = createVideoChapters();
   let stopChapters = null;
   let hovering = false;
@@ -294,6 +294,7 @@ export function mountVideoView(root, player, options) {
     cancelFocusReview();
     stopMenuRefresh();
     lastMenuChapter = null;
+    chapterRequest = null;
     const focused=menu.contains(document.activeElement);
     menuEvents?.abort();
     menuEvents=null;
@@ -639,7 +640,13 @@ export function mountVideoView(root, player, options) {
     previewTimer = window.setTimeout(updatePreviewFrame, 100);
   }
 
+  function observedChapterValue() {
+    const activeChapter=chapters.at(state?.currentTime??NaN);
+    return availableChapters.includes(activeChapter)?String(activeChapter.start):'';
+  }
+
   function updateChapters(c=player.capabilities) {
+    if(!c.seek)chapterRequest=null;
     if(indexedChapters!==chapters || indexedStart!==bounds?.start || indexedEnd!==bounds?.end || indexedSeek!==c.seek) {
       indexedChapters=chapters;indexedStart=bounds?.start;indexedEnd=bounds?.end;indexedSeek=c.seek;
       availableChapters=bounds&&c.seek?chapters.items.filter(item=>item.start>=bounds.start&&item.start<bounds.end):[];
@@ -662,8 +669,7 @@ export function mountVideoView(root, player, options) {
     // Replacing the chapter index must still replace obsolete options.
     if(!menu.hidden&&availableChapters.length&&(document.activeElement!==chapterSelect||
       lastMenuChapter===null&&!selectOptionsMatch(chapterSelect,chapterOptions))){
-      const activeChapter=chapters.at(state?.currentTime??NaN);
-      const selected=availableChapters.includes(activeChapter)?String(activeChapter.start):'';
+      const selected=observedChapterValue();
       if(lastMenuChapter!==selected){
         lastMenuChapter=selected;
         setSelect(chapterSelect,chapterOptions,selected);
@@ -746,6 +752,7 @@ export function mountVideoView(root, player, options) {
   function invalidateMedia() {
     if(!active)return;
     mediaEpoch++;
+    chapterRequest=null;
     // Detach the previous read; an SDK promise can remain pending indefinitely.
     pendingReads.clear();dirtyReads.clear();renderTicket=null;
     latestState=null;latestTimeline=null;latestDisplay=null;
@@ -897,6 +904,7 @@ export function mountVideoView(root, player, options) {
     if (!active) throw new Error('Video view has been destroyed');
     if (thumbnailIndex !== null && typeof thumbnailIndex?.at !== 'function') throw new TypeError('Invalid thumbnail index');
     const nextChapters = createVideoChapters(chapterEntries);
+    chapterRequest=null;
     if (thumbnails !== thumbnailIndex) {
       hidePreview();
       thumbnails = thumbnailIndex;
@@ -924,6 +932,7 @@ export function mountVideoView(root, player, options) {
     if (automatic && !stopChapters) {
       stopChapters = observeNativeChapters(video, index => {
         if (!active) return;
+        chapterRequest=null;
         chapters = index;
         indexedChapters = null;
         hidePreview();
@@ -1008,6 +1017,7 @@ export function mountVideoView(root, player, options) {
   function destroy() {
     if (!active) return;
     active = false;
+    chapterRequest=null;
     const failures = [];
     const cleanup=fn=>{try{fn()}catch(error){failures.push(error)}};
     try {
@@ -1091,9 +1101,29 @@ export function mountVideoView(root, player, options) {
       else if(!settings.hidden)openMenu();
     });
     listen(chapterSelect, 'change', () => {
-      if (chapterSelect.value !== '' && bounds && player.capabilities.seek) {
-        const target = Number(chapterSelect.value);
-        if (target >= bounds.start && target < bounds.end && availableChapters.some(item=>item.start===target)) run(() => player.seek(target));
+      const value=chapterSelect.value;
+      chapterRequest=null;
+      if (value !== '' && bounds && player.capabilities.seek) {
+        const target=Number(value);
+        if (target >= bounds.start && target < bounds.end && availableChapters.some(item=>item.start===target)) {
+          const request={}, epoch=mediaEpoch, revision=player.sourceRevision;
+          chapterRequest=request;
+          run(async()=>{
+            try { await player.seek(target); }
+            catch(error) {
+              // Restore only the failed, still-owned choice. Leaving a
+              // rejected destination selected prevents a native retry.
+              if(active&&chapterRequest===request&&epoch===mediaEpoch&&revision===player.sourceRevision&&
+                !menu.hidden&&chapterSelect.value===value&&availableChapters.length) {
+                lastMenuChapter=observedChapterValue();
+                setSelect(chapterSelect,chapterOptions,lastMenuChapter);
+              }
+              throw error;
+            } finally {
+              if(chapterRequest===request)chapterRequest=null;
+            }
+          });
+        }
       }
     });
     listen(rate,'change',()=>updateSetting(rate,value=>player.setPlaybackRate(Number(value)),'playbackRate'));

@@ -627,6 +627,142 @@ for(const scenario of ['replace','unchanged','remove','stale']){
   });
 }
 
+for(const scenario of ['sync','async','gap']){
+  test('a rejected native chapter selection can retry the same destination: '+scenario,async({page})=>{
+    await page.addStyleTag({url:'/src/styles.css'});
+    await page.evaluate(async scenario=>{
+      const {createVideoPlayer}=await import('/src/index.js');
+      const {createNativeProvider}=await import('/src/native.js');
+      const {mountVideoView}=await import('/src/view.js');
+      const root=document.createElement('div'),video=document.createElement('video');
+      root.id='chapter-retry';root.style.width='640px';root.append(video);document.body.append(root);
+      video.preload='auto';
+      const metadata=new Promise((resolve,reject)=>{
+        video.addEventListener('loadedmetadata',resolve,{once:true});
+        video.addEventListener('error',()=>reject(Error('Silent fixture metadata failed')),{once:true});
+      });
+      // Existing four-second, silent, local synthetic fixture.
+      video.src='/.test-media/preview-fit.mp4';await metadata;
+      if(scenario==='gap'){
+        const seeked=new Promise(resolve=>video.addEventListener('seeked',resolve,{once:true}));
+        video.currentTime=1;await seeked;
+      }
+      const native=createNativeProvider(video),attempts=[],changes=[];
+      const player=createVideoPlayer({...native,seek(time){
+        attempts.push(time);
+        if(attempts.length===1){
+          const failure=Error('Chapter seek refused');
+          if(scenario==='sync')throw failure;
+          return Promise.reject(failure);
+        }
+        return native.seek(time);
+      }});
+      const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0,settingsRefreshInterval:250,
+        chapters:[{start:0,end:scenario==='gap'?.5:2,title:'Opening'},{start:2,title:'Finale'}]});
+      // Capture the user's selection before the view handles an immediately rejected command.
+      root.querySelector('[data-vp=chapter]').addEventListener('change',event=>changes.push({trusted:event.isTrusted,value:event.target.value}),true);
+      window.chapterRetry={root,video,player,view,attempts,changes};
+    },scenario);
+    const root=page.locator('#chapter-retry'),select=root.getByRole('combobox',{name:'Chapter'}),settings=root.getByRole('button',{name:'Settings'});
+    try{
+      await expect(root.getByRole('slider',{name:'Seek'})).toBeEnabled();
+      await settings.click();
+      await expect(select).toHaveValue(scenario==='gap'?'':'0');
+      await select.focus();await page.keyboard.press('End');
+      await expect(root.locator('[data-vp=status]')).toHaveText('Chapter seek refused');
+      await expect(select).toHaveValue(scenario==='gap'?'':'0');
+      await expect(select).toBeFocused();
+      await expect(settings).toHaveAttribute('aria-expanded','true');
+      expect(await page.evaluate(()=>window.chapterRetry.video.currentTime)).toBeCloseTo(scenario==='gap'?1:0,1);
+      expect(await page.evaluate(()=>window.chapterRetry.attempts)).toEqual([2]);
+      await root.getByRole('combobox',{name:'Playback speed'}).focus();
+      await expect(select).toHaveValue(scenario==='gap'?'':'0');
+      await select.focus();await page.keyboard.press('End');
+      await expect.poll(()=>page.evaluate(()=>window.chapterRetry.attempts)).toEqual([2,2]);
+      await expect.poll(()=>page.evaluate(()=>window.chapterRetry.video.currentTime)).toBeCloseTo(2,1);
+      await expect(select).toHaveValue('2');
+      await expect(root.locator('[data-vp=status]')).toBeHidden();
+      expect(await page.evaluate(()=>window.chapterRetry.changes)).toEqual([{trusted:true,value:'2'},{trusted:true,value:'2'}]);
+    }finally{
+      await page.evaluate(()=>{
+        const {root,video,view,player}=window.chapterRetry;
+        try{view.destroy()}finally{try{player.destroy()}finally{video.removeAttribute('src');video.load();root.remove()}}
+      });
+    }
+  });
+}
+
+for(const scenario of ['newer','newer-same','draft','metadata','close','source','destroy']){
+  test('a retired chapter rejection cannot overwrite a newer selection: '+scenario,async({page})=>{
+    await page.addStyleTag({url:'/src/styles.css'});
+    await page.evaluate(async()=>{
+      const {createVideoPlayer}=await import('/src/index.js');
+      const {mountVideoView}=await import('/src/view.js');
+      const root=document.createElement('div'),video=document.createElement('video');
+      root.id='chapter-retirement';root.style.width='640px';root.append(video);document.body.append(root);
+      let state={currentTime:10,duration:100,paused:true,ended:false,volume:1,muted:false,playbackRate:1};
+      const requests=[],listeners=new Set();
+      const player=createVideoPlayer({getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},play(){},pause(){},setPlaybackRate(){},
+        seek(time){return new Promise((resolve,reject)=>requests.push({time,fail:()=>reject(Error('Retired chapter failure')),
+          finish:()=>{state={...state,currentTime:time};for(const fn of listeners)fn();resolve()}}))}});
+      const chapters=[{start:0,title:'Opening'},{start:20,title:'Second'},{start:40,title:'Third'}];
+      const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0,chapters});
+      window.chapterRetirement={root,video,view,player,requests,chapters};
+    });
+    const root=page.locator('#chapter-retirement'),select=root.getByRole('combobox',{name:'Chapter'}),settings=root.getByRole('button',{name:'Settings'});
+    try{
+      await expect(root.getByRole('slider',{name:'Seek'})).toBeEnabled();await settings.click();
+      await expect(select).toHaveValue('0');await select.focus();await page.keyboard.press('ArrowDown');
+      await expect.poll(()=>page.evaluate(()=>window.chapterRetirement.requests.map(r=>r.time))).toEqual([20]);
+      await expect(select).toHaveValue('20'); // pending command has not yet changed state
+      if(scenario==='newer'||scenario==='newer-same'){
+        await page.keyboard.press('End');
+        await expect.poll(()=>page.evaluate(()=>window.chapterRetirement.requests.map(r=>r.time))).toEqual([20,40]);
+        if(scenario==='newer-same'){
+          await page.keyboard.press('ArrowUp');
+          await expect.poll(()=>page.evaluate(()=>window.chapterRetirement.requests.map(r=>r.time))).toEqual([20,40,20]);
+        }
+      }else if(scenario==='draft'){
+        // Match the existing tentative focused edit contract: no change event.
+        await select.evaluate(el=>{el.value='40'});
+      }else if(scenario==='metadata'){
+        await page.evaluate(()=>window.chapterRetirement.view.setMetadata({chapters:window.chapterRetirement.chapters.map(c=>({...c,title:'New '+c.title}))}));
+        await expect(select.locator('option[value="20"]')).toHaveText('0:20 · New Second');
+        await select.focus();await select.evaluate(el=>{el.value='20'});
+      }else if(scenario==='close'||scenario==='source'){
+        if(scenario==='source')await page.evaluate(()=>window.chapterRetirement.video.dispatchEvent(new Event('loadstart')));
+        else await settings.click();
+        await expect(settings).toHaveAttribute('aria-expanded','false');
+        await expect(root.getByRole('slider',{name:'Seek'})).toBeEnabled();await settings.click();
+        await expect(select).toHaveValue('0');
+        await select.focus();await select.evaluate(el=>{el.value='20'});
+      }else{
+        await page.evaluate(()=>window.chapterRetirement.view.destroy());
+      }
+      await page.evaluate(async()=>{window.chapterRetirement.requests[0].fail();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))});
+      if(scenario==='destroy'){
+        await expect(root.locator('.vp-layer')).toHaveCount(0);
+      }else{
+        await expect(select).toHaveValue(scenario==='newer'||scenario==='draft'?'40':'20');
+        await expect(select).toBeFocused();
+        await expect(settings).toHaveAttribute('aria-expanded','true');
+        if(scenario==='newer'||scenario==='newer-same'){
+          const same=scenario==='newer-same';
+          await page.evaluate(same=>window.chapterRetirement.requests[same?2:1].finish(),same);
+          await expect(root.locator('[data-vp=current]')).toHaveText(same?'0:20':'0:40');
+          await expect(select).toHaveValue(same?'20':'40');
+          if(same)await page.evaluate(()=>window.chapterRetirement.requests[1].fail());
+        }
+      }
+    }finally{
+      await page.evaluate(()=>{
+        const {root,view,player}=window.chapterRetirement;
+        try{view.destroy()}finally{player.destroy();root.remove()}
+      });
+    }
+  });
+}
+
 test('display toggles require an observed active or inactive state',async({page})=>{
   const result=await page.evaluate(async()=>{
     const {inspectDisplayControls}=await import('/browser/display-controls-scenario.mjs');
