@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {collectNetworkFailures} from './network-evidence.mjs';
 
 // Public test-only Full-service live inventory, not production publisher tags.
 // https://developers.google.com/ad-manager/dynamic-ad-insertion/streams
@@ -9,10 +10,7 @@ const samples=[
 
 for(const sample of samples)test('official live '+sample.format+' stream plays and reports a completed SDK ad period',async({page})=>{
   test.setTimeout(300000);
-  const failures=[];
-  page.on('requestfailed',request=>{
-    try{if(failures.length<20)failures.push({host:new URL(request.url()).hostname,error:request.failure()?.errorText})}catch{}
-  });
+  const failures=collectNetworkFailures(page);
   try{
     await page.goto('/browser/streaming.html');
     await page.addScriptTag({url:'https://imasdk.googleapis.com/js/sdkloader/ima3_dai.js'});
@@ -51,14 +49,14 @@ for(const sample of samples)test('official live '+sample.format+' stream plays a
             evidence.states.push({phase:state.phase,time:video.currentTime});
           }
         },
-        onError(error){evidence.error={name:error?.name,message:String(error?.message??error).slice(0,500)}}
+        onError(error){evidence.error??={source:'dai',name:error?.name,message:String(error?.message??error).slice(0,500)}}
       });
       button.addEventListener('click',async()=>{
         try{
           data.session=await openVideoSource({kind:'dai',src:'official-live-test-'+format},{video,factories:{dai:factory},signal:controller.signal});
-          data.session.player.subscribeErrors(error=>{if(error.fatal===true)evidence.error={name:error.provider,message:error.message.slice(0,500)}});
+          data.session.player.subscribeErrors(error=>{if(error.fatal===true)evidence.error??={source:'player',name:error.provider,message:error.message.slice(0,500)}});
           await data.session.player.play();evidence.playing=true;
-        }catch(error){evidence.error={name:error?.name,message:String(error?.message??error).slice(0,500)}}
+        }catch(error){evidence.error??={source:'command',name:error?.name,message:String(error?.message??error).slice(0,500)}}
       },{once:true});
     },sample);
     await page.getByRole('button',{name:'Start live DAI sample'}).click();

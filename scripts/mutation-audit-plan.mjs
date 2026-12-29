@@ -23,8 +23,15 @@ export function createMutationPlan(files,limit=12){
   return groups.map(group=>({id:group.id,mutate:group.files.sort(byPath).join(','),bytes:group.bytes}));
 }
 
+const emptyCounts=()=>Object.fromEntries(statuses.map(status=>[status,0]));
+function outcomes(counts){
+  const detected=counts.Killed+counts.Timeout;
+  return {detected,valid:detected+counts.Survived+counts.NoCoverage,
+    survived:counts.Survived,uncovered:counts.NoCoverage,timeouts:counts.Timeout};
+}
+
 export function summarizeMutationReports(plan,reports){
-  const counts=Object.fromEntries(statuses.map(status=>[status,0]));
+  const counts=emptyCounts(),files={};
   const errors=[],expected=new Set(),reported=new Set(),ids=new Set();
   let completeShards=0;
   for(const shard of plan){
@@ -46,25 +53,27 @@ export function summarizeMutationReports(plan,reports){
       if(reported.has(path)){errors.push('Duplicate reported source '+path);continue}
       if(!Array.isArray(file?.mutants)){errors.push('Invalid mutants in '+path);continue}
       reported.add(path);
+      const local=emptyCounts();
       for(const mutant of file.mutants){
         if(!Object.hasOwn(counts,mutant?.status)){
           errors.push('Unknown mutant status in '+path);continue;
         }
         counts[mutant.status]++;
+        local[mutant.status]++;
         if(mutant.status==='Pending')errors.push('Pending mutant in '+path);
       }
+      files[path]=outcomes(local);
     }
     for(const path of paths)if(!reported.has(path))errors.push('Missing source in shard '+shard.id+': '+path);
     if(errors.length===start)completeShards++;
   }
   for(const id of Object.keys(reports))if(!ids.has(id))errors.push('Unexpected shard report '+id);
-  const detected=counts.Killed+counts.Timeout;
-  const valid=detected+counts.Survived+counts.NoCoverage;
+  const {detected,valid}=outcomes(counts);
   const invalid=counts.CompileError+counts.RuntimeError;
   if(!valid)errors.push('No valid mutation outcomes');
   const complete=errors.length===0&&completeShards===plan.length;
   const score=complete?detected/valid*100:null;
   return {complete,expectedShards:plan.length,completeShards,expectedFiles:expected.size,
-    reportedFiles:reported.size,counts,detected,valid,invalid,score,
+    reportedFiles:reported.size,files,counts,detected,valid,invalid,score,
     targetMet:complete&&score>=90,errors};
 }

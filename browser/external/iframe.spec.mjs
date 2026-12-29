@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {collectNetworkFailures} from './network-evidence.mjs';
 
 // These are the public examples from the official YouTube IFrame reference
 // and Vimeo Player SDK README, not a local fake or a mocked network response.
@@ -30,13 +31,7 @@ for(const kind of ['youtube','vimeo'])for(const scenario of ['lifecycle','playba
   const title=scenario==='playback'?'real '+kind+' iframe readiness, controls, playback and ownership':
     'real '+kind+' iframe readiness, mute and cleanup without playback';
   test(title,async({page})=>{
-    const networkFailures=[];
-    page.on('requestfailed',request=>{
-      try{
-        const host=new URL(request.url()).hostname;
-        if(/youtube\.com$|googlevideo\.com$|vimeo\.com$|vimeocdn\.com$/.test(host))networkFailures.push({host,error:request.failure()?.errorText});
-      }catch{}
-    });
+    const networkFailures=collectNetworkFailures(page);
     try{
       await page.goto('/browser/streaming.html');
       if(kind==='youtube'){
@@ -78,7 +73,13 @@ for(const kind of ['youtube','vimeo'])for(const scenario of ['lifecycle','playba
       await expect.poll(async()=> (await state()).muted,{timeout:10000}).toBe(true);
       if(scenario==='playback'){
         await page.getByRole('button',{name:'Play via SDK'}).click();
-        await expect.poll(async()=> (await state()).currentTime??0,{timeout:25000}).toBeGreaterThan(.1);
+        await expect.poll(()=>page.evaluate(async()=>{
+          const {errors,commands,session}=window.externalTest;
+          if(errors.some(error=>error.fatal===true)||commands.some(command=>command!=='play'))return 'failed';
+          return (await session.player.getState()).currentTime>.1?'playing':'waiting';
+        }),{timeout:25000}).not.toBe('waiting');
+        expect(await page.evaluate(()=>window.externalTest.errors.filter(e=>e.fatal===true))).toEqual([]);
+        expect((await state()).currentTime).toBeGreaterThan(.1);
         await expect.poll(async()=> (await state()).duration??0,{timeout:10000}).toBeGreaterThan(1);
         await page.getByRole('button',{name:'Pause via SDK'}).click();
         await expect.poll(async()=> (await state()).paused,{timeout:10000}).toBe(true);
@@ -97,7 +98,7 @@ for(const kind of ['youtube','vimeo'])for(const scenario of ['lifecycle','playba
       console.log('External SDK smoke verified: '+kind+' / '+scenario);
     }finally{
       const evidence=await page.evaluate(()=>window.externalTest?{errors:window.externalTest.errors,commands:window.externalTest.commands}:null).catch(()=>null);
-      console.log('External SDK evidence',JSON.stringify({kind,scenario,networkFailures:networkFailures.slice(0,20),evidence}));
+      console.log('External SDK evidence',JSON.stringify({kind,scenario,networkFailures,evidence}));
       await page.evaluate(async()=>{if(window.externalTest){window.externalTest.off();await window.externalTest.session.destroy()}}).catch(()=>{});
     }
   });
@@ -109,6 +110,7 @@ for(const kind of ['youtube','vimeo'])for(const scenario of ['lifecycle','playba
 // is correct; it isolates a provider/network/content failure independently.
 for(const kind of ['youtube','vimeo']){
   test('direct '+kind+' SDK playback baseline without library',async({page})=>{
+    const networkFailures=collectNetworkFailures(page);
     try{
       await page.goto('/browser/streaming.html');
       if(kind==='youtube'){
@@ -162,7 +164,7 @@ for(const kind of ['youtube','vimeo']){
       expect(await page.evaluate(async()=>await window.directSDK.engine.getCurrentTime())).toBeGreaterThan(.1);
     }finally{
       const evidence=await page.evaluate(()=>window.directSDK?.evidence??null).catch(()=>null);
-      console.log('Direct SDK baseline evidence',JSON.stringify({kind,evidence}));
+      console.log('Direct SDK baseline evidence',JSON.stringify({kind,networkFailures,evidence}));
       await page.evaluate(async()=>{await window.directSDK?.engine?.destroy()}).catch(()=>{});
     }
   });

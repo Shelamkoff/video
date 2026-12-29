@@ -503,11 +503,12 @@ for(const action of ['released','failed-reset']){
   });
 }
 
-async function mountChapterSelection(page){
+async function mountChapterSelection(page,normalized=false){
   await page.addStyleTag({url:'/src/styles.css'});
-  await page.evaluate(async()=>{
+  await page.evaluate(async normalized=>{
     const {createVideoPlayer}=await import('/src/index.js');
     const {mountVideoView}=await import('/src/view.js');
+    const {createVideoChapters}=await import('/src/chapters.js');
     const root=document.createElement('div'),video=document.createElement('video');
     root.id='chapter-selection';root.style.width='640px';root.append(video);document.body.append(root);
     let state={currentTime:10,duration:100,paused:true,ended:false,volume:1,muted:false,playbackRate:1};
@@ -515,10 +516,11 @@ async function mountChapterSelection(page){
     function update(patch){state={...state,...patch};for(const listener of listeners)listener()}
     const player=createVideoPlayer({getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
       play(){},pause(){},seek(time){seeks.push(time);update({currentTime:time})},setPlaybackRate(rate){update({playbackRate:rate})}});
+    const chapters=[{start:0,title:'Opening'},{start:40,title:'Middle'}];
     const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0,
-      chapters:[{start:0,title:'Opening'},{start:40,title:'Middle'}]});
+      chapters:normalized?createVideoChapters(chapters).items:chapters});
     window.chapterSelection={view,player,seeks,update};
-  });
+  },normalized);
   const root=page.locator('#chapter-selection');
   const select=root.locator('[data-vp=chapter]');
   await expect(root.getByRole('slider',{name:'Seek'})).toBeEnabled();
@@ -529,6 +531,25 @@ async function mountChapterSelection(page){
   await expect(select).toBeFocused();
   return {root,select};
 }
+
+test('normalized chapter intervals can be mounted, replaced and selected',async({page})=>{
+  const {root,select}=await mountChapterSelection(page,true);
+  try{
+    await page.evaluate(async()=>{
+      const {createVideoChapters}=await import('/src/chapters.js');
+      const index=createVideoChapters([{start:0,end:5,title:'Intro'},{start:20,title:'Finale'}]);
+      window.chapterSelection.view.setMetadata({chapters:index.items});
+    });
+    await expect(select.locator('option')).toHaveText(['Choose chapter','0:00 · Intro','0:20 · Finale']);
+    await expect(select).toHaveValue('');
+    await select.selectOption('20');
+    await expect(root.locator('[data-vp=current]')).toHaveText('0:20');
+    await expect(select).toHaveValue('20');
+    expect(await page.evaluate(()=>window.chapterSelection.seeks)).toEqual([20]);
+  }finally{
+    await page.evaluate(()=>{const t=window.chapterSelection;t.view.destroy();t.player.destroy()});
+  }
+});
 
 for(const scenario of ['replace','unchanged','remove','stale']){
   test('chapter selection preserves current choices and ownership: '+scenario,async({page})=>{

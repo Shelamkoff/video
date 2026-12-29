@@ -1,10 +1,12 @@
 export interface VideoChapter {
   readonly start: number;
+  /** Exclusive end. Only the last chapter in playback order may specify Infinity. */
   readonly end?: number;
   readonly title: string;
 }
 export interface VideoChapterInterval {
   readonly start: number;
+  /** Exclusive end, or Infinity for an open last chapter. */
   readonly end: number;
   readonly title: string;
 }

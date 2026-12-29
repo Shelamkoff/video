@@ -54,6 +54,25 @@ test('native chapter cleanup respects a mode changed by another owner after regi
   assert.equal(f.track.mode,'showing');assert.deepEqual(f.errors,[failure]);assert.equal(f.count(),0);
 });
 
+test('observer captures child load and error events and releases all listeners despite removal errors',()=>{
+  const f=fixture(),capture=[],failure=Error('load listener cleanup failed');
+  const add=f.video.addEventListener,remove=f.video.removeEventListener;
+  f.video.addEventListener=(name,fn,useCapture)=>{
+    if(useCapture)capture.push(name);
+    add(name,fn);
+  };
+  f.video.removeEventListener=(name,fn)=>{
+    remove(name,fn);
+    if(name==='load')throw failure;
+  };
+  const off=f.observe();
+  assert.deepEqual(capture.sort(),['error','load']);
+  off();
+  assert.equal(f.count(),0);
+  assert.deepEqual(f.errors,[failure]);
+  assert.equal(f.track.mode,'disabled');
+});
+
 test('native chapter registration rolls back a partially installed native listener',()=>{
   const f=fixture(),failure=Error('native registration failed');
   const add=f.video.addEventListener.bind(f.video);

@@ -12,8 +12,10 @@ export function createVideoChapters(input = []) {
       throw new TypeError('Chapter requires a nonnegative finite start and a nonempty title');
     }
     const { end } = entry;
-    if (end !== undefined && (!Number.isFinite(end) || end <= start)) {
-      throw new RangeError('Chapter end must be finite and greater than start');
+    // A normalized index uses Infinity for an open last chapter. The overlap
+    // check below rejects it anywhere else, after sorting by playback time.
+    if (end !== undefined && end !== Infinity && (!Number.isFinite(end) || end <= start)) {
+      throw new RangeError('Chapter end must be a number greater than start');
     }
     return { start, title, end };
   }).sort((a,b) => a.start-b.start);
@@ -114,10 +116,12 @@ export function observeNativeChapters(video, listener, {language, onError = erro
           const next=choose();
           if(next!==selected){
             detach();
+            // Track hooks can dispose the observer synchronously.
+            if(!active)break;
             selected=next;
             if(next){
               next.addEventListener('cuechange',refresh);
-              if(next.mode==='disabled'){
+              if(active&&next.mode==='disabled'){
                 ownedMode=true;
                 next.mode='hidden';
               }
@@ -159,9 +163,10 @@ export function observeNativeChapters(video, listener, {language, onError = erro
 
 /** Explicit chapter navigation bound to one source revision. */
 export function createChapterNavigation(player,index,{blocked=()=>false,coordinates}={}){
-  if(!player?.capabilities?.seek||!Array.isArray(index?.items)||typeof blocked!=='function'||
+  const items=index?.items;
+  if(!player?.capabilities?.seek||!Array.isArray(items)||typeof blocked!=='function'||
     coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected a seek-capable player, chapters and coordinate policy');
-  const chapters=createVideoChapters(index.items.map(item=>({start:item.start,title:item.title,...(item.end===Infinity?{}:{end:item.end})})));
+  const chapters=createVideoChapters(items);
   const revision=player.sourceRevision;
   let disposed=false,busy=false;
   const alive=()=>!disposed&&!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision;

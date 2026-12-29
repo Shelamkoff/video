@@ -28,14 +28,16 @@ for (const adapter of adapters) {
 }
 
 import { mountVideoView, type VideoViewOptions } from '@shelamkoff/video/view';
+import { createVideoChapters,createChapterNavigation } from '@shelamkoff/video/chapters';
 import '@shelamkoff/video/styles.css';
 declare const root: HTMLElement;
-const viewOptions: VideoViewOptions = { video, title: 'Trailer', previewSource: '/trailer.mp4' };
+const chapterIndex=createVideoChapters([{start:0,title:'Intro'},{start:12,title:'Scene 1'}]);
+const viewOptions: VideoViewOptions = { video, title: 'Trailer', previewSource: '/trailer.mp4', chapters: chapterIndex.items };
 const controller = createVideoPlayer(createNativeProvider(video, { fullscreenTarget: root }));
 const view = mountVideoView(root, controller, viewOptions);
 const remove = controller.use({ id: 'extension', setup({ player, onCleanup }) { onCleanup(player.subscribe(() => {})); } });
 view.slots.trailing.append(document.createElement('button'));
-view.setMetadata({ title: 'Another trailer', previewSource: null });
+view.setMetadata({ title: 'Another trailer', previewSource: null, chapters: chapterIndex.items });
 remove();
 view.destroy();
 controller.destroy();
@@ -60,8 +62,6 @@ const dashPlayer = createVideoPlayer(createShakaProvider(video, shaka));
 await dashPlayer.loadSource({kind:'shaka',src:'/manifest.mpd'});
 dashPlayer.destroy();
 
-import { createVideoChapters,createChapterNavigation } from '@shelamkoff/video/chapters';
-const chapterIndex=createVideoChapters([{start:0,title:'Intro'},{start:12,title:'Scene 1'}]);
 const chapterTitle: string | undefined=chapterIndex.at(15)?.title;
 
 import { createVideoResume } from '@shelamkoff/video/resume';

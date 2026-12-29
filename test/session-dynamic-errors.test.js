@@ -84,3 +84,40 @@ test('session rejects a fatal error on a channel admitted during cold candidate 
     assert.deepEqual(candidate.counts(),{registrations:1,removals:1});
   }finally{await manager.destroy()}
 });
+
+test('a failed error subscription during state registration cannot publish the candidate',async()=>{
+  const candidate=entry(source('candidate'));
+  const subscribe=candidate.provider.subscribe;
+  candidate.provider.subscribe=listener=>{
+    const remove=subscribe(listener);
+    candidate.provider.subscribeErrors=()=>{throw false};
+    listener();
+    return remove;
+  };
+  const manager=createVideoSessionManager({openSource:()=>candidate.session});
+  try{
+    await assert.rejects(manager.open(source('candidate')),reason=>reason===false);
+    assert.equal(manager.source,null);
+    assert.equal(candidate.player.destroyed,true);
+    assert.equal(candidate.states.size,0);
+  }finally{await manager.destroy()}
+});
+
+test('active error registration failures are reported once and a renewed channel can recover',async()=>{
+  const active=entry(source('active')),reports=[],forwarded=[];
+  const manager=createVideoSessionManager({openSource:()=>active.session,onError:error=>reports.push(error)});
+  const off=manager.player.subscribeErrors(error=>forwarded.push(error));
+  try{
+    await manager.open(source('active'));
+    const registration=new Error('error observer unavailable');
+    active.provider.subscribeErrors=()=>{throw registration};
+    active.emit();active.emit();
+    assert.deepEqual(reports,[registration]);
+    assert.equal(manager.source.src,'active');
+    delete active.provider.subscribeErrors;
+    active.emit();active.expose();
+    for(const listener of active.errors)listener(failure);
+    assert.deepEqual(forwarded,[failure]);
+  }finally{off();await manager.destroy()}
+  assert.equal(active.errors.size,0);
+});

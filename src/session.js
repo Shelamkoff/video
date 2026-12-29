@@ -161,7 +161,7 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
       let entry,registrationFailure=null,registrationError=null,errorOwner=null,errorChannel=null;
       function requireCandidate(){
         if(!valid())throw aborted();
-        if(registrationError)throw registrationError;
+        if(registrationError!==null)throw registrationError;
         if(registrationFailure)throw new Error(registrationFailure.message,{cause:registrationFailure});
       }
       function observeCandidateErrors(candidate){

@@ -1,14 +1,12 @@
 import {test,expect} from '@playwright/test';
+import {collectNetworkFailures} from './network-evidence.mjs';
 
 // Google's published Single Inline Linear TEST tag; never substitute a
 // monetized publisher tag for this automated network acceptance check.
 const sampleTag='https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_ad_samples&sz=640x480&cust_params=sample_ct%3Dlinear&ciu_szs=300x250%2C728x90&gdfp_req=1&output=vast&unviewed_position_start=1&env=vp&correlator=';
 
 test('real IMA SDK completes the official linear VAST sample',async({page})=>{
-  const failures=[];
-  page.on('requestfailed',request=>{
-    try{const host=new URL(request.url()).hostname;if(/(^|\.)(googleapis\.com|doubleclick\.net|googlevideo\.com|gstatic\.com)$/.test(host))failures.push({host,error:request.failure()?.errorText})}catch{}
-  });
+  const failures=collectNetworkFailures(page);
   try{
     await page.goto('/browser/streaming.html');
     await page.addScriptTag({url:'https://imasdk.googleapis.com/js/sdkloader/ima3.js'});
@@ -52,7 +50,7 @@ test('real IMA SDK completes the official linear VAST sample',async({page})=>{
     expect(result.outcome).toBe('completed');
   }finally{
     const evidence=await page.evaluate(()=>window.imaTest?.evidence??null).catch(()=>null);
-    console.log('IMA SDK evidence',JSON.stringify({evidence,failures:failures.slice(0,20)}));
+    console.log('IMA SDK evidence',JSON.stringify({evidence,failures}));
     await page.evaluate(()=>{
       const test=window.imaTest;if(!test)return;
       test.controller.abort();

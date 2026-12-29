@@ -308,6 +308,25 @@ test('opt-in DAI seek binds SDK cuepoints to the actual media and completes only
   await session.destroy();assert.equal(handle.getState().seek.ready,false);
 });
 
+test('DAI seeks respect disjoint media ranges and never skip an unreachable required break',async()=>{
+  const f=fixture({syncLoad:true,syncManifest:true,factory:{enableVodSeeking:true}});
+  const session=await f.open();
+  try{
+    f.video.currentTime=3;
+    f.video.seekable={length:2,start:i=>[0,8][i],end:i=>[4,20][i]};
+    const point={start:5,end:7,played:false};
+    f.manager().setCuePoints([point]);
+    await assert.rejects(session.player.seek(12),/destination is not available/);
+    assert.equal(f.video.currentTime,3);
+    assert.equal(f.handles[0].getState().seek.pending,false);
+    point.played=true;
+    await assert.rejects(session.player.seek(6),/destination is not available/);
+    assert.equal(f.video.currentTime,3);
+    await session.player.seek(8);
+    assert.equal(f.video.currentTime,8);
+  }finally{await session.destroy()}
+});
+
 test('default DAI disables VOD seeking, opt-in mode validates required SDK contracts',async()=>{
   const f=fixture({syncLoad:true,syncManifest:true}),session=await f.open();
   assert.equal(f.handles[0].getState().seek,null);

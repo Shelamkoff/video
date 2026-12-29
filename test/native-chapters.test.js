@@ -14,12 +14,70 @@ function track(language,kind='chapters'){
   return {...boundary(),kind,language,mode:'disabled',cues:null};
 }
 test('native cue conversion preserves exact intervals and treats cue markup as text',()=>{
+  assert.deepEqual(chaptersFromCues(null).items,[]);
+  assert.equal(chaptersFromCues([{startTime:0,endTime:2,text:'  Intro  '}]).at(0).title,'Intro');
   const index=chaptersFromCues([{startTime:0,endTime:2,text:'First'},{startTime:3,endTime:4,text:'<b>Second</b>',getCueAsHTML:()=>({textContent:'Second'})}]);
   assert.equal(index.at(0).title,'First');
   assert.equal(index.at(2),null);
   assert.equal(index.at(3).title,'Second');
   assert.equal(index.at(4),null);
   assert.throws(()=>chaptersFromCues([{startTime:0,endTime:3,text:'A'},{startTime:1,endTime:2,text:'B'}]),RangeError);
+});
+test('native track events clear stale chapters, reload cues and publish an empty list on bad data',()=>{
+  const en=track('EN');
+  const list=Object.assign([track(undefined)],boundary()),video={...boundary(),textTracks:list};
+  const snapshots=[],errors=[];
+  const off=observeNativeChapters(video,index=>snapshots.push(index.at(0)?.title),{language:'en',onError:e=>errors.push(e)});
+  try{
+    en.cues=[{startTime:0,endTime:4,text:'First'}];
+    list.push(en);list.emit('addtrack');
+    video.emit('loadstart');
+    en.cues=[{startTime:0,endTime:8,text:'Second'}];
+    video.emit('loadedmetadata');
+    en.cues=[{startTime:0,endTime:0,text:'Invalid'}];
+    video.emit('error');
+    assert.deepEqual(snapshots,[undefined,'First',undefined,'Second',undefined]);
+    assert.equal(errors.length,1);
+    assert.ok(errors[0] instanceof RangeError);
+    assert.equal(list[0].mode,'disabled');
+  }finally{off()}
+});
+
+test('a synchronous cue change while enabling a track is coalesced without reattaching it',()=>{
+  const en=track('en');
+  const list=Object.assign([en],boundary()),video={...boundary(),textTracks:list};
+  let mode='disabled',registrations=0,setting=false;
+  const add=en.addEventListener;
+  en.addEventListener=(...args)=>{registrations++;add(...args)};
+  Object.defineProperty(en,'mode',{get:()=>mode,set(value){
+    mode=value;
+    if(en.cues!==null)return;
+    setting=true;
+    en.cues=[{startTime:0,endTime:2,text:'Start'}];
+    list.emit('change');setting=false;
+  }});
+  const events=[];
+  const off=observeNativeChapters(video,index=>events.push([setting,index.at(0)?.title]));
+  try{
+    assert.deepEqual(events,[[false,'Start']]);
+    assert.equal(registrations,1);
+  }finally{off()}
+});
+
+test('disposal during chapter track replacement cannot claim the new track',()=>{
+  for(const phase of ['detach','attach']){
+    const first=track('en'),next=track('fr');
+    const list=Object.assign([first],boundary()),video={...boundary(),textTracks:list};
+    const off=observeNativeChapters(video,()=>{});
+    const target=phase==='detach'?first:next;
+    const method=phase==='detach'?'removeEventListener':'addEventListener';
+    const original=target[method];
+    target[method]=(...args)=>{original(...args);off()};
+    list.splice(0,1,next);list.emit('change');
+    assert.equal(first.mode,'disabled');
+    assert.equal(next.mode,'disabled',phase);
+    assert.equal(list.count()+video.count()+first.count()+next.count(),0,phase);
+  }
 });
 test('native chapter observer loads selected language, reacts to cue and track changes and restores owned mode',()=>{
   const en=track('en'),fr=track('fr'),captions=track('en','captions');

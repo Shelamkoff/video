@@ -58,6 +58,19 @@ test('complete mutation summary recognizes the threshold without counting invali
   assert.equal(summary.targetMet,true);
 });
 
+test('a rounded display score cannot pass the global target and source totals identify missed mutations',()=>{
+  const killed=Array(9007).fill('Killed'),survived=Array(1000).fill('Survived');
+  const summary=summarizeMutationReports(plan,{
+    '01':report({[a]:file(...killed,'Timeout','CompileError')}),
+    '02':report({[b]:file(...survived,'NoCoverage','Ignored')})
+  });
+  assert.equal(summary.complete,true);
+  assert.equal(summary.score.toFixed(2),'90.00');
+  assert.equal(summary.targetMet,false);
+  assert.deepEqual(summary.files[a],{detected:9008,valid:9008,survived:0,uncovered:0,timeouts:1});
+  assert.deepEqual(summary.files[b],{detected:0,valid:1001,survived:1000,uncovered:1,timeouts:0});
+});
+
 test('missing mutation reports and missing planned source files cannot produce a global score',()=>{
   for(const reports of [
     {'01':report({[a]:file('Killed')})},
