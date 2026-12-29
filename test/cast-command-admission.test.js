@@ -59,8 +59,11 @@ for(const action of ['destroy','disconnect']){
     test('Cast '+name+' rechecks admission after SDK method lookup: '+action,async()=>{
       const f=fixture();
       try{
+        let mediaReads=0;
+        f.session.getMediaSession=()=>{mediaReads++;return f.media};
         duringLookup(f.media,name,()=>invalidate(f,action));
         await assert.rejects(f.player[name](25),expected(action));
+        assert.equal(mediaReads,1);
         assert.deepEqual(f.calls,[]);
       }finally{f.player.destroy()}
     });
@@ -95,6 +98,47 @@ for(const name of ['play','pause','seek']){
     }finally{f.player.destroy()}
   });
 }
+
+for(const name of ['play','pause','seek']){
+  for(const id of [undefined,11]){
+    test('Cast '+name+' rejects withdrawn media on a connected receiver, id '+id,async()=>{
+      const f=fixture();
+      try{
+        f.media.mediaSessionId=id;
+        const read=f.session.getMediaSession;
+        duringLookup(f.media,name,()=>{f.session.getMediaSession=()=>null});
+        await assert.rejects(f.player[name](25),/No active Cast media session|Cast media session changed/);
+        assert.deepEqual(f.calls,[]);
+        // The borrowed receiver session remains available once it has media again.
+        f.session.getMediaSession=read;
+        await f.player[name](25);
+        assert.deepEqual(f.calls,[name]);
+      }finally{f.player.destroy()}
+    });
+  }
+}
+
+test('Cast still accepts a second anonymous wrapper when media remains present',async()=>{
+  const f=fixture();
+  let reads=0;
+  try{
+    f.session.getMediaSession=()=>++reads===1?f.media:{
+      play(request,ok){f.calls.push('replacement');ok()}
+    };
+    await f.player.play();
+    assert.equal(reads,2);
+    assert.deepEqual(f.calls,['play']);
+  }finally{f.player.destroy()}
+});
+
+test('Cast anonymous media withdrawal during request construction prevents dispatch',async()=>{
+  const f=fixture();
+  try{
+    f.api.SeekRequest=class{constructor(){f.session.getMediaSession=()=>null}};
+    await assert.rejects(f.player.seek(25),/No active Cast media session/);
+    assert.deepEqual(f.calls,[]);
+  }finally{f.player.destroy()}
+});
 
 test('Cast seek does not follow a media change during request construction',async()=>{
   const f=fixture();

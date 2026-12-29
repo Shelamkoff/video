@@ -11,6 +11,7 @@ const mutants=[
   ["AirPlay respects the standard attribute without a reflected property","src/remote-playback.js","video.hasAttribute?.('disableremoteplayback')===true||","","test/remote-playback.test.js"],
   ["AirPlay monitors host policy","src/remote-playback.js","if(!mode||typeof Observer!=='function')return;","if(mode!=='remote'||typeof Observer!=='function')return;","test/remote-playback.test.js"],
   ["Cast checks the receiver media session id","src/cast.js","if(latest!==id)throw new Error('Cast media session changed');","","test/cast-command-admission.test.js"],
+  ["Cast checks media presence without a known receiver media id","src/cast.js","if(!latestMedia)throw new Error('No active Cast media session');","","test/cast-command-admission.test.js"],
   ["Cast rejects a command superseded by a direct load","src/cast.js","if(revision!==observationRevision)throw new Error('Cast media session changed');","","test/cast-command-admission.test.js"],
   ["Cast checks lifetime before constructing a request","src/cast.js","      assertActive();\n      const request=new Request();","      const request=new Request();","test/cast-command-admission.test.js"],
   ["Cast checks lifetime after request construction","src/cast.js","      const request=new Request();\n      assertActive();","      const request=new Request();","test/cast-command-admission.test.js"],

@@ -99,11 +99,16 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
       }
       const method=media[name];
       requireConnected('No active Cast media session');
-      // The receiver can remain connected while the SDK replaces its media.
-      // Use the Cast id, since two wrappers can represent the same session.
-      if(Number.isSafeInteger(id)){
-        const latest=session.getMediaSession()?.mediaSessionId;
-        requireConnected('No active Cast media session');
+      // A receiver can stay connected while its media is withdrawn or replaced.
+      // Always recheck presence; compare Cast ids only when the original id
+      // is known, since two wrappers can represent the same media session.
+      const latestMedia=session.getMediaSession();
+      assertActive();
+      const hasId=Number.isSafeInteger(id);
+      const latest=hasId?latestMedia?.mediaSessionId:undefined;
+      requireConnected('No active Cast media session');
+      if(!latestMedia)throw new Error('No active Cast media session');
+      if(hasId){
         if(latest!==id)throw new Error('Cast media session changed');
       }
       if(revision!==observationRevision)throw new Error('Cast media session changed');
