@@ -126,6 +126,92 @@ test("HLS: without manifest subtitles, native in-band captions remain selectable
   p.destroy();
 });
 
+for(const action of ['disable','select']){
+  test('HLS reconciles its owned in-band caption when a manifest subtitle command takes over: '+action,async()=>{
+    const {hls,video}=fixture();
+    const owned={kind:'captions',label:'English',language:'en',mode:'disabled'};
+    const independent={kind:'captions',label:'Host',language:'en',mode:'disabled'};
+    const metadata={kind:'metadata',mode:'hidden'};
+    video.textTracks=[owned,independent,metadata];
+    hls.subtitleTracks=[];hls.subtitleTrack=-1;hls.subtitleDisplay=false;
+    const player=createVideoPlayer(createHlsProvider(video,hls));
+    try{
+      await player.setTextTrack((await player.getTextTracks())[0].id);
+      equal(owned.mode,'showing');
+      independent.mode='showing'; // a separate host-owned caption
+      hls.subtitleTracks=[{name:'French',lang:'fr'}];
+      const id=(await player.getTextTracks())[0].id;
+      await player.setTextTrack(action==='disable'?null:id);
+      equal(owned.mode,'disabled');equal(independent.mode,'showing');equal(metadata.mode,'hidden');
+      equal(hls.subtitleTrack,action==='disable'?-1:0);
+      equal(hls.subtitleDisplay,action==='select');
+    }finally{player.destroy()}
+  });
+}
+
+test('direct HLS source replacement revokes outstanding native fallback selection writes',()=>{
+  const {hls,video}=fixture();
+  const writes=[],loads=[];
+  let provider,armed=true;
+  const make=(name)=>{let mode='disabled';return {kind:'captions',label:name,language:'en',
+    get mode(){return mode},
+    set mode(value){
+      mode=value;writes.push([name,value]);
+      if(armed&&name==='first'){armed=false;provider.loadSource({kind:'hls',src:'/next.m3u8'})}
+    }
+  }};
+  const first=make('first'),second=make('second'),replacement=make('replacement');
+  video.textTracks=[first,second];hls.subtitleTracks=[];hls.subtitleTrack=-1;
+  hls.loadSource=url=>{loads.push(url);video.textTracks=[replacement]};
+  provider=createHlsProvider(video,hls);
+  const old=provider.getTextTracks();
+  provider.setTextTrack(old[1].id);
+  equal(JSON.stringify(loads),JSON.stringify(['/next.m3u8']));
+  equal(JSON.stringify(writes),JSON.stringify([['first','disabled']]));
+  equal(second.mode,'disabled');equal(replacement.mode,'disabled');
+  equal(provider.getTextTracks()[0].label,'replacement');
+});
+
+test('direct HLS load releases only its previously selected fallback caption before SDK source replacement',()=>{
+  const {hls,video}=fixture();
+  const owned={kind:'captions',label:'Owned',mode:'disabled'};
+  const independent={kind:'subtitles',label:'Host',mode:'disabled'};
+  video.textTracks=[owned,independent];hls.subtitleTracks=[];hls.subtitleTrack=-1;
+  let observed;
+  hls.loadSource=()=>{observed=[owned.mode,independent.mode]};
+  const provider=createHlsProvider(video,hls);
+  provider.setTextTrack(provider.getTextTracks()[0].id);
+  independent.mode='showing';
+  provider.loadSource({kind:'hls',src:'/next.m3u8'});
+  equal(JSON.stringify(observed),JSON.stringify(['disabled','showing']));
+});
+
+for(const nested of ['manifest-disable','invalid-native']){
+  test('HLS fallback selection respects nested command admission: '+nested,()=>{
+    const {hls,video}=fixture();let provider,armed=true,firstMode='disabled';
+    const writes=[];
+    const first={kind:'captions',label:'First',get mode(){return firstMode},set mode(value){
+      firstMode=value;writes.push(['first',value]);
+      if(!armed)return;
+      armed=false;
+      if(nested==='manifest-disable'){
+        hls.subtitleTracks=[{name:'Manifest'}];
+        provider.setTextTrack(null);
+      }else{
+        let error;
+        try{provider.setTextTrack('missing')}catch(caught){error=caught}
+        equal(error instanceof RangeError,true);
+      }
+    }};
+    const second={kind:'captions',label:'Second',mode:'disabled'};
+    hls.subtitleTracks=[];hls.subtitleTrack=-1;hls.subtitleDisplay=false;
+    video.textTracks=[first,second];provider=createHlsProvider(video,hls);
+    provider.setTextTrack(provider.getTextTracks()[1].id);
+    equal(second.mode,nested==='manifest-disable'?'disabled':'showing');
+    equal(JSON.stringify(writes),JSON.stringify([['first','disabled']]));
+  });
+}
+
 test("HLS: missing native captions are handled without fabricating a selection",async()=>{
   const {hls,video}=fixture();
   hls.subtitleTracks=[];

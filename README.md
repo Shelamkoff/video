@@ -500,7 +500,7 @@ Setup must return undefined (as enforced by the TypeScript contract). Plugin met
 | `capabilities` | Immutable flags indicating optional operations exposed by this adapter, not per-media or browser guarantees. |
 | `getPlaybackRates()` | Frozen, sorted, unique positive finite provider-advertised rates; YouTube. |
 | `getAudioTracks()`, `setAudioTrack(id)` | Enumerate and select an audio track by id; native when exposed, HLS.js, recent Shaka SDKs, Vimeo when exposed. |
-| `getTextTracks()`, `setTextTrack(id)` | Enumerate captions/subtitles and select an id from the current list, or pass null to disable them; native, Vimeo, HLS.js (manifest subtitles), Shaka. |
+| `getTextTracks()`, `setTextTrack(id)` | Enumerate captions/subtitles and select an id from the current list, or pass null to disable them; native, Vimeo, HLS.js, Shaka. HLS uses manifest subtitles when present and native in-band captions otherwise; switching through a manifest subtitle command or managed source replacement releases its previously selected fallback caption without disabling unrelated host tracks. |
 | `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo (subject to availability), HLS.js and Shaka. |
 | `getTimeline()` | Frozen, sorted, disjoint buffered and seekable time ranges in seconds. Overlapping or touching ranges are merged; invalid ranges reject. Native, HLS.js, Shaka and Vimeo. |
 | `getDisplayState()` | Observed fullscreen and picture-in-picture status; unknown values are null. Native-view toggles and the fullscreen shortcut are unavailable until their corresponding state is observed; direct provider commands remain independently available. |

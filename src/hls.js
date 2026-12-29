@@ -1,3 +1,4 @@
+import { nativeTextSelectionPolicy } from './native-text-ownership.js';
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { createNativeProvider } from './native.js';
 import { subscribeEvents, subscribeTogether } from './media-events.js';
@@ -6,14 +7,34 @@ import { subscribeHlsPlaybackErrors } from './media-errors.js';
 const hlsEvents = ["hlsManifestParsed","hlsLevelLoaded","hlsLevelUpdated","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsAudioTracksUpdated","hlsAudioTrackSwitching","hlsAudioTrackSwitched","hlsSubtitleTracksUpdated","hlsSubtitleTracksCleared","hlsSubtitleTrackSwitch","hlsError"];
 
 export function createHlsProvider(video,hls,options){
-  const native=createNativeProvider(video,options);
+  if(options===null)throw new TypeError("Expected native player options");
+  let subtitleCommand=0,loadGeneration=0,ownedNativeCaption=null;
+  const native=createNativeProvider(video,{
+    ...options,
+    [nativeTextSelectionPolicy]:{
+      readGeneration:()=>subtitleCommand,
+      acceptSelection(track){
+        ownedNativeCaption=track;
+        return ++subtitleCommand;
+      }
+    }
+  });
+  function releaseNativeCaption(command){
+    if(command!==subtitleCommand)return;
+    const caption=ownedNativeCaption;
+    ownedNativeCaption=null;
+    // Do not disable arbitrary captions owned by the host or SDK, or write
+    // detached tracks. Readbacks can themselves admit newer selections.
+    if(caption&&Array.from(video.textTracks??[]).includes(caption)&&caption.mode==="showing"&&command===subtitleCommand){
+      caption.mode="disabled";
+    }
+  }
   let ids=new WeakMap();
   let nextId=0;
   let audioIds=new WeakMap();
   let nextAudioId=0;
   let subtitleIds=new WeakMap();
   let nextSubtitleId=0;
-  let subtitleCommand=0;
   let audioCommand=0;
   let qualityCommand=0;
   const subtitleId=track=>{
@@ -60,12 +81,15 @@ export function createHlsProvider(video,hls,options){
     ...(typeof hls.loadSource==="function"?{
       loadSource(source){
         const src=requireMediaUrl(requireSourceKind(source,"hls"),false);
+        const load=++loadGeneration;
         ids=new WeakMap();
         audioIds=new WeakMap();
         subtitleIds=new WeakMap();
         audioCommand++;
         qualityCommand++;
         subtitleCommand++;
+        releaseNativeCaption(subtitleCommand);
+        if(load!==loadGeneration)return;
         hls.loadSource(src);
       }
     }:{}),
@@ -108,7 +132,7 @@ export function createHlsProvider(video,hls,options){
         const external=hls.subtitleTracks;
         if(admission!==subtitleCommand)return;
         if(!external.length){
-          if(native.setTextTrack){subtitleCommand++;return native.setTextTrack(id)}
+          if(native.setTextTrack)return native.setTextTrack(id)
           if(id===null)return;
           throw new RangeError("Unknown HLS subtitle track");
         }
@@ -116,6 +140,8 @@ export function createHlsProvider(video,hls,options){
         if(admission!==subtitleCommand)return;
         if(id!==null&&index<0)throw new RangeError("Unknown HLS subtitle track");
         const command=++subtitleCommand;
+        releaseNativeCaption(command);
+        if(command!==subtitleCommand)return;
         hls.subtitleTrack=index;
         // HLS.js can notify subscribers synchronously from the setter.
         // A newer selection owns visibility, including an explicit disable.

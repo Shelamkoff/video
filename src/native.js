@@ -1,3 +1,4 @@
+import { nativeTextSelectionPolicy } from './native-text-ownership.js';
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { subscribeEvents } from './media-events.js';
 import { subscribeNativePlaybackErrors } from './media-errors.js';
@@ -33,7 +34,7 @@ function createNativeDisplayFeatures(video,target){
   return provider;
 }
 
-function createNativeTextTrackFeatures(video,readGeneration,transitioning){
+function createNativeTextTrackFeatures(video,readGeneration,transitioning,acceptSelection){
   if(!video.textTracks)return {};
   const ids=new WeakMap();
   let nextId=0;
@@ -50,12 +51,14 @@ function createNativeTextTrackFeatures(video,readGeneration,transitioning){
     },
     setTextTrack(id){
       if(transitioning())throw new RangeError("Native text tracks are unavailable");
-      const admission=selection,generation=readGeneration();
+      const admission=selection;
+      let generation=readGeneration();
       const tracks=getTracks();
       const selected=id===null?null:tracks.find(track=>getId(track)===id);
       if(admission!==selection||generation!==readGeneration())return;
       if(id!==null&&!selected)throw new RangeError("Unknown text track");
       const command=++selection;
+      if(acceptSelection)generation=acceptSelection(selected);
       for(const track of tracks){
         if(generation!==readGeneration())return;
         if(command!==selection)return;
@@ -101,7 +104,7 @@ function createNativeAudioTrackFeatures(video,readGeneration,transitioning) {
   };
 }
 
-export function createNativeProvider(video,{fullscreenTarget=video}={}){
+export function createNativeProvider(video,{fullscreenTarget=video,[nativeTextSelectionPolicy]:textPolicy}={}){
   const document=video.ownerDocument;
   let requestedSrc=null,generation=0;
   const readGeneration=()=>generation;
@@ -118,7 +121,7 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
   }
   return {
     ...createNativeDisplayFeatures(video,fullscreenTarget),
-    ...createNativeTextTrackFeatures(video,readGeneration,transitioning),
+    ...createNativeTextTrackFeatures(video,textPolicy?.readGeneration??readGeneration,transitioning,textPolicy?.acceptSelection),
     ...createNativeAudioTrackFeatures(video,readGeneration,transitioning),
     getPlaybackDiagnostics(){return transitioning()?{}:nativePlaybackDiagnostics(video)},
     getTimeline(){
