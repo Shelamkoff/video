@@ -306,7 +306,7 @@ test('an explicit replay detaches a stalled pre-replay end observation and rearm
   player.destroy();
 });
 
-test('a manually requested break supersedes older pending mid-roll observations',async()=>{
+for(const holdOld of [false,true])test('a manually requested break supersedes older pending mid-roll observations'+(holdOld?' even while the old read is stalled':''),async()=>{
   let state={currentTime:1,duration:100,paused:false,ended:false},reader=()=>state;
   const listeners=new Set(),calls=[];
   const emit=()=>{for(const fn of [...listeners])fn()};
@@ -323,10 +323,20 @@ test('a manually requested break supersedes older pending mid-roll observations'
   const old=deferred();reader=()=>old.promise;emit();await flush();
   reader=()=>state;
   assert.equal(await ads.runBreak('manual'),'completed');await flush();
-  old.resolve({currentTime:25,duration:100,paused:false,ended:false});await flush();
   assert.deepEqual(calls,['pause','manual','play']);
   assert.deepEqual(ads.getState().attemptedBreakIds,['manual']);
-  state={...state,currentTime:21};emit();await flush();
+  if(holdOld){
+    // Detachment must allow the next eligible observation even if the old
+    // SDK read remains pending; rejecting its eventual value is insufficient.
+    state={...state,currentTime:21};emit();await flush();
+    assert.deepEqual(calls,['pause','manual','play','pause','mid','play']);
+  }
+  old.resolve({currentTime:25,duration:100,paused:false,ended:false});await flush();
+  if(!holdOld){
+    assert.deepEqual(calls,['pause','manual','play']);
+    assert.deepEqual(ads.getState().attemptedBreakIds,['manual']);
+    state={...state,currentTime:21};emit();await flush();
+  }
   assert.deepEqual(calls,['pause','manual','play','pause','mid','play']);
   player.destroy();
 });

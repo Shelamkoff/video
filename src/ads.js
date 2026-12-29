@@ -232,9 +232,11 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
         if(state.loading===true||state.live===true){armed=false;return}
         if(state.ended===true){
           if(!armed||state.seeking===true)return;
-          armed=false;
+          if(dirty)return;
           const due=currentSchedule().post.filter(value=>!attempted.has(value.id));
           if(!valid()||operation)return;
+          if(dirty)return;
+          armed=false;
           if(due.length){
             const result=await operate(due,'auto',state);
             if(result==='cancelled')return;
@@ -260,9 +262,13 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
           return;
         }
         if(state.ended!==false||state.paused!==false||state.seeking===true)return;
+        // A superseded playing sample can establish that playback occurred,
+        // but cannot authorize a break after a newer same-source notification.
         armed=true;
+        if(dirty)return;
         const due=Number.isFinite(state.currentTime)?currentSchedule().mid.find(value=>value.position<=state.currentTime&&!attempted.has(value.id)):null;
         if(!valid()||operation)return;
+        if(dirty)return;
         if(due)await operate([due],'auto',state);
       }catch(error){if(valid())report(error,operation)}
       finally{
