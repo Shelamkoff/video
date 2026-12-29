@@ -265,6 +265,83 @@ for(const [edit,expectedVolume,expectedMuted] of [['volume',.8,false],['muted',.
   });
 }
 
+for(const [edit,expectedVolume,expectedMuted] of [['volume',.8,false],['muted',.6,true],['clear',null,null]]){
+  test('capture preserves the newer '+edit+' edit during its final storage write',async()=>{
+    const f=fixture(),set=f.data.setItem;
+    f.preferences.update({volume:.2,muted:false});
+    let entered=false;
+    f.data.setItem=(key,value)=>{
+      if(!entered){
+        entered=true;
+        if(edit==='clear')f.preferences.clear();
+        else f.preferences.update(edit==='volume'?{volume:.8}:{muted:true});
+      }
+      set(key,value);
+    };
+    try{
+      const saved=await f.preferences.capture(f.player,{fields:['volume']});
+      assert.equal(entered,true);
+      assert.deepEqual(saved,f.preferences.get());
+      assert.equal(saved.volume,expectedVolume);
+      assert.equal(saved.muted,expectedMuted);
+      if(edit==='clear')assert.equal(f.data.values.size,0);
+    }finally{f.player.destroy()}
+  });
+}
+
+test('clear preserves an edit made during its storage removal',()=>{
+  const f=fixture(),remove=f.data.removeItem;
+  f.preferences.update({volume:.2,muted:true});
+  f.data.removeItem=key=>{
+    f.data.removeItem=remove;
+    f.preferences.update({volume:.8});
+    remove(key);
+  };
+  try{
+    f.preferences.clear();
+    assert.equal(f.preferences.get().volume,.8);
+    assert.equal(f.preferences.get().muted,null);
+  }finally{f.player.destroy()}
+});
+
+test('storage write and removal errors propagate and release the pending record',async()=>{
+  const f=fixture(),set=f.data.setItem,remove=f.data.removeItem,failure=Error('storage write failed');
+  f.preferences.update({volume:.2,muted:true});
+  try{
+    f.data.setItem=()=>{throw failure};
+    await assert.rejects(f.preferences.capture(f.player,{fields:['volume']}),error=>error===failure);
+    assert.equal(f.preferences.get().volume,.2);
+    f.data.setItem=set;
+    assert.equal(f.preferences.update({volume:.4}).volume,.4);
+    f.data.removeItem=()=>{throw failure};
+    assert.throws(()=>f.preferences.clear(),error=>error===failure);
+    assert.equal(f.preferences.get().volume,.4);
+    f.data.removeItem=remove;
+    f.preferences.clear();assert.equal(f.preferences.get().volume,null);
+  }finally{f.player.destroy()}
+});
+
+test('a failed queued storage write is reported by the outer operation without stranding later edits',async()=>{
+  const f=fixture(),set=f.data.setItem,failure=Error('newer storage write failed');
+  f.preferences.update({volume:.2});
+  let writes=0;
+  f.data.setItem=(key,value)=>{
+    if(++writes===1){
+      assert.equal(f.preferences.update({volume:.8}).volume,.8);
+      assert.equal(f.preferences.get().volume,.8);
+      set(key,value);
+    }else throw failure;
+  };
+  try{
+    await assert.rejects(f.preferences.capture(f.player,{fields:['volume']}),error=>error===failure);
+    assert.equal(writes,2);
+    assert.equal(f.preferences.get().volume,.6);
+    f.data.setItem=set;
+    assert.equal(f.preferences.update({volume:.9}).volume,.9);
+    assert.equal(f.preferences.get().volume,.9);
+  }finally{f.player.destroy()}
+});
+
 test('preference capture rechecks source identity and cancellation after the final host gate',async()=>{
   for(const action of ['source','abort','destroy']){
     const f=fixture(),controller=new AbortController();

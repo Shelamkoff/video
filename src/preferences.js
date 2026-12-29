@@ -87,9 +87,10 @@ export function createVideoPreferences({key,storage}={}){
   if(typeof key!=='string'||!key.trim())throw new TypeError('Preference key must be nonempty');
   for(const name of ['getItem','setItem','removeItem'])if(typeof storage?.[name]!=='function')throw new TypeError('Preference storage must implement '+name+'()');
   const storageKey='video.preferences.v1:'+JSON.stringify(key);
-  let generation=0,applying=false,lastWrite;
+  let generation=0,applying=false,lastWrite,writeContext=null;
   const tickets=new Map();
   function get(){
+    if(writeContext)return writeContext.record;
     const raw=storage.getItem(storageKey);
     if(typeof raw!=='string'||raw.length>16384)return empty();
     try{return Object.freeze({...empty(),...patchOf(JSON.parse(raw))})}
@@ -99,6 +100,32 @@ export function createVideoPreferences({key,storage}={}){
     const ticket=++generation;
     for(const field of names)tickets.set(field,ticket);
     return ticket;
+  }
+  function write(record,encoded){
+    // A synchronous storage notification can reenter update()/clear() before
+    // the outer adapter operation writes its value. Merge into the pending
+    // logical record and drain the newest write only after that operation ends.
+    if(writeContext){
+      Object.assign(writeContext,{record,encoded,pending:true});
+      return record;
+    }
+    const context={record,encoded,pending:true};
+    writeContext=context;
+    try{
+      while(context.pending){
+        context.pending=false;
+        const {record,encoded}=context;
+        if(encoded===null)storage.removeItem(storageKey);
+        else storage.setItem(storageKey,encoded);
+        lastWrite=record;
+        // An identical reentrant edit needs no extra storage operation.
+        if(context.encoded===encoded){
+          context.pending=false;
+          lastWrite=context.record;
+        }
+      }
+      return context.record;
+    }finally{writeContext=null}
   }
   function persist(patch,ticket,current){
     // A synchronous host read may return a snapshot taken before a nested
@@ -112,8 +139,7 @@ export function createVideoPreferences({key,storage}={}){
     if(JSON.stringify(before)!==JSON.stringify(after)){
       const encoded=JSON.stringify(after);
       if(encoded.length>16384)throw new RangeError('Preference record exceeds size limit');
-      storage.setItem(storageKey,encoded);
-      lastWrite=after;
+      return write(after,encoded);
     }
     return after;
   }
@@ -193,6 +219,6 @@ export function createVideoPreferences({key,storage}={}){
     update(input){
       const patch=patchOf(input);return persist(patch,invalidate(Object.keys(patch)));
     },
-    clear(){invalidate(fields);storage.removeItem(storageKey);lastWrite=empty()}
+    clear(){invalidate(fields);write(empty(),null)}
   });
 }
