@@ -50,7 +50,10 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
     const setVisible = engine.setTextTrackVisibility;
     if (command !== textCommand) return;
     if (typeof setVisible === 'function') setVisible.call(engine, visible);
-    else if (!visible) engine.selectTextTrack(null);
+    else if (!visible) {
+      const select = engine.selectTextTrack;
+      if (command === textCommand) select.call(engine, null);
+    }
   }
   // Shaka returns fresh descriptors; audio IDs are not necessarily populated
   // for MSE. Identify a choice by its documented distinguishing attributes.
@@ -121,8 +124,9 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
         const selected = audioChoices().find(choice => choice.id === id);
         if (admission !== audioCommand) return;
         if (!selected) throw new RangeError('Unknown Shaka audio track');
-        audioCommand++;
-        engine.selectAudioTrack(selected.track);
+        const command = ++audioCommand;
+        const select = engine.selectAudioTrack;
+        if (command === audioCommand) select.call(engine, selected.track);
       }
     } : {}),
     getQualities() {
@@ -138,8 +142,10 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
     },
     setQuality(id) {
       if (id === 'auto') {
-        qualityCommand++;
-        if (!engine.configure('abr.enabled', true)) throw new Error('Shaka rejected automatic quality configuration');
+        const command = ++qualityCommand;
+        const configure = engine.configure;
+        if (command !== qualityCommand) return;
+        if (!configure.call(engine, 'abr.enabled', true)) throw new Error('Shaka rejected automatic quality configuration');
         return;
       }
       const admission = qualityCommand;
@@ -152,21 +158,28 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
       if (qualityCommand !== admission) return;
       const command = ++qualityCommand;
       try {
-        if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');
+        const configure = engine.configure;
         if (command !== qualityCommand) return;
-        // ABR configuration can synchronously publish a new track selection.
-        // Never pass a stale descriptor or switch away from the current audio.
+        if (!configure.call(engine, 'abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');
+        if (command !== qualityCommand) return;
+        // ABR configuration and method resolution can synchronously publish
+        // new track selections. Revalidate only after both boundaries.
+        const select = engine.selectVariantTrack;
+        if (command !== qualityCommand) return;
         const current = variants().find(candidate => idFor('quality', candidate.id) === id);
         if (command !== qualityCommand) return;
         if (!current) throw new RangeError('Unknown Shaka quality');
-        engine.selectVariantTrack(current);
+        select.call(engine, current);
       } catch (error) {
         // Only the still-owning failed selection may undo a change in ABR mode.
         if (wasAutomatic && command === qualityCommand) {
           try {
             const automatic = engine.getConfiguration().abr.enabled;
-            if (command === qualityCommand && !automatic && !engine.configure('abr.enabled', true)) {
-              throw new Error('Shaka rejected restoring automatic quality configuration');
+            if (command === qualityCommand && !automatic) {
+              const restore = engine.configure;
+              if (command === qualityCommand && !restore.call(engine, 'abr.enabled', true)) {
+                throw new Error('Shaka rejected restoring automatic quality configuration');
+              }
             }
           } catch (rollback) {
             throw new AggregateError([error, rollback], 'Shaka manual quality selection and ABR restoration failed');
@@ -195,7 +208,9 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
       if (admission !== textCommand) return;
       if (!track) throw new RangeError('Unknown Shaka text track');
       const command = ++textCommand;
-      engine.selectTextTrack(track);
+      const select = engine.selectTextTrack;
+      if (command !== textCommand) return;
+      select.call(engine, track);
       if (command === textCommand) setTextVisibility(command, true);
     },
     subscribe(listener) {

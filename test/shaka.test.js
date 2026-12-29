@@ -616,3 +616,153 @@ test('Shaka an invalid nested audio selection does not supersede a valid pending
     assert.deepEqual(f.audioWrites,[11]);
   }finally{player.destroy()}
 });
+
+
+for(const action of ['destroy','source']){
+  for(const [operation,method] of [
+    ['audio','selectAudioTrack'], ['text','selectTextTrack'],
+    ['disable fallback','selectTextTrack'], ['automatic quality','configure'],
+    ['manual configuration','configure'], ['manual quality selection','selectVariantTrack']
+  ]){
+    test('Shaka '+operation+' is not dispatched after '+action+' during SDK method lookup',async()=>{
+      const {video,engine}=fixture();
+      engine.getAudioTracks=()=>[{id:1,language:'en',label:'English',active:true}];
+      engine.selectAudioTrack=()=>{};
+      const provider=createShakaProvider(video,engine),player=createVideoPlayer(provider);
+      try{
+        const id=operation==='audio'?(await player.getAudioTracks())[0].id:
+          operation==='text'?(await player.getTextTracks())[0].id:
+          operation==='disable fallback'?null:operation==='automatic quality'?'auto':
+          (await player.getQualities())[2].id;
+        const select=operation==='audio'?player.setAudioTrack:
+          operation==='text'||operation==='disable fallback'?player.setTextTrack:player.setQuality;
+        const dispatch=engine[method],calls=[];
+        let armed=true,loading,obsoleteReads=0;
+        if(operation==='manual quality selection'){
+          const read=engine.getVariantTracks;
+          engine.getVariantTracks=()=>{if(!armed)obsoleteReads++;return read()};
+        }
+        Object.defineProperty(engine,method,{configurable:true,get(){
+          if(armed){
+            armed=false;
+            if(action==='destroy')player.destroy();
+            else loading=provider.loadSource({kind:'shaka',src:'/replacement.mpd'});
+          }
+          return function(...args){assert.equal(this,engine);calls.push(args);return dispatch.apply(this,args)};
+        }});
+        await select.call(player,id);
+        await loading;
+        assert.deepEqual(calls,[]);
+        if(operation==='manual quality selection'){
+          assert.equal(engine.getConfiguration().abr.enabled,false);
+          assert.equal(obsoleteReads,0);
+        }
+        if(action==='source')assert.equal(engine.url,'/replacement.mpd');
+        else assert.equal(player.destroyed,true);
+      }finally{player.destroy()}
+    });
+  }
+
+  test('Shaka failed quality command does not restore ABR after '+action+' during rollback lookup',async()=>{
+    const {video,engine}=fixture(),failure=Error('SDK rejected manual selection');
+    const provider=createShakaProvider(video,engine),player=createVideoPlayer(provider);
+    try{
+      const id=(await player.getQualities())[2].id;
+      engine.selectVariantTrack=()=>{throw failure};
+      const configure=engine.configure,calls=[];
+      let reads=0,loading;
+      Object.defineProperty(engine,'configure',{configurable:true,get(){
+        if(++reads===2){
+          if(action==='destroy')player.destroy();
+          else loading=provider.loadSource({kind:'shaka',src:'/replacement.mpd'});
+        }
+        return function(path,value){assert.equal(this,engine);calls.push(value);return configure.call(this,path,value)};
+      }});
+      await assert.rejects(player.setQuality(id),error=>error===failure);
+      await loading;
+      assert.deepEqual(calls,[false]);
+    }finally{player.destroy()}
+  });
+}
+
+
+for(const kind of ['audio','text','quality']){
+  test('Shaka newer '+kind+' selection supersedes a command during SDK method lookup',async()=>{
+    const {video,engine}=fixture();
+    engine.getAudioTracks=()=>[
+      {id:1,language:'en',label:'English',active:true},
+      {id:2,language:'fr',label:'French',active:false}
+    ];
+    engine.selectAudioTrack=()=>{};
+    const player=createVideoPlayer(createShakaProvider(video,engine));
+    try{
+      const choices=kind==='audio'?await player.getAudioTracks():
+        kind==='text'?await player.getTextTracks():await player.getQualities();
+      const select=kind==='audio'?player.setAudioTrack:kind==='text'?player.setTextTrack:player.setQuality;
+      const method=kind==='audio'?'selectAudioTrack':kind==='text'?'selectTextTrack':'configure';
+      const dispatch=engine[method],calls=[];
+      const old=kind==='quality'?choices[2].id:choices[0].id;
+      const latest=kind==='audio'?choices[1].id:kind==='text'?null:'auto';
+      let armed=true,nested;
+      Object.defineProperty(engine,method,{get(){
+        if(armed){armed=false;nested=select.call(player,latest)}
+        return function(...args){
+          assert.equal(this,engine);
+          calls.push(kind==='quality'?args[1]:args[0]?.id??null);
+          return dispatch.apply(this,args);
+        };
+      }});
+      await select.call(player,old);
+      await nested;
+      assert.deepEqual(calls,kind==='audio'?[2]:kind==='text'?[null]:[true]);
+    }finally{player.destroy()}
+  });
+}
+
+
+test('Shaka manual quality keeps the latest audio stream selected during SDK method lookup',async()=>{
+  const {video,engine,variants}=fixture();
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  try{
+    const id=(await player.getQualities())[2].id;
+    const dispatch=engine.selectVariantTrack,calls=[];
+    Object.defineProperty(engine,'selectVariantTrack',{get(){
+      // The SDK switches the active audio stream while resolving the method.
+      for(const variant of variants)variant.active=variant.id===3;
+      return function(track){calls.push(track.id);return dispatch.call(this,track)};
+    }});
+    await assert.rejects(player.setQuality(id),RangeError);
+    assert.deepEqual(calls,[]);
+    assert.equal(variants.find(track=>track.active).audioId,7);
+    assert.equal(engine.getConfiguration().abr.enabled,true);
+  }finally{player.destroy()}
+});
+
+test('Shaka obsolete current-variant lookup cannot report a missing quality after source replacement',async()=>{
+  const {video,engine}=fixture();
+  const provider=createShakaProvider(video,engine),player=createVideoPlayer(provider);
+  try{
+    const id=(await player.getQualities())[2].id;
+    const configure=engine.configure,read=engine.getVariantTracks;
+    let revalidate=false,loading;
+    engine.configure=function(path,value){
+      const accepted=configure.call(this,path,value);
+      if(!value)revalidate=true;
+      return accepted;
+    };
+    engine.getVariantTracks=()=>{
+      if(revalidate){
+        revalidate=false;
+        loading=provider.loadSource({kind:'shaka',src:'/replacement.mpd'});
+        return [];
+      }
+      return read();
+    };
+    const calls=[];
+    engine.selectVariantTrack=track=>calls.push(track);
+    await player.setQuality(id);
+    await loading;
+    assert.deepEqual(calls,[]);
+    assert.equal(engine.url,'/replacement.mpd');
+  }finally{player.destroy()}
+});
