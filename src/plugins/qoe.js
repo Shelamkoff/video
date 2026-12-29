@@ -127,9 +127,17 @@ export function createVideoQoE(player,{
     diagnosticBaseline={time,value};
     metrics.diagnostics=value;
   }
+  function publishDiagnosticInvalidation(){
+    const changed=metrics.diagnostics!==null;
+    metrics.diagnostics=null;
+    if(changed)publish();
+  }
   function refreshDiagnostics(time){
-    if(!player.capabilities.diagnostics){
-      diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;metrics.diagnostics=null;return;
+    const ownership=ticket(),supported=player.capabilities.diagnostics;
+    if(!alive(ownership))return;
+    if(!supported){
+      diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;
+      publishDiagnosticInvalidation();return;
     }
     if(diagnosticRead||lastDiagnosticRequest!==null&&time>=lastDiagnosticRequest&&time-lastDiagnosticRequest<diagnosticIntervalMs)return;
     const token=ticket();diagnosticRead=token;lastDiagnosticRequest=time;
@@ -140,7 +148,7 @@ export function createVideoQoE(player,{
         const observedAt=clock();
         if(diagnosticRead!==token||!current(token)||player.sourceLoading)return;
         observeDiagnostics(value,observedAt);publish();
-      }catch(error){if(diagnosticRead===token&&active&&token.epoch===epoch){diagnosticBaseline=null;metrics.diagnostics=null;report(error)}}
+      }catch(error){if(diagnosticRead===token&&alive(token)){diagnosticBaseline=null;publishDiagnosticInvalidation();report(error)}}
       finally{if(diagnosticRead===token)diagnosticRead=null}
     })();
   }
@@ -161,12 +169,12 @@ export function createVideoQoE(player,{
         if(stateRead===token&&current(token)&&!player.sourceLoading&&
           metrics.phase!=='loading'&&metrics.phase!=='seeking'&&metrics.phase!=='unknown')refreshDiagnostics(time);
       }catch(error){
-        if(active&&stateRead===token){
+        if(stateRead===token&&alive(token)){
           // A failed observation breaks temporal continuity, not the last
           // observed phase. In-flight telemetry cannot bridge this gap.
           if(previous)previous.time=null;
           diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;
-          metrics.diagnostics=null;startup=null;
+          startup=null;publishDiagnosticInvalidation();
           report(error);
         }
       }

@@ -5,22 +5,23 @@ import {createVideoQoE} from '../src/plugins/qoe.js';
 
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
-function fixture(options={},withDiagnostics=true){
+function fixture(options={},withDiagnostics=true,dynamicCapabilities=false){
   let time=0,state={currentTime:0,duration:100,paused:true,ended:false,buffering:false,loading:false,seeking:false,playbackRate:1};
   let diagnostic={width:640,height:360,renditionId:'a',bitrateBps:1e6,totalVideoFrames:0,droppedVideoFrames:0};
   let stateReader=null,diagReader=null,diagReads=0,blocked=false;
   const listeners=new Set(),errors=new Set(),reports=[],snapshots=[];
   const emit=()=>{for(const fn of [...listeners])fn()};
-  const player=createVideoPlayer({
+  const provider={
     getState:()=>stateReader?stateReader():state,
     subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
     subscribeErrors(fn){errors.add(fn);return()=>errors.delete(fn)},
     play(){state={...state,paused:false};emit()},pause(){state={...state,paused:true};emit()},
     loadSource(){state={...state,currentTime:0,paused:true,ended:false,loading:false,seeking:false};emit()},
     ...(withDiagnostics?{getPlaybackDiagnostics(){diagReads++;return diagReader?diagReader():diagnostic}}:{})
-  });
+  };
+  const player=createVideoPlayer(provider,{dynamicCapabilities});
   const qoe=createVideoQoE(player,{now:()=>time,diagnosticIntervalMs:0,blocked:()=>blocked,onSnapshot:value=>snapshots.push(value),onError:error=>reports.push(error),...options});
-  return {player,qoe,listeners,errors,reports,snapshots,emit,
+  return {player,provider,qoe,listeners,errors,reports,snapshots,emit,
     update(at,patch,diag){time=at;state={...state,...patch};if(diag)diagnostic={...diagnostic,...diag};emit()},
     stateReader(fn){stateReader=fn;emit()},diagReader(fn){diagReader=fn;emit()},diagReads:()=>diagReads,
     block(value){blocked=value;qoe.refresh()},error(fatal){for(const fn of [...errors])fn({provider:'test',code:'x',message:'error',fatal})}};
@@ -186,6 +187,30 @@ test('a long gap in the same buffering phase is not an observed second episode',
   assert.equal(f.qoe.getMetrics().observedRebufferingSeconds,.05);
   f.player.destroy();
 });
+
+for(const failure of ['capability','diagnostic','state','clock']){
+  test('QoE publishes diagnostic invalidation to the snapshot observer: '+failure,async()=>{
+    let time=0,clockFailed=false;
+    const f=fixture({now:()=>{if(clockFailed)throw Error('clock failed');return time}},true,true);
+    f.player.use(f.qoe.plugin);await flush();
+    try{
+      time=100;f.update(100,{paused:false,currentTime:1},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+      const last=f.snapshots.at(-1);
+      assert.equal(last.diagnostics.width,640);
+      assert.equal(last.observedTotalFrames,10);
+      if(failure==='capability'){delete f.provider.getPlaybackDiagnostics;f.emit()}
+      else if(failure==='diagnostic')f.diagReader(()=>{throw Error('diagnostic failed')});
+      else if(failure==='state')f.stateReader(()=>{throw Error('state failed')});
+      else{clockFailed=true;f.emit()}
+      await flush();
+      assert.equal(f.qoe.getMetrics().diagnostics,null);
+      assert.equal(f.snapshots.at(-1).diagnostics,null);
+      assert.equal(f.snapshots.at(-1).observedTotalFrames,10);
+      assert.equal(f.snapshots.at(-1).observedDroppedFrames,1);
+      assert.equal(last.diagnostics.width,640);
+    }finally{f.player.destroy()}
+  });
+}
 
 test('a stalled or failed diagnostic read cannot stall phase observation',async()=>{
   const f=fixture(),hold=deferred();f.player.use(f.qoe.plugin);await flush();
