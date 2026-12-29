@@ -33,7 +33,7 @@ function createNativeDisplayFeatures(video,target){
   return provider;
 }
 
-function createNativeTextTrackFeatures(video,readGeneration){
+function createNativeTextTrackFeatures(video,readGeneration,transitioning){
   if(!video.textTracks)return {};
   const ids=new WeakMap();
   let nextId=0;
@@ -45,9 +45,11 @@ function createNativeTextTrackFeatures(video,readGeneration){
   };
   return {
     getTextTracks(){
+      if(transitioning())return [];
       return getTracks().map(track=>({id:getId(track),label:track.label,language:track.language,kind:track.kind,active:track.mode==="showing"}));
     },
     setTextTrack(id){
+      if(transitioning())throw new RangeError("Native text tracks are unavailable");
       const admission=selection,generation=readGeneration();
       const tracks=getTracks();
       const selected=id===null?null:tracks.find(track=>getId(track)===id);
@@ -63,7 +65,7 @@ function createNativeTextTrackFeatures(video,readGeneration){
   };
 }
 
-function createNativeAudioTrackFeatures(video,readGeneration) {
+function createNativeAudioTrackFeatures(video,readGeneration,transitioning) {
   if (!video.audioTracks) return {};
   const ids = new WeakMap();
   let nextId = 0;
@@ -74,6 +76,7 @@ function createNativeAudioTrackFeatures(video,readGeneration) {
   };
   return {
     getAudioTracks() {
+      if(transitioning())return [];
       return Array.from(video.audioTracks).map(track => ({
         id: getId(track),
         label: track.label || track.language || 'Audio',
@@ -82,6 +85,7 @@ function createNativeAudioTrackFeatures(video,readGeneration) {
       }));
     },
     setAudioTrack(id) {
+      if(transitioning())throw new RangeError("Native audio tracks are unavailable");
       const admission=selection,generation=readGeneration();
       const tracks = Array.from(video.audioTracks);
       const selected = tracks.find(track => getId(track) === id);
@@ -114,8 +118,8 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
   }
   return {
     ...createNativeDisplayFeatures(video,fullscreenTarget),
-    ...createNativeTextTrackFeatures(video,readGeneration),
-    ...createNativeAudioTrackFeatures(video,readGeneration),
+    ...createNativeTextTrackFeatures(video,readGeneration,transitioning),
+    ...createNativeAudioTrackFeatures(video,readGeneration,transitioning),
     getPlaybackDiagnostics(){return transitioning()?{}:nativePlaybackDiagnostics(video)},
     getTimeline(){
       // HAVE_NOTHING has no media timeline. Avoid querying native ranges

@@ -121,6 +121,35 @@ for(const kind of ['Audio','Text']){
     }finally{f.player.destroy()}
   });
 
+  test('native '+kind+' choices and selection wait for managed replacement metadata',async()=>{
+    const f=fixture(kind);
+    Object.assign(f.video,{currentSrc:f.video.src,readyState:4,srcObject:null});
+    try{
+      const before=await f.player[f.get]();
+      await f.player.loadSource(loadSource);
+      assert.equal(f.player.sourceLoading,false);
+      assert.deepEqual(await f.player[f.get](),[]);
+      await assert.rejects(f.player[f.set](before[1].id),RangeError);
+      if(kind==='Text')await assert.rejects(f.player[f.set](null),RangeError);
+      assert.deepEqual(f.writes,[]);
+
+      f.video.currentSrc=f.video.src;f.video.readyState=0;
+      assert.deepEqual(await f.player[f.get](),[]);
+      await assert.rejects(f.player[f.set](before[1].id),RangeError);
+      assert.deepEqual(f.writes,[]);
+
+      // Authored/retained track identities remain stable when their media is ready.
+      f.video.readyState=1;
+      assert.deepEqual((await f.player[f.get]()).map(track=>track.id),before.map(track=>track.id));
+      f.video[f.field]=f.replacement;
+      const after=await f.player[f.get]();
+      assert.ok(after.every(choice=>before.every(old=>old.id!==choice.id)));
+      await f.player[f.set](after[1].id);
+      assert.equal((await f.player[f.get]())[1].active,true);
+      assert.deepEqual(f.writes,[]);
+    }finally{f.player.destroy()}
+  });
+
   test('native '+kind+' track object identity survives a managed load that retains the list',async()=>{
     const f=fixture(kind);
     try{
