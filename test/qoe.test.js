@@ -617,3 +617,157 @@ test('QoE retains a valid startup marker across a long monotonic loading interva
     assert.equal(f.qoe.getMetrics().startupSeconds,4.1);
   }finally{f.player.destroy()}
 });
+
+for(const outcome of ['resolve','reject']){
+  test('QoE discards retired same-source diagnostic '+outcome+' while state observation is pending',async()=>{
+    const f=fixture({},true,true),old=deferred(),state=deferred();
+    f.player.use(f.qoe.plugin);await flush();
+    try{
+      f.update(100,{paused:false,currentTime:1},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+      f.diagReader(()=>old.promise);await flush();
+      f.stateReader(()=>state.promise);await flush();
+      const method=f.provider.getPlaybackDiagnostics;
+      delete f.provider.getPlaybackDiagnostics;f.emit();await flush();
+      assert.equal(f.player.capabilities.diagnostics,false);
+      assert.equal(f.qoe.getMetrics().diagnostics,null);
+      assert.equal(f.snapshots.at(-1).diagnostics,null);
+      if(outcome==='resolve')old.resolve({width:9999,renditionId:'retired',totalVideoFrames:1000,droppedVideoFrames:100});
+      else old.reject(Error('retired diagnostics'));
+      await flush();
+      assert.equal(f.qoe.getMetrics().diagnostics,null);
+      assert.equal(f.snapshots.at(-1).diagnostics,null);
+      assert.equal(f.qoe.getMetrics().observedTotalFrames,10);
+      assert.equal(f.qoe.getMetrics().observedDroppedFrames,1);
+      assert.equal(f.qoe.getMetrics().renditionSwitches,0);
+      assert.deepEqual(f.reports,[]);
+      f.provider.getPlaybackDiagnostics=method;
+      f.diagReader(null);f.stateReader(null);
+      state.resolve({currentTime:2,duration:100,paused:false,ended:false});
+      await flush();
+      assert.equal(f.qoe.getMetrics().diagnostics.width,640);
+      f.update(200,{},{totalVideoFrames:20,droppedVideoFrames:2});await flush();
+      assert.equal(f.qoe.getMetrics().observedTotalFrames,20);
+      assert.equal(f.qoe.getMetrics().observedDroppedFrames,2);
+    }finally{f.player.destroy()}
+  });
+}
+
+
+test('QoE resumes same-source diagnostics within throttle before a retired read resolves',async()=>{
+  const f=fixture({diagnosticIntervalMs:500},true,true),old=deferred();
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    f.update(500,{paused:false,currentTime:1},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+    f.update(1000,{currentTime:2});await flush();
+    f.diagReader(()=>old.promise);
+    f.update(1500,{currentTime:3});await flush();
+    const method=f.provider.getPlaybackDiagnostics;
+    delete f.provider.getPlaybackDiagnostics;f.emit();await flush();
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    f.provider.getPlaybackDiagnostics=method;
+    f.diagReader(null);
+    f.update(1510,{currentTime:4},{renditionId:'b',totalVideoFrames:500,droppedVideoFrames:50});await flush();
+    // First restored reading is a baseline even though the previous SDK
+    // operation has not completed and the normal throttle has not elapsed.
+    const recovered=f.qoe.getMetrics();
+    assert.equal(recovered.diagnostics.totalVideoFrames,500);
+    assert.equal(recovered.observedTotalFrames,10);
+    assert.equal(recovered.renditionSwitches,0);
+    old.resolve({width:9999,renditionId:'retired',totalVideoFrames:9000,droppedVideoFrames:900});await flush();
+    assert.deepEqual(f.qoe.getMetrics(),recovered);
+    f.update(2010,{currentTime:5},{totalVideoFrames:520,droppedVideoFrames:52});await flush();
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,30);
+    assert.equal(f.qoe.getMetrics().observedDroppedFrames,3);
+  }finally{f.player.destroy()}
+});
+
+test('QoE current diagnostic read rechecks same-source support after the clock callback',async()=>{
+  let withdraw=false;
+  const f=fixture({now(){
+    if(withdraw){withdraw=false;delete f.provider.getPlaybackDiagnostics}
+    return 100;
+  }},true,true),old=deferred();
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    f.update(100,{},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+    f.diagReader(()=>old.promise);await flush();
+    withdraw=true;
+    old.resolve({width:9999,renditionId:'retired',totalVideoFrames:9000,droppedVideoFrames:900});await flush();
+    assert.equal(f.player.capabilities.diagnostics,false);
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    assert.equal(f.snapshots.at(-1).diagnostics,null);
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,10);
+    assert.equal(f.qoe.getMetrics().renditionSwitches,0);
+    assert.deepEqual(f.reports,[]);
+  }finally{f.player.destroy()}
+});
+
+test('QoE gains diagnostic capability on a current provider and reports its current errors',async()=>{
+  const f=fixture({},false,true),failure=Error('current diagnostics');
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    f.provider.getPlaybackDiagnostics=()=>({width:1280,totalVideoFrames:100,droppedVideoFrames:5});
+    f.emit();await flush();
+    assert.equal(f.qoe.getMetrics().diagnostics.width,1280);
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,null);
+    f.provider.getPlaybackDiagnostics=()=>{throw failure};f.emit();await flush();
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    assert.deepEqual(f.reports,[failure]);
+  }finally{f.player.destroy()}
+});
+
+test('QoE discards an error from a diagnostic capability withdrawn before notification',async()=>{
+  const f=fixture({},true,true),old=deferred();
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    f.update(100,{},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+    f.diagReader(()=>old.promise);await flush();
+    delete f.provider.getPlaybackDiagnostics;
+    old.reject(Error('retired before notification'));await flush();
+    assert.deepEqual(f.reports,[]);
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    assert.equal(f.snapshots.at(-1).diagnostics,null);
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,10);
+  }finally{f.player.destroy()}
+});
+
+test('QoE discards capability probe superseded by a nested withdrawal notification',async()=>{
+  const f=fixture({},true,true),old=deferred();
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    f.update(100,{},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+    f.diagReader(()=>old.promise);await flush();
+    const method=f.provider.getPlaybackDiagnostics;
+    Object.defineProperty(f.provider,'getPlaybackDiagnostics',{configurable:true,get(){
+      delete f.provider.getPlaybackDiagnostics;f.emit();return method;
+    }});
+    old.resolve({width:9999,renditionId:'retired',totalVideoFrames:9000,droppedVideoFrames:900});await flush();
+    assert.equal(Object.hasOwn(f.provider,'getPlaybackDiagnostics'),false);
+    assert.equal(f.player.capabilities.diagnostics,false);
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,10);
+    assert.equal(f.qoe.getMetrics().renditionSwitches,0);
+    assert.deepEqual(f.reports,[]);
+  }finally{f.player.destroy()}
+});
+
+test('QoE reports current diagnostic capability probe failure without losing state observations',async()=>{
+  const f=fixture({},true,true),old=deferred(),failure=Error('diagnostic capability failed');
+  f.player.use(f.qoe.plugin);await flush();
+  try{
+    f.update(100,{paused:false,currentTime:1},{totalVideoFrames:10,droppedVideoFrames:1});await flush();
+    f.diagReader(()=>old.promise);await flush();
+    const before=f.qoe.getMetrics(),method=f.provider.getPlaybackDiagnostics;
+    Object.defineProperty(f.provider,'getPlaybackDiagnostics',{configurable:true,get(){throw failure}});
+    old.resolve({width:9999,totalVideoFrames:9000,droppedVideoFrames:900});await flush();
+    assert.deepEqual(f.reports,[failure]);
+    assert.equal(f.qoe.getMetrics().diagnostics,null);
+    assert.equal(f.qoe.getMetrics().samples,before.samples);
+    assert.equal(f.qoe.getMetrics().lastPosition,before.lastPosition);
+    assert.equal(f.qoe.getMetrics().observedTotalFrames,before.observedTotalFrames);
+    Object.defineProperty(f.provider,'getPlaybackDiagnostics',{configurable:true,writable:true,value:method});
+    f.diagReader(null);await flush();
+    assert.equal(f.qoe.getMetrics().diagnostics.width,640);
+  }finally{f.player.destroy()}
+});

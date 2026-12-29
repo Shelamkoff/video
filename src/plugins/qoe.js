@@ -33,7 +33,7 @@ export function createVideoQoE(player,{
   if([now,blocked,onSnapshot,onError].some(fn=>typeof fn!=='function'))throw new TypeError('Expected QoE callbacks');
   let metrics=initial(player),active=false,disposed=false,gate=null,epoch=0,marking=false;
   let previous=null,progressed=false,startup=null,stateRead=null,stateDirty=false;
-  let diagnosticRead=null,lastDiagnosticRequest=null,diagnosticBaseline=null,errorChannel=null;
+  let diagnosticRead=null,lastDiagnosticRequest=null,diagnosticBaseline=null,errorChannel=null,diagnosticProbe=0;
   function clock(){
     const time=now();
     if(!Number.isFinite(time))throw new TypeError('QoE clock must return finite milliseconds');
@@ -134,23 +134,38 @@ export function createVideoQoE(player,{
     metrics.diagnostics=null;
     if(changed)publish();
   }
-  function refreshDiagnostics(time){
-    const ownership=ticket(),supported=player.capabilities.diagnostics;
-    if(!alive(ownership))return;
+  function syncDiagnosticSupport(){
+    const ownership=ticket(),read=diagnosticRead,probe=++diagnosticProbe;
+    const latest=()=>alive(ownership)&&diagnosticRead===read&&diagnosticProbe===probe;
+    let supported;
+    try{supported=player.capabilities.diagnostics}catch(error){
+      if(latest()){
+        diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;
+        publishDiagnosticInvalidation();report(error);
+      }
+      return false;
+    }
+    if(!latest())return false;
     if(!supported){
       diagnosticRead=null;lastDiagnosticRequest=null;diagnosticBaseline=null;
-      publishDiagnosticInvalidation();return;
+      publishDiagnosticInvalidation();
     }
+    return supported;
+  }
+  function refreshDiagnostics(time){
+    if(!syncDiagnosticSupport())return;
     if(diagnosticRead||lastDiagnosticRequest!==null&&time>=lastDiagnosticRequest&&time-lastDiagnosticRequest<diagnosticIntervalMs)return;
     const token=ticket();diagnosticRead=token;lastDiagnosticRequest=time;
     void (async()=>{
       try{
         const value=await player.getPlaybackDiagnostics();
         if(diagnosticRead!==token||!current(token)||player.sourceLoading)return;
+        if(!syncDiagnosticSupport())return;
         const observedAt=clock();
         if(diagnosticRead!==token||!current(token)||player.sourceLoading)return;
+        if(!syncDiagnosticSupport())return;
         observeDiagnostics(value,observedAt);publish();
-      }catch(error){if(diagnosticRead===token&&alive(token)){diagnosticBaseline=null;publishDiagnosticInvalidation();report(error)}}
+      }catch(error){if(diagnosticRead===token&&alive(token)&&syncDiagnosticSupport()){diagnosticBaseline=null;publishDiagnosticInvalidation();report(error)}}
       finally{if(diagnosticRead===token)diagnosticRead=null}
     })();
   }
@@ -160,6 +175,13 @@ export function createVideoQoE(player,{
     if(!active)return;
     try{if(!sync())return}catch(error){report(error);return}
     if(!active||gate)return;
+    // Capability withdrawal must retire diagnostic observations even when an
+    // unrelated provider state read is still pending.
+    if(diagnosticRead||lastDiagnosticRequest!==null){
+      const ownership=ticket();
+      syncDiagnosticSupport();
+      if(!alive(ownership))return;
+    }
     stateDirty=true;
     if(stateRead)return;
     const token=ticket();stateRead=token;stateDirty=false;
