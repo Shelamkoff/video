@@ -1,4 +1,4 @@
-import { normalizeVideoSource } from './source.js';
+import { normalizeVideoSource, sessionSource } from './source.js';
 import { normalizePlaybackDiagnostics } from './diagnostics.js';
 
 export class UnsupportedOperationError extends Error {
@@ -122,12 +122,12 @@ function ensureSyncCleanup(result, name){
   }
 }
 
-export function createVideoPlayer(provider, {onListenerError=error=>console.error(error),dynamicCapabilities=false} = {}) {
+export function createVideoPlayer(provider, {onListenerError=error=>console.error(error),dynamicCapabilities=false,[sessionSource]:openingSource=null} = {}) {
   if(typeof onListenerError!=="function")throw new TypeError("Listener error callback must be a function");
   if(typeof dynamicCapabilities!=="boolean")throw new TypeError("dynamicCapabilities must be boolean");
   let destroyed=false;
   let loadingSource=false;
-  let sourceRevision=0,contentRevision=0,acceptedSource=null;
+  let sourceRevision=0,contentRevision=0,acceptedSource=openingSource;
   const subscriptions=new Set();
   const stateListeners=new Set();
   const sourceCommands=new Map();

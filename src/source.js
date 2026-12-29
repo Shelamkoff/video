@@ -1,3 +1,6 @@
+// Internal construction option for a normalized source owned by an opening session.
+export const sessionSource = Symbol('sessionSource');
+
 export function normalizeVideoSource(source){
   if(source===null||typeof source!=="object")throw new TypeError("Video source must be an object");
   const {kind,src}=source;

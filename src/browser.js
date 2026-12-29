@@ -1,4 +1,4 @@
-import { normalizeVideoSource, requireMediaUrl } from './source.js';
+import { normalizeVideoSource, requireMediaUrl, sessionSource } from './source.js';
 import { createVideoPlayer } from './index.js';
 import { createNativeProvider } from './native.js';
 import { createHlsProvider } from './hls.js';
@@ -85,7 +85,9 @@ export async function openVideoSource(input, { video, fullscreenTarget, baseURL,
     if (!owned || typeof owned !== 'object' || (owned.dispose !== undefined && typeof owned.dispose !== 'function')) {
       throw new TypeError('Invalid source factory result');
     }
-    player = createVideoPlayer(owned.provider);
+    // The controller is private until opening succeeds. A normal first load
+    // replaces this descriptor; an adopted source keeps it at revision zero.
+    player = createVideoPlayer(owned.provider,{[sessionSource]:source});
     if(owned.initialSourceAccepted!==undefined&&typeof owned.initialSourceAccepted!=='boolean')throw new TypeError('Invalid initialSourceAccepted flag');
     throwIfAborted(signal);
     // Some SDK constructors have already accepted this exact initial source.

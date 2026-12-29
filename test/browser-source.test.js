@@ -160,6 +160,22 @@ test('factory may adopt its accepted initial source without invoking loadSource 
   assert.deepEqual(session.source,source);
   await session.destroy();
 });
+test('reload of a factory-adopted source retries transport without replacing logical content',async()=>{
+  const calls=[];
+  const input={kind:'custom',src:'  initial  '};
+  const session=await openVideoSource(input,{factories:{custom:()=>({
+    ...fixture(request=>calls.push(request)),initialSourceAccepted:true
+  })}});
+  try{
+    input.src='changed';
+    assert.deepEqual(calls,[]);
+    assert.equal(session.player.contentRevision,0);
+    await session.player.reloadSource();
+    assert.deepEqual(calls,[{kind:'custom',src:'initial'}]);
+    assert.equal(session.player.sourceRevision,1);
+    assert.equal(session.player.contentRevision,0);
+  }finally{await session.destroy()}
+});
 test('adoption is opt-in and malformed adoption flags trigger owned cleanup',async()=>{
   const calls=[];
   const source={kind:'custom',src:'initial'};
