@@ -17,7 +17,7 @@ function fixture(withTimeline=true){
   const player=createVideoPlayer(provider);
   return {player,seeks,update(patch){state={...state,...patch}},reader(fn){reader=fn},timeline(fn){timelineReader=fn},ranges(value){ranges=value}};
 }
-function deferred(){let resolve;const promise=new Promise(r=>{resolve=r});return {promise,resolve}}
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 async function flush(){for(let i=0;i<32;i++)await Promise.resolve()}
 
 test('segment index owns immutable sorted metadata and half-open lookup',()=>{
@@ -127,4 +127,103 @@ test('the validated segment id and labels are captured once before indexing',()=
   }]);
   assert.deepEqual(index.at(10),{...recap,label:'Skip recap'});
   assert.deepEqual([ids,kinds,labels],[1,1,1]);
+});
+
+function dynamicSegment({live=false,range=[[60,100]],hold='state'}={}){
+  const raw={currentTime:3,duration:100,live,paused:false,ended:false};
+  const started=deferred(),finished=deferred(),calls=[],seeks=[];
+  let reads=0;
+  const provider={
+    play(){},pause(){},subscribe:()=>()=>{},
+    getState(){
+      calls.push('state');
+      if(++reads===2&&hold==='state'){started.resolve();return finished.promise}
+      return raw;
+    },
+    seek(value){seeks.push(value)}
+  };
+  if(range)provider.getTimeline=()=>{
+    calls.push('timeline');
+    if(hold==='range'){started.resolve();return finished.promise}
+    return {buffered:[],seekable:range};
+  };
+  const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+  const skip=createSegmentSkip(player,createVideoSegments([intro]));
+  return {player,provider,skip,raw,started,finished,calls,seeks,
+    destroy(){skip.destroy();player.destroy()}};
+}
+
+for(const method of ['getCandidate','skip']){
+  test('raw segment '+method+' discards a withdrawn range only for confirmed VOD',async()=>{
+    for(const live of [false,null]){
+      const f=dynamicSegment({live,range:live===false?[[60,100]]:[[0,100]]});
+      try{
+        const pending=f.skip[method]('intro');
+        assert.equal(await Promise.race([f.started.promise.then(()=>true),pending.then(()=>false)]),true);
+        delete f.provider.getTimeline;
+        f.finished.resolve(f.raw);
+        const result=await pending;
+        assert.equal(method==='getCandidate'?result?.id??null:result,live===false?(method==='getCandidate'?'intro':true):(method==='getCandidate'?null:false));
+        assert.deepEqual(f.seeks,live===false&&method==='skip'?[10]:[]);
+        assert.deepEqual(f.calls,['state','timeline','state']);
+      }finally{f.destroy()}
+    }
+  });
+
+  test('raw segment '+method+' requalifies a newly available range before authorization',async()=>{
+    for(const allowed of [false,true]){
+      const f=dynamicSegment({range:null});
+      try{
+        const pending=f.skip[method]('intro');
+        assert.equal(await Promise.race([f.started.promise.then(()=>true),pending.then(()=>false)]),true);
+        f.provider.getTimeline=()=>{f.calls.push('timeline');return {buffered:[],seekable:allowed?[[0,100]]:[[60,100]]}};
+        f.finished.resolve(f.raw);
+        const result=await pending;
+        assert.equal(method==='getCandidate'?result?.id??null:result,allowed?(method==='getCandidate'?'intro':true):(method==='getCandidate'?null:false));
+        assert.deepEqual(f.seeks,allowed&&method==='skip'?[10]:[]);
+        assert.deepEqual(f.calls,['state','state','timeline','state']);
+      }finally{f.destroy()}
+    }
+  });
+}
+
+test('retired raw segment range errors do not own the result but current range errors propagate',async()=>{
+  for(const retire of [false,true]){
+    const f=dynamicSegment({hold:'range'}),failure=Error('range observation failed');
+    try{
+      f.provider.getTimeline=()=>{f.calls.push('timeline');f.started.resolve();return f.finished.promise};
+      const pending=f.skip.skip('intro');
+      assert.equal(await Promise.race([f.started.promise.then(()=>true),pending.then(()=>false)]),true);
+      if(retire)delete f.provider.getTimeline;
+      f.finished.reject(failure);
+      if(retire)assert.equal(await pending,true);
+      else await assert.rejects(pending,error=>error===failure);
+      assert.deepEqual(f.seeks,retire?[10]:[]);
+    }finally{f.destroy()}
+  }
+});
+
+test('a range capability admitted by the host gate cannot authorize an unchecked raw segment seek',async()=>{
+  for(const allowed of [false,true]){
+    const raw={currentTime:3,duration:100,live:false,paused:false};
+    const seeks=[],calls=[];
+    let inspected=false,admitted=false;
+    const provider={
+      getState(){calls.push('state');return raw},
+      subscribe:()=>()=>{},play(){},pause(){},seek:value=>seeks.push(value),
+      get getTimeline(){
+        inspected=true;
+        return admitted?()=>{calls.push('timeline');return {buffered:[],seekable:allowed?[[0,100]]:[[60,100]]}}:undefined;
+      }
+    };
+    const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+    const skip=createSegmentSkip(player,createVideoSegments([intro]),{blocked(){if(inspected)admitted=true;return false}});
+    inspected=false;
+    try{
+      assert.equal(await skip.skip('intro'),allowed);
+      assert.deepEqual(seeks,allowed?[10]:[]);
+      assert.equal(admitted,true);
+      assert.equal(calls.filter(call=>call==='timeline').length,1);
+    }finally{skip.destroy();player.destroy()}
+  }
 });

@@ -55,32 +55,19 @@ export function createSegmentSkip(player,index,{blocked=()=>false,coordinates}={
     if(!valid())return null;
     const segment=candidate(state);
     if(!segment||skipId!==undefined&&segment.id!==skipId)return null;
-    if(mapping!==undefined){
-      const target=await planContentSeek(player,mapping,segment.end,valid,fresh=>candidate(fresh)?.id===segment.id,true,skipId!==undefined);
-      return target===null||!valid()?null:{segment,target,valid,executed:skipId!==undefined};
-    }
-    if(player.capabilities.timeline){
-      const timeline=await player.getTimeline();
-      if(!current())return null;
-      // The exact end of a VOD is a permissible endpoint; other range ends
-      // are not assumed seekable. Re-read state after asynchronous SDK reads.
-      const fresh=await player.getState();
-      if(!current()||candidate(fresh)?.id!==segment.id)return null;
-      if(!timeline.seekable.some(([start,end])=>segment.end>=start&&(segment.end<end||segment.end===end&&segment.end===fresh.duration)))return null;
-    }
-    return current()?{segment,target:segment.end,valid}:null;
+    // Raw and mapped positions share one freshness decision. A routed
+    // provider can gain or lose its optional timeline during either read.
+    const target=await planContentSeek(player,mapping,segment.end,valid,fresh=>candidate(fresh)?.id===segment.id,true,skipId!==undefined);
+    return target===null||!valid()?null:segment;
   }
   return Object.freeze({
-    async getCandidate(){return busy?null:(await read())?.segment??null},
+    async getCandidate(){return busy?null:await read()},
     async skip(id){
       if(typeof id!=='string'||!id.trim())throw new TypeError('Expected a segment id');
       if(busy||!alive())return false;
       busy=true;
       try{
-        const result=await read(id);
-        if(!result||result.segment.id!==id||!result.valid())return false;
-        if(!result.executed)await player.seek(result.target);
-        return result.valid();
+        return (await read(id))!==null;
       }finally{busy=false}
     },
     destroy(){disposed=true}

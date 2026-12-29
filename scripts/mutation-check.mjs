@@ -915,17 +915,20 @@ const mutants=[
   [
     "segment fresh candidate after timeline read",
     "src/segments.js",
-    "||candidate(fresh)?.id!==segment.id",
-    "",
+    "fresh=>candidate(fresh)?.id===segment.id",
+    "()=>true",
     "test/segments.test.js"
   ],
   [
     "segment exact seek range validation",
-    "src/segments.js",
-    "segment.end>=start&&(segment.end<end||segment.end===end&&segment.end===fresh.duration)",
+    "src/content-time.js",
+    "target>=start&&(target<end||allowEnd&&target===end&&target===raw.duration)",
     "true",
     "test/segments.test.js"
   ],
+  ["raw segment requalifies newly admitted timeline","src/content-time.js","if(timeline!==null)break;","break;","test/segments.test.js"],
+  ["raw segment withdrawal requires confirmed VOD","src/content-time.js","if(observedTimeline&&state.live!==false)return null;","","test/segments.test.js"],
+  ["raw segment ignores retired timeline error","src/content-time.js","if(player.capabilities.timeline)throw error;","throw error;","test/segments.test.js"],
   ["ad provider rejection revokes context before error observers","src/ads.js","        // The rejected attempt no longer owns playback or skip authority.\n        // Revoke its context before invoking reentrant diagnostic observers.\n        op.attempt=null;\n        failed=true;report(error,op,provider);event('provider-error',op,provider);","        failed=true;report(error,op,provider);event('provider-error',op,provider);\n        op.attempt=null;","test/ad-attempt-ownership.test.js"],
   ["advertising stops source observations after reentrant teardown","src/ads.js","    syncRevision();\n    // Revision publication can synchronously remove the plugin or destroy playback.\n    if(!installed||disposed||player.destroyed)return;\n    dirty=true;","    syncRevision();\n    dirty=true;","test/ad-observation-ownership.test.js"],
   ["explicit advertising operation detaches stale observations","src/ads.js","if(mode!=='auto'){readToken=null;dirty=true}","if(mode!=='auto'){dirty=true}","test/ads.test.js"],
