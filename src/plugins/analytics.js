@@ -1,3 +1,5 @@
+import {createErrorChannel} from '../error-channel.js';
+
 function phaseOf(state) {
   if(state.ended===true)return 'ended';
   if(state.seeking===true)return 'seeking';
@@ -77,7 +79,20 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
       resetIfChanged();
       previous=null;
       onCleanup(()=>{active=false;readToken=null;dirty=false;previous=null});
+      function playbackError(error){
+        if(!active)return;
+        resetIfChanged();
+        if(error.fatal===true)metrics.fatalErrors++;
+        else if(error.fatal===false)metrics.recoverableErrors++;
+        else metrics.unknownErrors++;
+        publish();
+      }
+      const errorChannel=createErrorChannel(player,playbackError);
+      let monitorReady=false;
+      onCleanup(errorChannel.dispose);
       async function refresh(){
+        if(!active)return;
+        if(monitorReady)try{errorChannel.sync()}catch(error){report(error)}
         if(!active)return;
         if(observedRevision!==player.sourceRevision){
           observedRevision=player.sourceRevision;
@@ -113,14 +128,8 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
         }
       }
       onCleanup(player.subscribe(()=>{void refresh()}));
-      if(player.capabilities.errors)onCleanup(player.subscribeErrors(error=>{
-        if(!active)return;
-        resetIfChanged();
-        if(error.fatal===true)metrics.fatalErrors++;
-        else if(error.fatal===false)metrics.recoverableErrors++;
-        else metrics.unknownErrors++;
-        publish();
-      }));
+      errorChannel.sync();
+      monitorReady=true;
       void refresh();
     }
   });

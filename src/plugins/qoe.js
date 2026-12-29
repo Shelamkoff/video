@@ -1,3 +1,5 @@
+import {createErrorChannel} from '../error-channel.js';
+
 function initial(player){
   return {
     contentRevision:player.contentRevision,sourceRevision:player.sourceRevision,
@@ -31,7 +33,7 @@ export function createVideoQoE(player,{
   if([now,blocked,onSnapshot,onError].some(fn=>typeof fn!=='function'))throw new TypeError('Expected QoE callbacks');
   let metrics=initial(player),active=false,disposed=false,gate=null,epoch=0,marking=false;
   let previous=null,progressed=false,startup=null,stateRead=null,stateDirty=false;
-  let diagnosticRead=null,lastDiagnosticRequest=null,diagnosticBaseline=null;
+  let diagnosticRead=null,lastDiagnosticRequest=null,diagnosticBaseline=null,errorChannel=null;
   function clock(){
     const time=now();
     if(!Number.isFinite(time))throw new TypeError('QoE clock must return finite milliseconds');
@@ -154,6 +156,8 @@ export function createVideoQoE(player,{
   }
   function refresh(){
     if(!active)return;
+    try{errorChannel?.sync()}catch(error){report(error)}
+    if(!active)return;
     try{if(!sync())return}catch(error){report(error);return}
     if(!active||gate)return;
     stateDirty=true;
@@ -196,8 +200,11 @@ export function createVideoQoE(player,{
       if(active||disposed)throw new Error('QoE cannot be reinstalled');
       active=true;
       onCleanup(()=>{active=false;disposed=true;invalidate()});
+      const channel=createErrorChannel(player,playbackError);
+      onCleanup(channel.dispose);
       onCleanup(player.subscribe(refresh));
-      if(player.capabilities.errors)onCleanup(player.subscribeErrors(playbackError));
+      channel.sync();
+      errorChannel=channel;
       refresh();
     }
   });
