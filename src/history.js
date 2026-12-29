@@ -43,15 +43,17 @@ export function createVideoHistory(player,playlist,{
   }
   function report(error){try{Promise.resolve(onError(error)).catch(()=>{})}catch{/* Observer failures do not own playback. */}}
   function changed(itemId,record){try{Promise.resolve(onChange(record,itemId)).catch(report)}catch(error){report(error)}}
+  const available=()=>active&&!disposed&&!player.destroyed&&!player.sourceLoading;
   function capture(){
-    if(!active||disposed||player.destroyed||player.sourceLoading||blocked())return null;
+    // The host gate may synchronously remove the plugin or destroy the player.
+    if(!available()||blocked()||!available())return null;
     const selection=playlist.getState();
     if(selection.pendingIndex!==null||!selection.current||selection.currentSourceRevision!==player.sourceRevision)return null;
     const mapping=resolveContentCoordinates(player,coordinates);
     if(mapping===null)return null;
     if(coordinates!==undefined){
       const fresh=playlist.getState();
-      if(!active||disposed||player.destroyed||player.sourceLoading||fresh.revision!==selection.revision||
+      if(!available()||fresh.revision!==selection.revision||
         fresh.pendingIndex!==null||fresh.currentSourceRevision!==player.sourceRevision)return null;
     }
     return {itemId:selection.current.id,revision:selection.revision,sourceRevision:player.sourceRevision,mapping};

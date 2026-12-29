@@ -47,6 +47,7 @@ const mutants=[
   ["a pending clear hides the old position","src/position-storage.js","pending.get(key)?.clear?null:storage.getItem(key)","storage.getItem(key)","test/resume.test.js"],
   ["a clear during storage wins over the outer write","src/position-storage.js","current.clear=true;","","test/resume.test.js"],
   ["history suppresses cancelled write notifications","src/history.js","if(!saved)return null;","","test/history.test.js"],
+  ["history rechecks observation ownership after host gate","src/history.js","if(!available()||blocked()||!available())return null;","if(!available()||blocked())return null;","test/history-ownership.test.js"],
   ["history rechecks a completed record retrieved during a clear","src/history.js","if(ticket<=lastWrite)return null;","","test/history.test.js"],
   ["native chapter records rollback before registration","src/chapters.js","    removers.push(()=>target.removeEventListener(name,handler,capture));\n    target.addEventListener(name,handler,capture);","    target.addEventListener(name,handler,capture);\n    removers.push(()=>target.removeEventListener(name,handler,capture));","test/native-chapter-cleanup.test.js"],
   ["native chapter restores owned mode despite failed unsubscription","src/chapters.js","try{track.removeEventListener('cuechange',refresh)}catch(error){failures.push(error)}","track.removeEventListener('cuechange',refresh);","test/native-chapter-cleanup.test.js"],

@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createVideoHistory} from '../src/history.js';
+import {createVideoPlayer} from '../src/index.js';
+import {createVideoPlaylist} from '../src/playlist.js';
 
 const record={position:12,duration:40,completed:false,updatedAt:1};
 const storageKey='video.history.v1:'+JSON.stringify(['show','a']);
@@ -71,3 +73,97 @@ test('history still saves and restores current content and reports current autom
     assert.deepEqual(f.writes,[storageKey]);
   }finally{f.dispose()}
 });
+
+function publicGateFixture({mapped,phase,action}){
+  const values=new Map([[storageKey,JSON.stringify(record)]]),listeners=new Set();
+  const writes=[],seeks=[],changes=[],errors=[];
+  let activeState={...state},reads=0,storageReads=0,clockRead=false,armed=false,retired=false,off;
+  const storage={
+    getItem(key){storageReads++;return values.get(key)??null},
+    setItem(key,value){writes.push(key);values.set(key,value)},
+    removeItem(key){writes.push(key);values.delete(key)}
+  };
+  const player=createVideoPlayer({
+    getState(){reads++;return activeState},
+    getTimeline(){return {buffered:[],seekable:[[0,state.duration]]}},
+    subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    seek(time){seeks.push(time)},play(){},pause(){},loadSource(){}
+  });
+  const playlist=createVideoPlaylist(player,[{id:'a',source:{kind:'custom',src:'a'}}],{initialIndex:0});
+  const mapping={player,sourceRevision:player.sourceRevision,project:raw=>raw,resolveSeek:time=>time};
+  const history=createVideoHistory(player,playlist,{
+    key:'show',storage,coordinates:mapped?()=>mapping:undefined,
+    now(){clockRead=true;return 2},
+    blocked(){
+      if(armed&&!retired&&(phase==='admission'||phase==='persist'&&clockRead)){
+        retired=true;
+        if(action==='uninstall')off();
+        else if(action==='destroy')player.destroy();
+      }
+      return false;
+    },
+    onChange:(value,id)=>changes.push([value,id]),onError:error=>errors.push(error)
+  });
+  off=player.use(history.plugin);
+  return {history,player,values,writes,seeks,changes,errors,
+    async arm(){await settle();reads=0;storageReads=0;armed=true},
+    readCounts:()=>[reads,storageReads],
+    retired:()=>retired,
+    playObservation(){activeState={...state,paused:false};for(const fn of [...listeners])fn()},
+    dispose(){off();playlist.destroy();player.destroy()}
+  };
+}
+
+for(const mapped of [false,true]){
+  for(const action of ['uninstall','destroy']){
+    for(const operation of ['save','restore','autosave']){
+      test(`history ${operation} cannot admit a read after its host gate ${action}s it (mapped=${mapped})`,async()=>{
+        const f=publicGateFixture({mapped,phase:'admission',action});
+        try{
+          await f.arm();
+          if(operation==='autosave'){f.playObservation();await settle()}
+          else assert.equal(await f.history[operation](),null);
+          assert.equal(f.retired(),true);
+          assert.deepEqual(f.readCounts(),[0,0]);
+          assert.deepEqual(f.writes,[]);
+          assert.deepEqual(f.seeks,[]);
+          assert.deepEqual(f.changes,[]);
+          assert.deepEqual(f.errors,[]);
+          assert.deepEqual(JSON.parse(f.values.get(storageKey)),record);
+        }finally{f.dispose()}
+      });
+    }
+    for(const operation of ['save','autosave']){
+      test(`history ${operation} cannot persist after the final host gate ${action}s it (mapped=${mapped})`,async()=>{
+        const f=publicGateFixture({mapped,phase:'persist',action});
+        try{
+          await f.arm();
+          if(operation==='autosave'){f.playObservation();await settle()}
+          else assert.equal(await f.history.save(),null);
+          assert.equal(f.retired(),true);
+          assert.equal(f.readCounts()[0],1);
+          assert.equal(f.readCounts()[1],1);
+          assert.deepEqual(f.writes,[]);
+          assert.deepEqual(f.seeks,[]);
+          assert.deepEqual(f.changes,[]);
+          assert.deepEqual(f.errors,[]);
+          assert.deepEqual(JSON.parse(f.values.get(storageKey)),record);
+        }finally{f.dispose()}
+      });
+    }
+  }
+  test(`history still saves, restores and observes with a current host gate (mapped=${mapped})`,async()=>{
+    const f=publicGateFixture({mapped,phase:'none',action:'none'});
+    try{
+      await f.arm();
+      assert.equal((await f.history.save()).position,20);
+      assert.equal(await f.history.restore(),20);
+      f.playObservation();await settle();
+      assert.equal(f.retired(),false);
+      assert.deepEqual(f.writes,[storageKey]);
+      assert.deepEqual(f.seeks,[20]);
+      assert.equal(f.changes.length,1);
+      assert.deepEqual(f.errors,[]);
+    }finally{f.dispose()}
+  });
+}
