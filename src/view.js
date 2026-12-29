@@ -174,6 +174,8 @@ export function mountVideoView(root, player, options) {
   let hideTimer;
   let previewTimer;
   let requestedPreview = null;
+  let previewFraction = .5;
+  let previewMedia = null, previewResize = null, previewResizeFrame = null;
   let previewSource = null;
   let loadedPreviewSource = null;
   let previewVideo = null;
@@ -450,6 +452,67 @@ export function mountVideoView(root, player, options) {
   }
 
 
+  function positionPreview(box = seek.getBoundingClientRect()) {
+    const width = Math.min(preview.offsetWidth, box.width);
+    preview.style.left = clamp(previewFraction * box.width, width / 2, box.width - width / 2) + 'px';
+  }
+
+  function fitPreviewMedia() {
+    if (!previewMedia || requestedPreview === null || preview.hidden) return;
+    const {element, ratio} = previewMedia;
+    const rootBox = root.getBoundingClientRect(), previewBox = preview.getBoundingClientRect();
+    const seekScale = seek.offsetHeight ? seek.getBoundingClientRect().height / seek.offsetHeight || 1 : 1;
+    const style = window.getComputedStyle(element);
+    const mediaHeight = element.hidden ? 0 : element.getBoundingClientRect().height;
+    // The preview is bottom-anchored. Reserve the actual rendered time and
+    // chapter text (including wrapping) and the existing media spacing first.
+    const margin = element.hidden ? parseFloat(style.marginBottom) || 0 : 0;
+    const available = (previewBox.top - rootBox.top + mediaHeight) / seekScale - margin;
+    const width = Math.max(0, Math.floor(available * ratio * 64) / 64);
+    const maxWidth = `${width}px`;
+    if (element.style.maxWidth !== maxWidth) element.style.maxWidth = maxWidth;
+    const horizontalBorder = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+    const verticalBorder = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+    const hidden = width <= horizontalBorder || available <= verticalBorder;
+    if (element.hidden !== hidden) element.hidden = hidden;
+  }
+
+  function hidePreviewMedia(element = previewMedia?.element) {
+    if (element) element.hidden = true;
+    if (element && previewMedia?.element !== element) return;
+    previewMedia = null;
+    const observer = previewResize;
+    previewResize = null;
+    observer?.disconnect();
+    if (previewResizeFrame !== null) window.cancelAnimationFrame(previewResizeFrame);
+    previewResizeFrame = null;
+  }
+
+  function showPreviewMedia(element, ratio) {
+    if (previewMedia?.element !== element) hidePreviewMedia();
+    previewMedia = {element, ratio};
+    positionPreview();
+    fitPreviewMedia();
+    if (!previewResize && typeof window.ResizeObserver === 'function') {
+      const observer = new window.ResizeObserver(() => {
+        if (!active || previewResize !== observer || requestedPreview === null || previewResizeFrame !== null) return;
+        // Observe the preview too: viewport-dependent width can rewrap the
+        // caption without resizing its player. Fit outside observer delivery
+        // because changing the media height also changes the preview's size.
+        previewResizeFrame = window.requestAnimationFrame(() => {
+          if (previewResize !== observer) return;
+          previewResizeFrame = null;
+          positionPreview();
+          fitPreviewMedia();
+        });
+      });
+      previewResize = observer;
+      observer.observe(root);
+      observer.observe(seek);
+      observer.observe(preview);
+    }
+  }
+
   function ensurePreviewVideo() {
     if (previewVideo) return previewVideo;
     // Do not allocate an auxiliary native media element for a view that
@@ -464,7 +527,7 @@ export function mountVideoView(root, player, options) {
     listen(element, 'loadedmetadata', updatePreviewFrame);
     listen(element, 'loadeddata', updatePreviewFrame);
     listen(element, 'seeked', updatePreviewFrame);
-    listen(element, 'error', () => { element.hidden = true; });
+    listen(element, 'error', () => hidePreviewMedia(element));
     preview.insertBefore(element, previewTime);
     previewVideo = element;
     return element;
@@ -473,6 +536,7 @@ export function mountVideoView(root, player, options) {
   function hidePreview() {
     requestedPreview = null;
     preview.hidden = true;
+    hidePreviewMedia();
     if (previewVideo) previewVideo.hidden = true;
     previewImage.hidden = true;
     activeThumbnail = null;
@@ -485,23 +549,25 @@ export function mountVideoView(root, player, options) {
     const time = Math.min(requestedPreview, end);
     if (previewVideo.seeking) return;
     if (Math.abs(previewVideo.currentTime - time) > .08) {
-      previewVideo.hidden = true;
+      hidePreviewMedia(previewVideo);
       previewVideo.currentTime = time;
+    } else if (previewVideo.readyState >= 2) {
+      showPreviewMedia(previewVideo, 16 / 9);
     } else {
-      previewVideo.hidden = previewVideo.readyState < 2;
+      hidePreviewMedia(previewVideo);
     }
   }
 
   function renderThumbnail() {
     const item = activeThumbnail;
     if (!active || !item || requestedPreview === null || !previewImg.complete || !previewImg.naturalWidth) {
-      previewImage.hidden = true;
+      hidePreviewMedia(previewImage);
       return;
     }
     const width = previewImg.naturalWidth, height = previewImg.naturalHeight;
     const region = item.region ?? {x:0,y:0,width,height};
     if (region.x + region.width > width || region.y + region.height > height) {
-      previewImage.hidden = true;
+      hidePreviewMedia(previewImage);
       return;
     }
     previewImage.style.aspectRatio = region.width + ' / ' + region.height;
@@ -509,7 +575,7 @@ export function mountVideoView(root, player, options) {
     previewImg.style.height = height / region.height * 100 + '%';
     previewImg.style.left = -region.x / region.width * 100 + '%';
     previewImg.style.top = -region.y / region.height * 100 + '%';
-    previewImage.hidden = false;
+    showPreviewMedia(previewImage, region.width / region.height);
   }
 
   function showPreview(event) {
@@ -519,21 +585,21 @@ export function mountVideoView(root, player, options) {
     const fraction = clamp((event.clientX - box.left) / box.width, 0, 1);
     const time = bounds.start + fraction * (bounds.end - bounds.start);
     requestedPreview = time;
+    previewFraction = fraction;
     preview.hidden = false;
     previewTime.textContent = formatTime(time);
     const chapter = chapters.at(time);
     previewChapter.hidden = !chapter;
     previewChapter.textContent = chapter?.title ?? '';
     preview.style.setProperty('--vp-preview-x', (fraction * 100) + '%');
-    const width = Math.min(preview.offsetWidth, box.width);
-    preview.style.left = clamp(fraction * box.width, width / 2, box.width - width / 2) + 'px';
+    positionPreview(box);
     if (thumbnails) {
-      if (previewVideo) previewVideo.hidden = true;
+      if (previewVideo) hidePreviewMedia(previewVideo);
       const item = thumbnails.at(time);
-      if (!item) { activeThumbnail = null; previewImage.hidden = true; return; }
+      if (!item) { activeThumbnail = null; hidePreviewMedia(previewImage); return; }
       activeThumbnail = item;
       if (previewImg.getAttribute('src') !== item.url) {
-        previewImage.hidden = true;
+        hidePreviewMedia(previewImage);
         previewImg.src = item.url;
       } else renderThumbnail();
       return;
@@ -545,7 +611,7 @@ export function mountVideoView(root, player, options) {
       previewVideo.preload = 'auto';
       previewVideo.src = previewSource;
     }
-    previewVideo.hidden = true;
+    hidePreviewMedia(previewVideo);
     window.clearTimeout(previewTimer);
     previewTimer = window.setTimeout(updatePreviewFrame, 100);
   }
@@ -1024,7 +1090,7 @@ export function mountVideoView(root, player, options) {
     listen(timeline, 'pointermove', showPreview);
     listen(timeline, 'pointerleave', hidePreview);
     listen(previewImg, 'load', renderThumbnail);
-    listen(previewImg, 'error', () => { previewImage.hidden = true; });
+    listen(previewImg, 'error', () => hidePreviewMedia(previewImage));
     listen(video, 'error', () => {
       if(!errorSubscription||!player.capabilities.errors)
         report(new Error(video.error?.message || 'Video could not be loaded'),true);

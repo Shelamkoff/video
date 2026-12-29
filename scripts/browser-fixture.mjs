@@ -24,6 +24,8 @@ function progressive(file,pattern,frequency){
 }
 progressive('.test-media/fixture.mp4','testsrc2',440);
 progressive('.test-media/fixture-bunny.mp4','smptebars',660);
+// A short silent synthetic clip isolates preview layout from audio/playback.
+ffmpeg(['-f','lavfi','-i','color=c=green:size=160x90:rate=12','-t','4','-an','-c:v','libx264','-preset','ultrafast','-profile:v','baseline','-pix_fmt','yuv420p','-threads','1','-movflags','+faststart','.test-media/preview-fit.mp4']);
 ffmpeg(['-i','.test-media/fixture.mp4','-c','copy','-f','hls','-hls_time','2','-hls_playlist_type','vod','-hls_segment_type','fmp4','.test-media/hls/index.m3u8']);
 ffmpeg(['-i','.test-media/fixture.mp4','-c','copy','-f','dash','-seg_duration','2','-use_template','1','-use_timeline','1','-adaptation_sets','id=0,streams=v id=1,streams=a','.test-media/dash/index.mpd']);
 

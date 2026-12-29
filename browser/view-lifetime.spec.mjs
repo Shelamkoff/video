@@ -635,3 +635,166 @@ test('display toggles require an observed active or inactive state',async({page}
   const {expectedDisplayControls}=await import('./display-controls-scenario.mjs');
   expect(result).toEqual(expectedDisplayControls);
 });
+
+test('image and sprite previews fit the player without cropping or changing their timeline anchor',async({page})=>{
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.route('**/preview-fit.svg',route=>route.fulfill({contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg" width="370" height="160"><rect width="160" height="90" fill="red"/><rect x="160" width="90" height="80" fill="lime"/><rect x="160" y="80" width="90" height="80" fill="blue"/><rect x="250" width="120" height="120" fill="red"/></svg>`}));
+  await page.route('**/preview-fit-portrait.svg',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"><rect width="90" height="160" fill="lime"/></svg>'}));
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const {parseVideoThumbnails}=await import('/src/thumbnails.js');
+    document.body.style.cssText='margin:0;padding:24px';
+    document.querySelector('#media').remove();
+    const root=document.createElement('div'),video=document.createElement('video');
+    root.id='preview-fit';root.append(video);document.body.append(root);
+    const player=createVideoPlayer({getState:()=>({paused:true,ended:false,currentTime:0,duration:30,playbackRate:1}),subscribe:()=>()=>{},play(){},pause(){},seek(){},setPlaybackRate(){}});
+    const thumbnails=parseVideoThumbnails('WEBVTT\n\n00:00.000 --> 00:10.000\npreview-fit.svg#xywh=0,0,160,90\n\n00:10.000 --> 00:20.000\npreview-fit.svg#xywh=160,0,90,160\n\n00:20.000 --> 00:30.000\npreview-fit.svg#xywh=250,0,120,120',{baseURL:location.origin+'/index.vtt'});
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0,thumbnails});
+    window.previewFit={root,view,player,thumbnails,destroy(){view.destroy();player.destroy();root.remove()}};
+  });
+  const root=page.locator('#preview-fit'),seek=root.getByRole('slider',{name:'Seek'}),image=root.locator('[data-vp=preview-image]');
+  try{
+    await expect(seek).toBeEnabled();
+    for(const viewport of [375,1280]){
+      await page.setViewportSize({width:viewport,height:950});
+      for(const width of [320,400,640]){
+        await page.mouse.move(2,2);
+        await root.evaluate((el,w)=>el.style.width=`${w}px`,Math.min(width,viewport-48));
+        const box=await seek.boundingBox();
+        for(const [fraction,w,h] of [[.02,160,90],[.18,160,90],[.5,90,160],[.82,120,120],[.98,120,120]]){
+          const x=box.x+box.width*fraction;
+          await page.mouse.move(x,box.y+box.height/2);
+          await expect(image).toBeVisible();
+          const actual=await root.evaluate((el)=>{
+            const rect=selector=>el.querySelector(selector).getBoundingClientRect().toJSON();
+            return {root:el.getBoundingClientRect().toJSON(),preview:rect('[data-vp=preview]'),image:rect('[data-vp=preview-image]'),time:rect('[data-vp=preview-time]')};
+          });
+          const {root:r,preview:p,image:i,time:t}=actual;
+          // The natural aspect includes the existing decorative border, and no
+          // portion of the selected image or its timestamp may leave the player.
+          expect.soft(i.top,`${viewport}/${width}/${fraction}`).toBeGreaterThanOrEqual(r.top-.5);
+          expect.soft(i.bottom).toBeLessThanOrEqual(t.top+.5);
+          expect.soft(t.bottom).toBeLessThanOrEqual(r.bottom+.5);
+          expect.soft(Math.abs(i.width-i.height*w/h)).toBeLessThan(.5);
+          expect.soft(Math.abs((i.left+i.right-p.left-p.right)/2)).toBeLessThan(.5);
+          expect.soft(Math.abs((p.left+p.right)/2-Math.min(box.x+box.width-p.width/2,Math.max(box.x+p.width/2,x)))).toBeLessThan(1.1);
+          const availableHeight=p.bottom-r.top-(p.height-i.height);
+          expect.soft(i.width).toBeCloseTo(Math.min(p.width,availableHeight*w/h),0);
+          if(viewport===1280&&width===320&&fraction===.5){
+            const png=await image.screenshot();
+            const pixels=await page.evaluate(async data=>{
+              const img=new Image();img.src=`data:image/png;base64,${data}`;await img.decode();
+              const canvas=document.createElement('canvas');canvas.width=img.width;canvas.height=img.height;
+              const context=canvas.getContext('2d');context.drawImage(img,0,0);
+              return [.25,.75].map(y=>Array.from(context.getImageData(Math.floor(img.width/2),Math.floor(img.height*y),1,1).data));
+            },png.toString('base64'));
+            expect.soft(pixels[0][1]).toBeGreaterThan(pixels[0][2]+40);
+            expect.soft(pixels[1][2]).toBeGreaterThan(pixels[1][1]+40);
+          }
+        }
+      }
+    }
+    await expect(root.locator('[data-vp=preview-video]')).toHaveCount(0);
+    // Keep the seek track in place while the host changes the height above it.
+    await page.mouse.move(2,2);
+    await page.evaluate(()=>{
+      const {root,view,thumbnails}=window.previewFit;
+      view.setMetadata({thumbnails,chapters:[{start:0,title:'A chapter'}]});
+      root.style.cssText='position:absolute;left:24px;bottom:24px;width:320px;height:360px';
+    });
+    await seek.hover();
+    await expect(image).toBeVisible();
+    await expect(root.locator('[data-vp=preview-chapter]')).toHaveText('A chapter');
+    const dimension=()=>image.evaluate(el=>el.getBoundingClientRect().width);
+    const fullWidth=await dimension();
+    await root.evaluate(el=>el.style.height='180px');
+    await expect.poll(dimension).toBeLessThan(fullWidth-20);
+    expect(await image.evaluate(el=>el.getBoundingClientRect().top-el.closest('.vp-player').getBoundingClientRect().top)).toBeGreaterThanOrEqual(-.5);
+    const tinyHeight=await root.evaluate(el=>{
+      const r=el.getBoundingClientRect(),p=el.querySelector('[data-vp=preview]').getBoundingClientRect(),i=el.querySelector('[data-vp=preview-image]').getBoundingClientRect();
+      return r.height-(p.top-r.top+i.height)+1;
+    });
+    await root.evaluate((el,height)=>el.style.height=`${height}px`,tinyHeight);
+    await expect(image).toBeHidden();
+    await expect(root.locator('[data-vp=preview-time]')).toBeVisible();
+    await expect(root.locator('[data-vp=preview-chapter]')).toBeVisible();
+    await root.evaluate(el=>el.style.height='360px');
+    await expect(image).toBeVisible();
+    await expect.poll(dimension).toBeCloseTo(fullWidth,0);
+    // The host can keep the same width while the viewport changes the preview's
+    // CSS width and the number of lines occupied by its chapter title.
+    await page.mouse.move(2,2);
+    await page.evaluate(()=>{
+      const {root,view,thumbnails}=window.previewFit;
+      view.setMetadata({thumbnails,chapters:[{start:0,title:'A chapter with a longer title'}]});
+      root.style.height='180px';
+    });
+    await seek.hover();
+    await expect(image).toBeVisible();
+    const beforeViewport=await dimension();
+    await page.setViewportSize({width:375,height:950});
+    await expect.poll(dimension).toBeLessThan(beforeViewport-2);
+    await expect(image).toBeVisible();
+    expect(await image.evaluate(el=>el.getBoundingClientRect().top-el.closest('.vp-player').getBoundingClientRect().top)).toBeGreaterThanOrEqual(-.5);
+    await page.setViewportSize({width:1280,height:950});
+    await expect.poll(dimension).toBeCloseTo(beforeViewport,0);
+    // Leaving or replacing the current metadata must retire the fitted media.
+    await page.mouse.move(2,2);
+    await expect(root.locator('[data-vp=preview]')).toBeHidden();
+    await root.evaluate(el=>el.style.height='180px');
+    await expect(image).toBeHidden();
+    await seek.hover();
+    await expect(image).toBeVisible();
+    await page.evaluate(()=>window.previewFit.view.setMetadata({title:'No thumbnail'}));
+    await root.evaluate(el=>el.style.height='360px');
+    await expect(image).toBeHidden();
+    await page.mouse.move(2,2);
+    await page.evaluate(async()=>{
+      const {parseVideoThumbnails}=await import('/src/thumbnails.js');
+      const {root,view}=window.previewFit;
+      view.setMetadata({thumbnails:parseVideoThumbnails('WEBVTT\n\n00:00.000 --> 00:30.000\npreview-fit-portrait.svg',{baseURL:location.origin+'/index.vtt'})});
+      root.style.height='180px';
+    });
+    await seek.hover();
+    await expect(image).toBeVisible();
+    const standalone=await image.evaluate(el=>{
+      const i=el.getBoundingClientRect(),r=el.closest('.vp-player').getBoundingClientRect();return {width:i.width,height:i.height,top:i.top-r.top,crop:el.firstElementChild.style.left};
+    });
+    expect(standalone.top).toBeGreaterThanOrEqual(-.5);
+    expect(Math.abs(standalone.width-standalone.height*90/160)).toBeLessThan(.5);
+    expect(standalone.crop).toBe('0%');
+  }finally{await page.evaluate(()=>window.previewFit.destroy())}
+});
+
+test('decoded preview frames fit the narrow player without moving main playback',async({page})=>{
+  await page.setViewportSize({width:1280,height:950});
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    document.querySelector('#media').remove();
+    const root=document.createElement('div'),video=document.createElement('video');
+    root.id='preview-frame-fit';root.style.width='320px';root.append(video);document.body.append(root);
+    const player=createVideoPlayer({getState:()=>({paused:true,ended:false,currentTime:0,duration:4,playbackRate:1}),subscribe:()=>()=>{},play(){},pause(){},seek(){},setPlaybackRate(){}});
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0,previewSource:'/.test-media/preview-fit.mp4'});
+    window.previewFrameFit={root,view,player,destroy(){view.destroy();player.destroy();root.remove()}};
+  });
+  const root=page.locator('#preview-frame-fit'),seek=root.getByRole('slider',{name:'Seek'}),frame=root.locator('[data-vp=preview-video]');
+  try{
+    await expect(seek).toBeEnabled();
+    await seek.hover();
+    await expect(frame).toBeVisible({timeout:15000});
+    await expect.poll(()=>frame.evaluate(el=>el.currentTime)).toBeCloseTo(2,1);
+    const result=await frame.evaluate(el=>{
+      const root=el.closest('.vp-player'),r=root.getBoundingClientRect(),i=el.getBoundingClientRect(),p=el.parentElement.getBoundingClientRect();
+      return {delta:i.top-r.top,width:i.width,height:i.height,available:p.bottom-r.top-(p.height-i.height),mainTime:root.querySelector(':scope > video').currentTime,mainPaused:root.querySelector(':scope > video').paused};
+    });
+    expect(result.delta).toBeGreaterThanOrEqual(-.5);
+    expect(result.width).toBeCloseTo(result.available*16/9,0);
+    expect(result.width/result.height).toBeCloseTo(16/9,2);
+    expect(result.mainTime).toBe(0);expect(result.mainPaused).toBe(true);
+    await page.mouse.move(2,2);
+    await expect(frame).toBeHidden();
+  }finally{await page.evaluate(()=>window.previewFrameFit.destroy())}
+});
