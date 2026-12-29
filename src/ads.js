@@ -181,9 +181,12 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
       report(new TypeError('Invalid ad provider outcome'),op,provider);
       event('provider-error',op,provider);result='failed';break;
     }
-    if(!current(op))return 'cancelled';
-    if(result==='no-fill'&&failed)result='failed';
-    op.attempt=null;event('break-end',op,null,result);op.break=null;notify();
+    if(!current(op))result='cancelled';
+    else if(result==='no-fill'&&failed)result='failed';
+    // Every published break-start has a terminal observation after provider
+    // settlement, even if its source or controller no longer owns playback.
+    op.attempt=null;event('break-end',op,null,result);op.break=null;
+    if(result!=='cancelled')notify();
     return result;
   }
   async function operate(selected,mode,observed){

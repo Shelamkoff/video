@@ -175,6 +175,47 @@ test('advertising cannot start against a pending source command',async()=>{
   player.destroy();
 });
 
+for(const action of ['source','remove','destroy']){
+  test('a cancelled begun break publishes exactly one terminal event after settlement: '+action,async()=>{
+    const f=fixture(),hold=deferred(),events=[],plays=[];
+    const ads=createAdController(f.player,{schedule,providers:[
+      provider('direct',async context=>{plays.push('direct');context.markStarted();await hold.promise;return 'completed'}),
+      provider('fallback',()=>{plays.push('fallback');return 'no-fill'})
+    ],onEvent:event=>events.push(event)});
+    const off=f.player.use(ads.plugin);
+    const running=ads.runBreak('preroll');
+    try{
+      await flush();assert.deepEqual(events.map(event=>event.type),['break-start','provider-started']);
+      if(action==='source')await f.player.loadSource({kind:'custom',src:'next'});
+      else if(action==='remove')off();
+      else f.player.destroy();
+      assert.equal(events.some(event=>event.type==='break-end'),false);
+      hold.resolve();assert.equal(await running,'cancelled');
+      assert.deepEqual(events.map(event=>event.type),['break-start','provider-started','break-end']);
+      assert.deepEqual(events.at(-1),{type:'break-end',sourceRevision:0,break:schedule[0],providerId:null,result:'cancelled'});
+      assert.deepEqual(plays,['direct']);
+      assert.deepEqual(f.calls,action==='source'?['load:next']:[]);
+    }finally{hold.resolve();f.player.destroy()}
+  });
+}
+
+test('cancellation by the break-start observer also closes the begun break without starting a provider',async()=>{
+  const f=fixture(),events=[],plays=[];
+  let loading;
+  const ads=createAdController(f.player,{schedule,providers:[provider('direct',()=>{plays.push('direct');return 'no-fill'})],
+    onEvent:event=>{
+      events.push(event);
+      if(event.type==='break-start')loading=f.player.loadSource({kind:'custom',src:'next'});
+    }});
+  f.player.use(ads.plugin);
+  try{
+    assert.equal(await ads.runBreak('preroll'),'cancelled');await loading;
+    assert.deepEqual(events.map(event=>event.type),['break-start','break-end']);
+    assert.equal(events.at(-1).result,'cancelled');assert.equal(events.at(-1).sourceRevision,0);
+    assert.deepEqual(plays,[]);assert.deepEqual(f.calls,['load:next']);
+  }finally{f.player.destroy()}
+});
+
 test('a cancelled but unsettled provider keeps a visible reservation until cleanup',async()=>{
   const f=fixture(),wait=deferred();
   const ads=createAdController(f.player,{schedule,providers:[provider('direct',async context=>{context.markStarted();await wait.promise;return 'completed'})]});

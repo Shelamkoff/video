@@ -24,6 +24,7 @@ export interface AdFailureContext {
   readonly break: AdBreak | null;
   readonly providerId: string | null;
 }
+/** A begun break emits one terminal break-end after provider settlement, including cancelled breaks. */
 export interface AdEvent {
   readonly type: 'break-start' | 'provider-started' | 'provider-error' | 'break-end';
   readonly sourceRevision: number;
