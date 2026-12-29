@@ -1,4 +1,5 @@
 import {createVideoPlaylist} from './playlist.js';
+import {selectPlaylistRange} from './playlist-internal.js';
 import {normalizeVideoSource} from './source.js';
 
 function identifier(value,name){
@@ -39,7 +40,7 @@ export function createVideoCollection(player,input,{initialItemId=null,repeat=fa
       itemIndices.set(item.id,flat.length);
       flat.push({group,item});
     }
-    groups.set(group.id,{first:group.items.length?first:null});
+    groups.set(group.id,{first:group.items.length?first:null,last:flat.length-1});
   }
   function itemIndex(id){
     if(!itemIndices.has(id))throw new RangeError('Unknown collection item');
@@ -67,9 +68,7 @@ export function createVideoCollection(player,input,{initialItemId=null,repeat=fa
       const group=groups.get(id);
       if(!group)throw new RangeError('Unknown collection group');
       if(group.first===null)throw new RangeError('Collection group is empty');
-      const state=playlist.getState();
-      const index=flat[state.currentIndex]?.group.id===id?state.currentIndex:group.first;
-      return select(index,options);
+      return snapshot(await playlist[selectPlaylistRange](group.first,group.last,options));
     },
     async next(options){return snapshot(await playlist.next(options))},
     async previous(options){return snapshot(await playlist.previous(options))},

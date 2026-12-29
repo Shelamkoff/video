@@ -57,6 +57,52 @@ test('collection projects pending selection, serialized navigation and failed lo
   off();list.destroy();f.player.destroy();
 });
 
+for(const kind of ['collection','series']){
+  for(const requested of ['two','one']){
+    test(kind+' resolves queued group selection against the committed item: '+requested,async()=>{
+      let release;
+      const wait=new Promise(resolve=>{release=resolve});
+      const f=fixture(source=>source.src==='d'?wait:undefined);
+      const data={id:'catalog',groups:[{id:'one',items:[item('a'),item('b')]},{id:'two',items:[item('c'),item('d')]}]};
+      const list=kind==='collection'
+        ?createVideoCollection(f.player,data,{initialItemId:'b'})
+        :createVideoSeries(f.player,{id:data.id,seasons:data.groups.map((group,index)=>({
+          id:group.id,number:index+1,episodes:group.items.map((entry,index)=>({...entry,number:index+1}))
+        }))},{initialItemId:'b'});
+      const selectItem=kind==='collection'?list.selectItem:list.selectEpisode;
+      const selectGroup=kind==='collection'?list.selectGroup:list.selectSeason;
+      try{
+        const pending=selectItem('d');
+        const queued=selectGroup(requested);
+        assert.equal(list.getState().pendingItem.id,'d');
+        assert.deepEqual(f.calls,['d']);
+        release();
+        assert.equal((await pending).currentItem.id,'d');
+        const result=await queued;
+        assert.equal(result.currentItem.id,requested==='two'?'d':'a');
+        assert.deepEqual(f.calls,requested==='two'?['d']:['d','a']);
+      }finally{list.destroy();f.player.destroy()}
+    });
+  }
+}
+
+test('queued group selection preserves revision guards and pre-admission cancellation',async()=>{
+  let release;
+  const wait=new Promise(resolve=>{release=resolve});
+  const f=fixture(source=>source.src==='b'?wait:undefined);
+  const list=createVideoCollection(f.player,input(),{initialItemId:'a'});
+  const controller=new AbortController();
+  try{
+    const pending=list.selectItem('b');
+    const obsolete=list.selectGroup('two',{expectedRevision:0});
+    const cancelled=list.selectGroup('two',{signal:controller.signal});
+    controller.abort();release();await pending;
+    assert.equal((await obsolete).currentItem.id,'b');
+    assert.equal((await cancelled).currentItem.id,'b');
+    assert.deepEqual(f.calls,['b']);
+  }finally{list.destroy();f.player.destroy()}
+});
+
 test('collection rejects ambiguous identities and invalid selection without loading',async()=>{
   const f=fixture();
   const data=input();

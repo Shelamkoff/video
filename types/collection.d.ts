@@ -49,7 +49,7 @@ export interface VideoCollection extends VideoPlaylist {
   subscribe(listener: (state: VideoCollectionState)=>void): ()=>void;
   select(index: number, options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;
   selectItem(id: string, options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;
-  /** Select the first item, or retain the current item in the requested group. */
+  /** When the queued request executes, select the first item or retain the current item in the requested group. */
   selectGroup(id: string, options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;
   reload(options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;
   next(options?: PlaylistNavigationOptions): Promise<VideoCollectionState>;

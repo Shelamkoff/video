@@ -252,7 +252,7 @@ The demo uses the playlist and the optional auto-advance plugin. The playlist bo
 
 ## Media collections and series
 
-Use `createVideoCollection(player, {id, groups})` from `@shelamkoff/video/collection` for ordered groups of playable items. A collection owns an internal playlist and exposes the same serialized navigation API, plus `selectGroup(id)` and `selectItem(id)`. Empty groups are visible in metadata but skipped during sequential navigation. The currently selected item is retained when selecting its group again.
+Use `createVideoCollection(player, {id, groups})` from `@shelamkoff/video/collection` for ordered groups of playable items. A collection owns an internal playlist and exposes the same serialized navigation API, plus `selectGroup(id)` and `selectItem(id)`. Empty groups are visible in metadata but skipped during sequential navigation. When a queued group (or season) selection is processed, it retains the then-current committed item if it belongs to that group; otherwise it selects the first item.
 
 ```js
 import { createVideoSeries } from '@shelamkoff/video/series';
