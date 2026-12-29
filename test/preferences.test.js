@@ -209,6 +209,27 @@ test('a concurrent edit during storage read invalidates the sampled preference r
   f.player.destroy();
 });
 
+for(const [edit,expectedVolume,expectedMuted] of [['volume',.8,false],['muted',.6,true],['clear',null,null]]){
+  test('capture preserves a newer '+edit+' edit during its final storage read',async()=>{
+    const f=fixture(),get=f.data.getItem;
+    f.preferences.update({volume:.2,muted:false});
+    f.data.getItem=key=>{
+      const sampled=get(key);
+      f.data.getItem=get;
+      if(edit==='clear')f.preferences.clear();
+      else f.preferences.update(edit==='volume'?{volume:.8}:{muted:true});
+      return sampled;
+    };
+    try{
+      const saved=await f.preferences.capture(f.player,{fields:['volume']});
+      assert.deepEqual(saved,f.preferences.get());
+      assert.equal(saved.volume,expectedVolume);
+      assert.equal(saved.muted,expectedMuted);
+      if(edit==='clear')assert.equal(f.data.values.size,0);
+    }finally{f.player.destroy()}
+  });
+}
+
 test('preference capture rechecks source identity and cancellation after the final host gate',async()=>{
   for(const action of ['source','abort','destroy']){
     const f=fixture(),controller=new AbortController();

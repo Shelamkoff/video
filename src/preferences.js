@@ -76,7 +76,7 @@ export function createVideoPreferences({key,storage}={}){
   if(typeof key!=='string'||!key.trim())throw new TypeError('Preference key must be nonempty');
   for(const name of ['getItem','setItem','removeItem'])if(typeof storage?.[name]!=='function')throw new TypeError('Preference storage must implement '+name+'()');
   const storageKey='video.preferences.v1:'+JSON.stringify(key);
-  let generation=0,applying=false;
+  let generation=0,applying=false,lastWrite;
   const tickets=new Map();
   function get(){
     const raw=storage.getItem(storageKey);
@@ -89,12 +89,20 @@ export function createVideoPreferences({key,storage}={}){
     for(const field of names)tickets.set(field,ticket);
     return ticket;
   }
-  function persist(patch){
-    const before=get(),after=Object.freeze({...before,...patch});
+  function persist(patch,ticket,current){
+    // A synchronous host read may return a snapshot taken before a nested
+    // edit. Use that edit's committed record, not another host read/retry.
+    const previousWrite=lastWrite,sampled=get();
+    if(current&&!current())return null;
+    const before=lastWrite===previousWrite?sampled:lastWrite;
+    const accepted=Object.fromEntries(Object.entries(patch).filter(([field])=>tickets.get(field)===ticket));
+    if(current&&Object.keys(accepted).length)generation++;
+    const after=Object.freeze({...before,...accepted});
     if(JSON.stringify(before)!==JSON.stringify(after)){
       const encoded=JSON.stringify(after);
       if(encoded.length>16384)throw new RangeError('Preference record exceeds size limit');
       storage.setItem(storageKey,encoded);
+      lastWrite=after;
     }
     return after;
   }
@@ -126,9 +134,7 @@ export function createVideoPreferences({key,storage}={}){
       }
     }
     if(!current())return null;
-    const accepted=Object.fromEntries(Object.entries(patch).filter(([field])=>tickets.get(field)===ticket));
-    if(Object.keys(accepted).length)generation++;
-    return persist(accepted);
+    return persist(patch,ticket,current);
   }
   async function apply(player,{fields:requested,signal,blocked=()=>false}={}){
     const names=selectedFields(requested),bound=playerBoundary(player,blocked,signal);
@@ -188,8 +194,8 @@ export function createVideoPreferences({key,storage}={}){
   return Object.freeze({
     get,capture,apply,
     update(input){
-      const patch=patchOf(input);invalidate(Object.keys(patch));return persist(patch);
+      const patch=patchOf(input);return persist(patch,invalidate(Object.keys(patch)));
     },
-    clear(){invalidate(fields);storage.removeItem(storageKey)}
+    clear(){invalidate(fields);storage.removeItem(storageKey);lastWrite=empty()}
   });
 }
