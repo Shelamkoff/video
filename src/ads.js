@@ -245,9 +245,22 @@ export function createAdController(player,{providers,schedule=[],onError=error=>
             // Post-rolls can take arbitrarily long. The original observation
             // is not evidence that the same content is still at its end.
             if(due.length){
-              const fresh=await player.getState();
-              if(!valid()||operation||completion||fresh.ended!==true||fresh.loading===true||
-                fresh.live===true||fresh.seeking===true)return;
+              let fresh;
+              do{
+                // Notifications from the settled operation predate this
+                // sample. Only a newer notification supersedes this read.
+                dirty=false;
+                fresh=await player.getState();
+                if(!valid()||operation||completion)return;
+              }while(dirty);
+              if(fresh.ended!==true||fresh.loading===true||
+                fresh.live===true||fresh.seeking===true){
+                // Resume ordinary automatic observation if content resumed
+                // while the post-roll was settling (arming and mid-rolls).
+                if(fresh.ended===false&&fresh.paused===false&&fresh.seeking!==true&&
+                  fresh.loading!==true&&fresh.live!==true)dirty=true;
+                return;
+              }
             }
             const controller=new AbortController();completion=controller;
             try{await onContentEnded(Object.freeze({sourceRevision:token.revision,signal:controller.signal}))}
