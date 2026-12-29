@@ -1,3 +1,4 @@
+import {createErrorChannel} from './error-channel.js';
 import {resolveContentCoordinates,projectContentState,planContentSeek} from './content-time.js';
 import {normalizeVideoSource} from './source.js';
 import {VideoSessionCleanupError} from './session.js';
@@ -127,10 +128,24 @@ export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}
       if(player.destroyed||player.sourceRevision!==revision){finish(new Error('Video source changed while waiting for metadata'));return false}
       return !settled&&!pending;
     }
+    const errorChannel=createErrorChannel(player,error=>{
+      if(error.fatal===true&&checkCurrent())finish(new Error(error.message,{cause:error}));
+    });
+    function syncErrorChannel(){
+      // A late subscription may report a fatal error before its unsubscriber
+      // is returned. Defer terminal settlement just as during initial setup.
+      registering=true;
+      try{errorChannel.sync()}
+      catch(error){pending??={error:error??new Error('Video readiness subscription failed')}}
+      finally{registering=false}
+      if(pending)finish(pending.error,pending.state);
+    }
     function refresh(){
       if(!checkCurrent())return;
       dirty=true;
-      if(registering||sampling||readToken&&coordinates===undefined)return;
+      if(registering)return;
+      syncErrorChannel();
+      if(!checkCurrent()||sampling||readToken&&coordinates===undefined)return;
       let mapping;
       sampling=true;
       try{mapping=resolveContentCoordinates(player,coordinates)}
@@ -193,9 +208,8 @@ export function waitForVideoReady(player,{timeoutMs,signal,position,coordinates}
         signal.addEventListener('abort',abort,{once:true});
       }
       removers.push(player.subscribe(refresh));
-      if(player.capabilities?.errors)removers.push(player.subscribeErrors(error=>{
-        if(error.fatal===true)finish(new Error(error.message,{cause:error}));
-      }));
+      removers.push(errorChannel.dispose);
+      errorChannel.sync();
     }catch(error){pending??={error:error??new Error('Video readiness subscription failed')}}
     registering=false;
     if(pending)finish(pending.error,pending.state);

@@ -10,7 +10,7 @@ export function createErrorChannel(player,listener){
 
   function sync(){
     if(!active)return;
-    const sampled=++probe,supported=player.capabilities.errors;
+    const sampled=++probe,supported=player.capabilities?.errors===true;
     if(!active||sampled!==probe||observed===supported)return;
     observed=supported;
     const change=++version;
@@ -23,7 +23,7 @@ export function createErrorChannel(player,listener){
       const remove=player.subscribeErrors(error=>{
         if(!active||owned!==owner)return;
         const revision=player.sourceRevision;
-        const supported=player.capabilities.errors;
+        const supported=player.capabilities?.errors===true;
         if(active&&owned===owner&&supported&&revision===player.sourceRevision)listener(error);
       });
       // Callback registration can synchronously revoke support or release us.
