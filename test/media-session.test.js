@@ -468,6 +468,38 @@ test('system play cannot invoke host playback after a gate invalidates its actio
   }
 });
 
+test('content actions reserved before a gate closes and reopens cannot reach host commands',async()=>{
+  for(const name of ['play','pause','nexttrack','previoustrack','stop']){
+    const f=fixture(),p=platform(),calls=[];
+    let armed=false,checks=0,blocked=false,crossed=false;
+    const controller=bridge(f,p,{
+      blocked(){
+        if(armed&&++checks===2){
+          // The policy changes after admission but before the host command.
+          // Reentrant refresh observes both transitions on the same source.
+          armed=false;crossed=true;blocked=true;controller.refresh();
+          blocked=false;controller.refresh();
+        }
+        return blocked;
+      },
+      onPlay:()=>calls.push('play'),onPause:()=>calls.push('pause'),
+      onNext:()=>calls.push('nexttrack'),onPrevious:()=>calls.push('previoustrack'),
+      onStop:()=>calls.push('stop')
+    });
+    f.player.use(controller.plugin);await flush();
+    try{
+      const revision=f.player.sourceRevision;
+      armed=true;p.action(name);await flush();
+      assert.equal(crossed,true,'the gate must close and reopen during admission');
+      assert.equal(f.player.sourceRevision,revision);
+      assert.deepEqual(calls,[],'the obsolete content action cannot cross the new gate epoch');
+
+      p.action(name);await flush();
+      assert.deepEqual(calls,[name],'a newly admitted command remains available');
+    }finally{f.player.destroy()}
+  }
+});
+
 test('system seek rechecks ownership after the final host gate',async()=>{
   const f=fixture(),p=platform();let armed=false,off,removed=false;
   const controller=bridge(f,p,{blocked(){
