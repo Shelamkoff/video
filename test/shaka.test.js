@@ -198,9 +198,9 @@ for(const action of ['audio-change','removed','fresh']){
     engine.configure=(path,value)=>{
       const result=configure(path,value);
       version++;
-      if(action==='audio-change'){
+      if(!value&&action==='audio-change'){
         for(const track of variants)track.active=track.id===3;
-      }else if(action==='removed')variants.splice(1,1);
+      }else if(!value&&action==='removed')variants.splice(1,1);
       return result;
     };
     const select=engine.selectVariantTrack.bind(engine);
@@ -214,15 +214,69 @@ for(const action of ['audio-change','removed','fresh']){
         assert.equal(selected[0].version,1);
         assert.equal(selected[0].id,2);
         assert.equal(variants.find(track=>track.active).audioId,4);
+        assert.equal((await player.getQualities())[0].active,false);
       }else{
         await assert.rejects(player.setQuality(id),RangeError);
         assert.deepEqual(selected,[]);
+        assert.equal((await player.getQualities())[0].active,true);
         assert.equal(variants.find(track=>track.active).id,action==='audio-change'?3:1);
       }
     }finally{player.destroy()}
   });
 }
 
+
+for(const automatic of [true,false]){
+  test('Shaka rejected manual selection preserves the previous ABR mode: '+automatic,async()=>{
+    const {video,engine}=fixture();
+    engine.configure('abr.enabled',automatic);
+    const failure=new Error('Variant selection failed');
+    engine.selectVariantTrack=()=>{throw failure};
+    const player=createVideoPlayer(createShakaProvider(video,engine));
+    try{
+      const id=(await player.getQualities())[2].id;
+      await assert.rejects(player.setQuality(id),error=>error===failure);
+      assert.equal((await player.getQualities())[0].active,automatic);
+    }finally{player.destroy()}
+  });
+}
+
+test('Shaka reports both the rejected variant and rejected ABR restoration',async()=>{
+  const {video,engine}=fixture();
+  const configure=engine.configure.bind(engine);
+  const failure=new Error('Variant unavailable');
+  engine.configure=(path,value)=>value?false:configure(path,value);
+  engine.selectVariantTrack=()=>{throw failure};
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  try{
+    const id=(await player.getQualities())[2].id;
+    await assert.rejects(player.setQuality(id),error=>{
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors[0],failure);
+      assert.match(error.errors[1].message,/restoring automatic quality/);
+      return true;
+    });
+  }finally{player.destroy()}
+});
+
+test('Shaka failure does not restore ABR over a newer acknowledged manual selection',async()=>{
+  const {video,engine,variants}=fixture();
+  variants[2].audioId=4;
+  const select=engine.selectVariantTrack.bind(engine),failure=new Error('Retired manual selection');
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  try{
+    const choices=await player.getQualities();
+    let newer;
+    engine.selectVariantTrack=track=>{
+      if(track.id===2){newer=player.setQuality(choices[3].id);throw failure}
+      select(track);
+    };
+    await assert.rejects(player.setQuality(choices[2].id),error=>error===failure);
+    await newer;
+    assert.equal((await player.getQualities())[0].active,false);
+    assert.equal(variants.find(track=>track.active).id,3);
+  }finally{player.destroy()}
+});
 
 for(const action of ['disable','replace']){
   test('Shaka preserves latest text visibility after nested selection: '+action,async()=>{

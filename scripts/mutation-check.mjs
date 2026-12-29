@@ -460,7 +460,7 @@ const mutants=[
   ["Shaka explicit text disable invalidates pending visibility","src/shaka.js","      if (id === null) {\n        textCommand++;","      if (id === null) {","test/shaka.test.js"],
   ["Shaka automatic quality supersedes an earlier manual command","src/shaka.js","      if (id === 'auto') {\n        qualityCommand++;","      if (id === 'auto') {","test/shaka.test.js"],
   ["Shaka latest manual quality wins after nested configuration","src/shaka.js","      const command = ++qualityCommand;","      const command = qualityCommand;","test/shaka.test.js"],
-  ["Shaka rechecks quality ownership after reading current variants","src/shaka.js","      if (command !== qualityCommand) return;\n      if (!current) throw new RangeError('Unknown Shaka quality');","      if (!current) throw new RangeError('Unknown Shaka quality');","test/shaka.test.js"],
+  ["Shaka rechecks quality ownership after reading current variants","src/shaka.js","        if (command !== qualityCommand) return;\n        if (!current) throw new RangeError('Unknown Shaka quality');","      if (!current) throw new RangeError('Unknown Shaka quality');","test/shaka.test.js"],
   ["Shaka revalidates manual variant after ABR configuration","src/shaka.js","const current = variants().find(candidate => idFor('quality', candidate.id) === id);","const current = track;","test/shaka.test.js"],
   [
     "Shaka authoritative live seek range",

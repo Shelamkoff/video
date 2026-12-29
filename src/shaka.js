@@ -131,15 +131,32 @@ export function createShakaProvider(video, engine, options) {
       // or source replacement before this lookup has returned.
       if (admission !== qualityCommand) return;
       if (!track) throw new RangeError('Unknown Shaka quality');
+      const wasAutomatic = engine.getConfiguration().abr.enabled;
+      if (qualityCommand !== admission) return;
       const command = ++qualityCommand;
-      if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');
-      if (command !== qualityCommand) return;
-      // ABR configuration can synchronously publish a new track selection.
-      // Never pass a stale descriptor or switch away from the current audio.
-      const current = variants().find(candidate => idFor('quality', candidate.id) === id);
-      if (command !== qualityCommand) return;
-      if (!current) throw new RangeError('Unknown Shaka quality');
-      engine.selectVariantTrack(current);
+      try {
+        if (!engine.configure('abr.enabled', false)) throw new Error('Shaka rejected manual quality configuration');
+        if (command !== qualityCommand) return;
+        // ABR configuration can synchronously publish a new track selection.
+        // Never pass a stale descriptor or switch away from the current audio.
+        const current = variants().find(candidate => idFor('quality', candidate.id) === id);
+        if (command !== qualityCommand) return;
+        if (!current) throw new RangeError('Unknown Shaka quality');
+        engine.selectVariantTrack(current);
+      } catch (error) {
+        // Only the still-owning failed selection may undo a change in ABR mode.
+        if (wasAutomatic && command === qualityCommand) {
+          try {
+            const automatic = engine.getConfiguration().abr.enabled;
+            if (command === qualityCommand && !automatic && !engine.configure('abr.enabled', true)) {
+              throw new Error('Shaka rejected restoring automatic quality configuration');
+            }
+          } catch (rollback) {
+            throw new AggregateError([error, rollback], 'Shaka manual quality selection and ABR restoration failed');
+          }
+        }
+        throw error;
+      }
     },
     getTextTracks() {
       return textTracks().map(track => ({
