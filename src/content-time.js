@@ -49,19 +49,20 @@ export async function planContentSeek(player,coordinates,seconds,valid,accept,al
   // Projection can synchronously revoke ownership before seek authorization.
   if(coordinates!==undefined&&!valid())return null;
   const target=coordinates===undefined?seconds:coordinates?.resolveSeek(seconds,raw)??null;
-  if(!valid()||target===null)return null;
+  const sameSource=()=>player.sourceRevision===revision&&!player.destroyed&&!player.sourceLoading;
+  if(target===null||!sameSource())return null;
   if(!Number.isFinite(target)||target<0||!Number.isFinite(raw.duration)||target>raw.duration||(!allowEnd&&target===raw.duration))return null;
   // Projection, acceptance and authorization can themselves invoke host
-  // code. A newly admitted but unread timeline must not authorize dispatch.
+  // code. Confirm the plan once, checking both capability and source
+  // identity across that final synchronous ownership decision.
   const hasTimeline=player.capabilities.timeline;
-  if(!valid()||hasTimeline!==player.capabilities.timeline)return null;
+  if(!valid()||hasTimeline!==player.capabilities.timeline||!sameSource())return null;
   if(hasTimeline&&!timeline)return null;
   if(!hasTimeline){
     if(observedTimeline&&state.live!==false)return null; // Only confirmed VOD may fall back after withdrawal.
     timeline=null;
   }
   if(timeline&&!timeline.seekable.some(([start,end])=>target>=start&&(target<end||allowEnd&&target===end&&target===raw.duration)))return null;
-  if(!valid()||hasTimeline!==player.capabilities.timeline||player.sourceRevision!==revision||player.destroyed||player.sourceLoading)return null;
   if(execute){await player.seek(target);if(!valid())return null}
   return target;
 }
