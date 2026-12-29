@@ -21,7 +21,7 @@ function platform(unsupported=[]){
     action(name,details={}){handlers.get(name)?.(details)}};
 }
 function fixture({timeline=true,seek=true}={}){
-  let state={currentTime:20,duration:100,paused:true,ended:false,playbackRate:1},reader=null,ranges=[[0,100]],rangeReader=null;
+  let state={currentTime:20,duration:100,paused:true,ended:false,playbackRate:1,live:false},reader=null,ranges=[[0,100]],rangeReader=null;
   const calls=[],listeners=new Set();
   const emit=()=>{for(const fn of [...listeners])fn()};
   const provider={getState:()=>reader?reader():state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
@@ -111,6 +111,54 @@ test('minimal and live providers expose only meaningful seek behavior',async()=>
   }
 });
 
+for(const timeline of [false,true]){
+  test('system position and seek handling require positive confirmed VOD: timeline='+timeline,async()=>{
+    const f=fixture({timeline}),p=platform(),controller=bridge(f,p);
+    f.update({live:null});f.player.use(controller.plugin);await flush();
+    try{
+      assert.equal(p.position.at(-1),null);
+      for(const name of ['seekto','seekforward','seekbackward']){p.action(name,{seekTime:25});await flush()}
+      assert.deepEqual(f.calls,[]);
+
+      f.update({live:false});await flush();
+      assert.deepEqual(p.position.at(-1),{duration:100,position:20,playbackRate:1});
+      p.action('seekto',{seekTime:150});await flush();
+      assert.deepEqual(f.calls,[['seek',100]]);
+
+      f.update({live:true,currentTime:40});await flush();
+      assert.equal(p.position.at(-1),null);
+      p.action('seekforward');await flush();
+      assert.deepEqual(f.calls,[['seek',100]]);
+      f.update({live:null});await flush();
+      assert.equal(p.position.at(-1),null);
+      p.action('seekto',{seekTime:30});await flush();
+      assert.deepEqual(f.calls,[['seek',100]]);
+
+      f.update({live:false});await flush();
+      assert.deepEqual(p.position.at(-1),{duration:100,position:40,playbackRate:1});
+      p.action('seekbackward',{seekOffset:5});await flush();
+      assert.deepEqual(f.calls,[['seek',100],['seek',35]]);
+      f.update({live:false,duration:0});await flush();
+      assert.equal(p.position.at(-1),null);
+      p.action('seekto',{seekTime:4});await flush();
+      assert.deepEqual(f.calls,[['seek',100],['seek',35]]);
+    }finally{f.player.destroy()}
+  });
+}
+
+test('system seek cannot outlive confirmed VOD classification during a timeline read',async()=>{
+  const f=fixture(),p=platform(),hold=deferred(),controller=bridge(f,p);
+  f.update({live:false});f.player.use(controller.plugin);await flush();
+  try{
+    f.rangeReader(()=>hold.promise);
+    p.action('seekto',{seekTime:75});await flush();
+    f.update({live:null});await flush();
+    assert.equal(p.position.at(-1),null);
+    hold.resolve({buffered:[],seekable:[[0,100]]});await flush();
+    assert.deepEqual(f.calls,[]);
+  }finally{hold.resolve({buffered:[],seekable:[]});f.player.destroy()}
+});
+
 test('old reads and asynchronous seek decisions cannot mutate a new source',async()=>{
   const f=fixture(),p=platform(),controller=bridge(f,p);
   f.player.use(controller.plugin);await flush();
@@ -196,7 +244,7 @@ test('partial platform registration and cleanup failures are isolated; all owned
 });
 
 
-test('seekable ranges are intersected with the finite VOD duration and live seeks use actual ranges',async()=>{
+test('seekable ranges are intersected with confirmed VOD duration and live system seeks are inert',async()=>{
   const f=fixture(),p=platform(),controller=bridge(f,p);
   f.player.use(controller.plugin);await flush();
   f.ranges([[0,150]]);
@@ -207,7 +255,7 @@ test('seekable ranges are intersected with the finite VOD duration and live seek
   assert.equal(f.calls.length,1);
   f.update({live:true,duration:Infinity,currentTime:60});f.ranges([[50,90]]);
   p.action('seekforward',{seekOffset:100});await flush();
-  assert.deepEqual(f.calls,[['seek',100],['seek',90]]);
+  assert.deepEqual(f.calls,[['seek',100]]);
   assert.equal(p.position.at(-1),null);
   f.player.destroy();
 });
@@ -230,7 +278,7 @@ test('the explicit ad skip command can proceed during a pending host play comman
 
 test('dynamic provider capabilities are checked at each action rather than at installation',async()=>{
   const calls=[];
-  const provider={getState:()=>({currentTime:3,duration:10,paused:true,ended:false,playbackRate:1}),
+  const provider={getState:()=>({currentTime:3,duration:10,paused:true,ended:false,playbackRate:1,live:false}),
     subscribe:()=>()=>{},play(){},pause(){}};
   const player=createVideoPlayer(provider,{dynamicCapabilities:true});
   const p=platform(),controller=createVideoMediaSession(player,{session:p.session,createMetadata:value=>value});
@@ -389,8 +437,8 @@ test('a gate-triggered source switch cannot publish a playback observation for t
   f.player.use(controller.plugin);await flush();
   const before=p.playbackWrites.length;
   f.reader(()=>{
-    if(triggered)return {currentTime:0,duration:100,paused:true,ended:false,playbackRate:1};
-    armed=true;return {currentTime:42,duration:100,paused:false,ended:false,playbackRate:1};
+    if(triggered)return {currentTime:0,duration:100,paused:true,ended:false,playbackRate:1,live:false};
+    armed=true;return {currentTime:42,duration:100,paused:false,ended:false,playbackRate:1,live:false};
   });
   await flush();await replacement;await flush();
   assert.equal(triggered,true);

@@ -15,8 +15,9 @@ function normalizeMetadata(input){
   return Object.freeze({title,artist,album,artwork:Object.freeze(images)});
 }
 function validNumber(value){return Number.isFinite(value)&&value>=0}
+function positiveVod(state){return state.live===false&&Number.isFinite(state.duration)&&state.duration>0}
 function positionOf(state){
-  if(state.live===true||state.loading===true||!Number.isFinite(state.duration)||state.duration<=0||
+  if(!positiveVod(state)||state.loading===true||
     !validNumber(state.currentTime)||state.currentTime>state.duration||!Number.isFinite(state.playbackRate)||state.playbackRate<=0)return null;
   return {duration:state.duration,position:state.currentTime,playbackRate:state.playbackRate};
 }
@@ -155,33 +156,37 @@ export function createVideoMediaSession(player,{
           case 'skipad':await onSkipAd(context);break;
           default:{
             if(!player.capabilities.seek)return;
+            // System seeking is a confirmed, bounded VOD operation. Do not
+            // infer it from a finite duration reported by an unknown stream.
+            const seekTo=name==='seekto';
+            const requested=seekTo?details?.seekTime:details?.seekOffset;
+            if(seekTo&&!validNumber(requested))return;
+            const canSeek=state=>valid()&&player.capabilities.seek&&positiveVod(state)&&state.loading!==true&&state.seeking!==true;
+            if(!valid())return;
+            let state=await player.getState();
+            if(!canSeek(state))return;
             let ranges=null;
             if(player.capabilities.timeline){
               ranges=(await player.getTimeline()).seekable;
               if(!valid()||!ranges.length)return;
+              // A deferred range observation can outlive the VOD status.
+              state=await player.getState();
+              if(!canSeek(state))return;
             }
-            const state=await player.getState();
-            if(!valid()||!player.capabilities.seek||state.loading===true||state.seeking===true)return;
             let target;
-            if(name==='seekto'){
-              if(!validNumber(details?.seekTime))return;
-              target=details.seekTime;
-            }else{
+            if(seekTo)target=requested;
+            else{
               if(!validNumber(state.currentTime))return;
-              const offset=Number.isFinite(details?.seekOffset)&&details.seekOffset>0?details.seekOffset:seekOffset;
+              const offset=Number.isFinite(requested)&&requested>0?requested:seekOffset;
               target=state.currentTime+(name==='seekbackward'?-offset:offset);
             }
             if(!Number.isFinite(target))return;
             if(ranges){
-              if(state.live!==true&&Number.isFinite(state.duration)){
-                if(state.duration<=0)return;
-                ranges=ranges.map(([start,end])=>[start,Math.min(end,state.duration)]).filter(([start,end])=>end>=start);
-              }
+              ranges=ranges.map(([start,end])=>[start,Math.min(end,state.duration)]).filter(([start,end])=>end>=start);
               if(!ranges.length)return;
               target=Math.max(ranges[0][0],Math.min(ranges.at(-1)[1],target));
               if(!ranges.some(([start,end])=>target>=start&&target<=end))return;
             }else{
-              if(state.live===true||!Number.isFinite(state.duration)||state.duration<=0)return;
               target=Math.max(0,Math.min(state.duration,target));
             }
             if(valid())await player.seek(target);

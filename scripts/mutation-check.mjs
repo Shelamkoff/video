@@ -1112,7 +1112,7 @@ const mutants=[
   [
     "media session live position exclusion",
     "src/media-session.js",
-    "if(state.live===true||state.loading===true||",
+    "if(!positiveVod(state)||state.loading===true||",
     "if(state.loading===true||",
     "test/media-session.test.js"
   ],
