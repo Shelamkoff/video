@@ -73,6 +73,74 @@ test('disabled and unavailable playback cannot prompt or install monitoring',asy
   assert.equal(unsupported.getState().mode,null);unsupported.destroy();
 });
 
+function policyFixture(initiallyDisabled=false){
+  const watches=new Map(),observers=new Set(),cancelled=[];
+  let disabled=initiallyDisabled,next=0;
+  const remote={...boundary(),state:'disconnected',prompt(){},
+    watchAvailability(callback){const id=++next;watches.set(id,callback);return Promise.resolve(id)},
+    cancelWatchAvailability(id){
+      cancelled.push(id);
+      if(!watches.delete(id))return Promise.reject(Object.assign(new Error('Already cleared'),{name:'NotFoundError'}));
+      return Promise.resolve();
+    }};
+  class Observer{
+    constructor(callback){this.callback=callback}
+    observe(target,options){assert.equal(target,video);assert.deepEqual(options.attributeFilter,['disableremoteplayback']);observers.add(this)}
+    disconnect(){observers.delete(this)}
+  }
+  const video={...boundary(),remote,ownerDocument:{defaultView:{MutationObserver:Observer}},
+    get disableRemotePlayback(){return disabled}};
+  return {video,watches,observers,cancelled,
+    setDisabled(value){disabled=value;if(value)watches.clear()},
+    deliver(){for(const observer of [...observers])observer.callback([{attributeName:'disableremoteplayback'}])},
+    publish(value){for(const callback of [...watches.values()])callback(value)},
+    registrations:()=>next};
+}
+
+test('standard remote availability watches recover on host policy changes while subscribed',async()=>{
+  const f=policyFixture(),states=[],errors=[],controller=createRemotePlayback(f.video,{onError:error=>errors.push(error)});
+  const off=controller.subscribe(state=>states.push(state));
+  const other=controller.subscribe(()=>{});
+  try{
+    await flush();assert.equal(f.watches.size,1);
+    const stale=[...f.watches.values()][0];
+    f.publish(false);assert.equal(controller.getState().available,false);
+    f.setDisabled(true);f.deliver();await flush();
+    assert.equal(controller.getState().supported,false);
+    assert.equal(states.at(-1).supported,false);
+    await assert.rejects(controller.prompt(),/unavailable/);
+    f.setDisabled(false);f.deliver();await flush();
+    assert.equal(f.watches.size,1);
+    assert.equal(controller.getState().available,null);
+    stale(true);assert.equal(controller.getState().available,null);
+    f.publish(true);assert.equal(states.at(-1).available,true);
+
+    // Attribute notifications can coalesce a disable and re-enable within one turn.
+    f.setDisabled(true);f.setDisabled(false);f.deliver();await flush();
+    assert.equal(f.watches.size,1);assert.equal(f.registrations(),3);
+    other();assert.equal(f.watches.size,1);
+    off();await flush();
+    assert.equal(f.watches.size,0);assert.equal(f.observers.size,0);
+    assert.deepEqual(errors,[]);
+  }finally{controller.destroy()}
+});
+
+test('standard remote picker mounted while disabled becomes visible after policy re-enable',async()=>{
+  const f=policyFixture(true),children=[];
+  const document={createElement(){
+    return {...boundary(),setAttribute(){},remove(){children.splice(children.indexOf(this),1)}};
+  }};
+  const slot={ownerDocument:document,append(button){children.push(button)}};
+  const player=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){}});
+  try{
+    player.use(createRemotePlaybackPlugin(f.video,slot));
+    assert.equal(children.length,1);assert.equal(children[0].hidden,true);assert.equal(f.watches.size,0);
+    f.setDisabled(false);f.deliver();await flush();
+    f.publish(true);assert.equal(children[0].hidden,false);assert.equal(f.watches.size,1);
+  }finally{player.destroy()}
+  await flush();assert.equal(children.length,0);assert.equal(f.watches.size,0);assert.equal(f.observers.size,0);
+});
+
 test('route picker plugin removes its button and ignores late prompt rejection after uninstall',async()=>{
   const wait=deferred(),errors=[],children=[];
   let availability;

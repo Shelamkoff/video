@@ -8,7 +8,7 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
   const remote=video.remote;
   const mode=typeof remote?.prompt==='function'?'remote':typeof video.webkitShowPlaybackTargetPicker==='function'?'airplay':null;
   const listeners=new Set();
-  let destroyed=false, availability=null, monitor=null,publication=0;
+  let destroyed=false, availability=null, monitor=null,policyObserver=null,publication=0;
   const report=error=>{
     try{
       const result=onError(error);
@@ -35,19 +35,23 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
       }catch(error){report(error)}
     }
   }
-  function cancelWatch(id){
+  function cancelWatch(id,retiredByPolicy=false){
     if(id===undefined)return;
-    try{Promise.resolve(remote.cancelWatchAvailability(id)).catch(report)}catch(error){report(error)}
+    // The browser clears its registered watches when the host disables
+    // remote playback; an already-cleared id is expected on that path.
+    const failed=error=>{if(!retiredByPolicy||error?.name!=='NotFoundError')report(error)};
+    try{Promise.resolve(remote.cancelWatchAvailability(id)).catch(failed)}catch(error){failed(error)}
   }
-  function stop(current=monitor){
+  function stop(current=monitor,retiredByPolicy=false){
     if(!current||monitor!==current)return;
     monitor=null;publication++;
     availability=null;
     current.active=false;
+    current.retiredByPolicy=retiredByPolicy;
     for(const remove of current.removers.splice(0)){
       try{remove()}catch(error){report(error)}
     }
-    cancelWatch(current.id);
+    cancelWatch(current.id,current.retiredByPolicy);
   }
   function start(){
     if(!mode||video.disableRemotePlayback===true||destroyed)return;
@@ -82,7 +86,7 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
               notify();
             });
             Promise.resolve(registration).then(id=>{
-              if(current.active)current.id=id;else cancelWatch(id);
+              if(current.active)current.id=id;else cancelWatch(id,current.retiredByPolicy);
             },failed);
           }catch{failed()}
         }
@@ -96,6 +100,28 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
       }
     }catch(error){stop(current);throw error}
   }
+  function stopPolicyObserver(){
+    const observer=policyObserver;
+    policyObserver=null;
+    try{observer?.disconnect()}catch(error){report(error)}
+  }
+  function observePolicy(){
+    // The standard disableRemotePlayback property reflects this attribute.
+    // Keep observing it while subscribed even when no watch is permitted.
+    const Observer=video.ownerDocument?.defaultView?.MutationObserver;
+    if(mode!=='remote'||typeof Observer!=='function')return;
+    const observer=new Observer(()=>{
+      if(destroyed||policyObserver!==observer||!listeners.size)return;
+      // Even if disable and re-enable were coalesced in one delivery, the
+      // platform may have cleared the availability callbacks in between.
+      stop(monitor,true);
+      notify();
+      if(destroyed||policyObserver!==observer||!listeners.size||monitor)return;
+      try{start()}catch(error){report(error)}
+    });
+    policyObserver=observer;
+    observer.observe(video,{attributes:true,attributeFilter:['disableremoteplayback']});
+  }
   return Object.freeze({
     getState(){assertActive();return snapshot()},
     subscribe(listener){
@@ -103,9 +129,9 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
       if(typeof listener!=='function')throw new TypeError('Expected a listener');
       const subscription=state=>listener(state);
       listeners.add(subscription);
-      try{if(listeners.size===1)start()}
-      catch(error){listeners.delete(subscription);throw error}
-      return()=>{listeners.delete(subscription);if(!listeners.size)stop()};
+      try{if(listeners.size===1){observePolicy();start()}}
+      catch(error){listeners.delete(subscription);stopPolicyObserver();throw error}
+      return()=>{listeners.delete(subscription);if(!listeners.size){stopPolicyObserver();stop()}};
     },
     async prompt(){
       assertActive();
@@ -121,6 +147,7 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
       if(destroyed)return;
       destroyed=true;
       listeners.clear();
+      stopPolicyObserver();
       stop();
     }
   });
@@ -134,7 +161,8 @@ export function createRemotePlaybackPlugin(video,slot,options) {
       let active=true;
       const remote=createRemotePlayback(video,options);
       onCleanup(()=>remote.destroy());
-      if(!remote.getState().supported)return;
+      const initial=remote.getState();
+      if(!initial.supported&&initial.mode!=='remote')return;
       const button=slot.ownerDocument.createElement('button');
       button.type='button';
       button.className='vp-button';

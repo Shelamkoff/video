@@ -282,7 +282,7 @@ const mutants=[
   [
     "late remote watch cancellation",
     "src/remote-playback.js",
-    "if(current.active)current.id=id;else cancelWatch(id);",
+    "if(current.active)current.id=id;else cancelWatch(id,current.retiredByPolicy);",
     "if(current.active)current.id=id;",
     "test/remote-playback.test.js"
   ],

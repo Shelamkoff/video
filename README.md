@@ -414,7 +414,7 @@ Metrics contain the current source revision, sampled phase, position, observed p
 
 ## Remote playback
 
-Use `createRemotePlayback(video)` from `@shelamkoff/video/remote-playback` for the browser's route picker, connection state and availability. It uses the standard Remote Playback API or Safari's AirPlay picker if available. `prompt()` must be called in direct response to user interaction; `subscribe(listener)` monitors only while subscribed and returns an unsubscriber; `destroy()` releases monitoring without disconnecting the borrowed media. An unknown availability (`null`) is not a proof of absence. Browser support and actual receiver compatibility vary.
+Use `createRemotePlayback(video)` from `@shelamkoff/video/remote-playback` for the browser's route picker, connection state and availability. It uses the standard Remote Playback API or Safari's AirPlay picker if available. `prompt()` must be called in direct response to user interaction; `subscribe(listener)` monitors only while subscribed and returns an unsubscriber; `destroy()` releases monitoring without disconnecting the borrowed media. An unknown availability (`null`) is not a proof of absence. On standard Remote Playback, a subscribed DOM media element restarts availability monitoring when its reflected `disableRemotePlayback` attribute is re-enabled by the host. The optional button stays hidden while disabled. Browser support and actual receiver compatibility vary.
 
 For the optional view button, install `player.use(createRemotePlaybackPlugin(video, view.slots.trailing))`. The plugin borrows the video and view slot and cleans up its own button and listeners. This is browser-managed routing, not a Google Cast Sender/Receiver SDK integration.
 
