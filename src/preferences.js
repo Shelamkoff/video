@@ -71,6 +71,17 @@ function resolveQuality(choices,preference){
   return matching.length===1?matching[0].id:undefined;
 }
 
+function preferenceMethod(field,capabilities,preference){
+  switch(field){
+    case 'volume':return capabilities.volume?'setVolume':undefined;
+    case 'muted':return capabilities.mute?'setMuted':undefined;
+    case 'playbackRate':return capabilities.playbackRate?'setPlaybackRate':undefined;
+    case 'audio':return capabilities.audioTracks&&capabilities.audioTrackSelection?'setAudioTrack':undefined;
+    case 'text':return capabilities.textTrackSelection&&(preference===false||capabilities.textTracks)?'setTextTrack':undefined;
+    case 'quality':return capabilities.qualities&&capabilities.qualitySelection?'setQuality':undefined;
+  }
+}
+
 /** Explicit, portable settings; never persist transient provider identifiers. */
 export function createVideoPreferences({key,storage}={}){
   if(typeof key!=='string'||!key.trim())throw new TypeError('Preference key must be nonempty');
@@ -149,39 +160,25 @@ export function createVideoPreferences({key,storage}={}){
       const skip=(field,reason)=>skipped.push(Object.freeze({field,reason}));
       const result=()=>Object.freeze({applied:Object.freeze(applied),skipped:Object.freeze(skipped),cancelled:!current()});
       if(!current())return result();
-      const c=player.capabilities;
       for(const field of names){
         if(!current())break;
         const preference=preferences[field];
         if(preference===null)continue;
-        let method,value=preference;
-        switch(field){
-          case 'volume':if(c.volume)method='setVolume';break;
-          case 'muted':if(c.mute)method='setMuted';break;
+        // A preceding command can add or withdraw same-source capabilities.
+        const c=player.capabilities,method=preferenceMethod(field,c,preference);
+        let value=preference;
+        if(method)switch(field){
           case 'playbackRate':
-            if(c.playbackRate){
-              method='setPlaybackRate';
-              if(c.playbackRates&&!(await player.getPlaybackRates()).includes(preference))value=undefined;
-            }
+            if(c.playbackRates&&!(await player.getPlaybackRates()).includes(preference))value=undefined;
             break;
-          case 'audio':
-            if(c.audioTracks&&c.audioTrackSelection){
-              method='setAudioTrack';value=resolveTrack(await player.getAudioTracks(),preference,false);
-            }
-            break;
-          case 'text':
-            if(c.textTrackSelection&&(preference===false||c.textTracks)){
-              method='setTextTrack';value=preference===false?null:resolveTrack(await player.getTextTracks(),preference,true);
-            }
-            break;
-          case 'quality':
-            if(c.qualities&&c.qualitySelection){
-              method='setQuality';value=resolveQuality(await player.getQualities(),preference);
-            }
-            break;
+          case 'audio':value=resolveTrack(await player.getAudioTracks(),preference,false);break;
+          case 'text':value=preference===false?null:resolveTrack(await player.getTextTracks(),preference,true);break;
+          case 'quality':value=resolveQuality(await player.getQualities(),preference);break;
         }
+        // An asynchronous choice observation can itself withdraw selection.
+        const supported=method&&preferenceMethod(field,player.capabilities,preference);
         if(!current())break;
-        if(!method){skip(field,'unsupported');continue}
+        if(!supported){skip(field,'unsupported');continue}
         if(value===undefined){skip(field,'unavailable');continue}
         await player[method](value);
         // An acknowledged command may already have taken effect; do not

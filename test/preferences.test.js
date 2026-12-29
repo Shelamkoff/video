@@ -8,7 +8,7 @@ function storage(){
   const values=new Map();
   return {values,getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};
 }
-function fixture(){
+function fixture(dynamicCapabilities=false){
   const data=storage(),preferences=createVideoPreferences({key:'viewer',storage:data}),calls=[];
   let state={volume:.6,muted:false,playbackRate:1.5},reader=null;
   let audio=[{id:'audio-1',language:'en',label:'English',active:true},{id:'audio-2',language:'en',label:'Commentary',active:false}];
@@ -21,7 +21,7 @@ function fixture(){
     getPlaybackRates:()=>rates,getAudioTracks:()=>audioReader?audioReader():audio,getTextTracks:()=>text,getQualities:()=>quality,
     setAudioTrack:id=>calls.push(['audio',id]),setTextTrack:id=>calls.push(['text',id]),setQuality:id=>calls.push(['quality',id])
   };
-  const player=createVideoPlayer(provider);
+  const player=createVideoPlayer(provider,{dynamicCapabilities});
   return {data,preferences,calls,player,provider,state(value){state=value},reader(fn){reader=fn},
     audio(value){audio=value},text(value){text=value},quality(value){quality=value},rates(value){rates=value},audioReader(fn){audioReader=fn}};
 }
@@ -98,6 +98,41 @@ test('unsupported and ambiguous preferences never select an arbitrary track or r
   const minimal=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){}});
   assert.deepEqual((await f.preferences.apply(minimal)).skipped,['playbackRate','audio','text','quality'].map(field=>({field,reason:'unsupported'})));
   minimal.destroy();f.player.destroy();
+});
+
+for(const added of [false,true]){
+  test('apply observes '+(added?'newly offered':'withdrawn')+' capabilities between settings',async()=>{
+    const f=fixture(true),hold=deferred(),setRate=f.provider.setPlaybackRate;
+    f.provider.setVolume=value=>{f.calls.push(['volume',value]);return hold.promise};
+    if(added)delete f.provider.setPlaybackRate;
+    f.preferences.update({volume:.5,muted:true,playbackRate:1.5});
+    try{
+      const applying=f.preferences.apply(f.player);
+      await flush();
+      assert.deepEqual(f.calls,[['volume',.5]]);
+      if(added)f.provider.setPlaybackRate=setRate;
+      else delete f.provider.setPlaybackRate;
+      hold.resolve();
+      const result=await applying;
+      assert.deepEqual(result,added
+        ?{applied:['volume','muted','playbackRate'],skipped:[],cancelled:false}
+        :{applied:['volume','muted'],skipped:[{field:'playbackRate',reason:'unsupported'}],cancelled:false});
+    }finally{f.player.destroy()}
+  });
+}
+
+test('apply rechecks selection capabilities after a deferred choice observation',async()=>{
+  const f=fixture(true),hold=deferred();
+  f.audioReader(()=>hold.promise);
+  f.preferences.update({audio:{language:'en',label:'English'},quality:{mode:'auto'}});
+  try{
+    const applying=f.preferences.apply(f.player);
+    await flush();
+    delete f.provider.setAudioTrack;
+    hold.resolve([{id:'audio-1',language:'en',label:'English',active:true}]);
+    assert.deepEqual(await applying,{applied:['quality'],skipped:[{field:'audio',reason:'unsupported'}],cancelled:false});
+    assert.deepEqual(f.calls,[['quality','auto']]);
+  }finally{f.player.destroy()}
 });
 
 test('newer edits and captures invalidate late writes while disjoint captures merge',async()=>{
