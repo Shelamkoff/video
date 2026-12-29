@@ -4,6 +4,7 @@ import { createNativeProvider } from '../src/native.js';
 import { createYouTubeProvider } from '../src/youtube.js';
 import { createVimeoProvider } from '../src/vimeo.js';
 import { createHlsProvider } from '../src/hls.js';
+import { createShakaProvider } from '../src/shaka.js';
 import assert from 'node:assert/strict';
 
 function provider(extra = {}) {
@@ -90,6 +91,54 @@ test('native source loading resets borrowed media, rejects invalid kind and unsa
   assert.throws(()=>adapter.loadSource({kind:'native',src:'file:///video.mp4'}),/URL scheme/);
   assert.equal(count,1);
 });
+
+for(const [kind,create] of [['native',createNativeProvider],['hls',createHlsProvider],['shaka',createShakaProvider]]){
+  for(const action of ['close','replace']){
+    test(`${kind} discards a pending source after ${action} during descriptor validation`,async()=>{
+      const writes=[];
+      const video={load(){},set src(value){writes.push(value)}};
+      const sdk={loadSource(value){writes.push(value)},load(value){writes.push(value)}};
+      const adapter=kind==='native'?create(video):create(video,sdk);
+      let nested;
+      await adapter.loadSource({kind,get src(){
+        if(action==='close')adapter.destroy();
+        else nested=adapter.loadSource({kind,src:'/current'});
+        return '/obsolete';
+      }});
+      await nested;
+      assert.deepEqual(writes,action==='close'?[]:['/current']);
+    });
+  }
+}
+
+for(const [kind,create,method] of [['hls',createHlsProvider,'loadSource'],['shaka',createShakaProvider,'load']]){
+  test(`${kind} stops before dispatch if the SDK closes the adapter during load method lookup`,async()=>{
+    const writes=[];
+    const sdk={[method](){}};
+    const adapter=create({},sdk);
+    Object.defineProperty(sdk,method,{get(){
+      adapter.destroy();
+      return value=>writes.push(value);
+    }});
+    await adapter.loadSource({kind,src:'/obsolete'});
+    assert.deepEqual(writes,[]);
+  });
+}
+
+for(const step of ['read','detach']){
+  test('native source loading stops when the srcObject '+step+' closes the adapter',()=>{
+    const writes=[];
+    const video={
+      get srcObject(){if(step==='read')adapter.destroy();return {}},
+      set srcObject(value){writes.push(value);adapter.destroy()},
+      set src(value){writes.push(value)},
+      load(){}
+    };
+    const adapter=createNativeProvider(video);
+    adapter.loadSource({kind:'native',src:'/obsolete.mp4'});
+    assert.deepEqual(writes,step==='read'?[]:[null]);
+  });
+}
 
 test('YouTube cues by id without calling playback', async () => {
   let id;

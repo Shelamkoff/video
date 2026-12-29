@@ -1,19 +1,21 @@
-import { nativeTextSelectionPolicy } from './native-text-ownership.js';
+import { nativeTrackSelectionPolicy } from './native-track-ownership.js';
 import { requireSourceKind, requireMediaUrl } from './source.js';
 import { createNativeProvider } from './native.js';
-import { subscribeEvents, subscribeTogether } from './media-events.js';
+import { subscribeEvents, subscribeTogether, withMediaLifetime } from './media-events.js';
 import { subscribeHlsPlaybackErrors } from './media-errors.js';
 
 const hlsEvents = ["hlsManifestParsed","hlsLevelLoaded","hlsLevelUpdated","hlsLevelsUpdated","hlsLevelSwitching","hlsLevelSwitched","hlsAudioTracksUpdated","hlsAudioTrackSwitching","hlsAudioTrackSwitched","hlsSubtitleTracksUpdated","hlsSubtitleTracksCleared","hlsSubtitleTrackSwitch","hlsError"];
 
 export function createHlsProvider(video,hls,options){
   if(options===null)throw new TypeError("Expected native player options");
-  let subtitleCommand=0,loadGeneration=0,ownedNativeCaption=null;
+  let audioCommand=0,qualityCommand=0,subtitleCommand=0;
+  let loadGeneration=0,ownedNativeCaption=null;
   const native=createNativeProvider(video,{
     ...options,
-    [nativeTextSelectionPolicy]:{
-      readGeneration:()=>subtitleCommand,
-      acceptSelection(track){
+    [nativeTrackSelectionPolicy]:{
+      readAudioGeneration:()=>audioCommand,
+      readTextGeneration:()=>subtitleCommand,
+      acceptTextSelection(track){
         ownedNativeCaption=track;
         return ++subtitleCommand;
       }
@@ -35,8 +37,12 @@ export function createHlsProvider(video,hls,options){
   let nextAudioId=0;
   let subtitleIds=new WeakMap();
   let nextSubtitleId=0;
-  let audioCommand=0;
-  let qualityCommand=0;
+  function invalidateCommands(){
+    audioCommand++;
+    qualityCommand++;
+    subtitleCommand++;
+    return ++loadGeneration;
+  }
   const subtitleId=track=>{
     if(!subtitleIds.has(track))subtitleIds.set(track,'hls-text-'+(++nextSubtitleId));
     return subtitleIds.get(track);
@@ -51,7 +57,7 @@ export function createHlsProvider(video,hls,options){
   };
   // Do not inherit native source switching: it would detach the MSE stream.
   const {loadSource: _nativeLoad, ...nativeControls}=native;
-  return {
+  const controls={
     ...nativeControls,
     getPlaybackDiagnostics(){
       const observed=native.getPlaybackDiagnostics();
@@ -80,17 +86,17 @@ export function createHlsProvider(video,hls,options){
     },
     ...(typeof hls.loadSource==="function"?{
       loadSource(source){
+        const admission=loadGeneration;
         const src=requireMediaUrl(requireSourceKind(source,"hls"),false);
-        const load=++loadGeneration;
+        if(admission!==loadGeneration)return;
+        const load=invalidateCommands();
         ids=new WeakMap();
         audioIds=new WeakMap();
         subtitleIds=new WeakMap();
-        audioCommand++;
-        qualityCommand++;
-        subtitleCommand++;
         releaseNativeCaption(subtitleCommand);
         if(load!==loadGeneration)return;
-        hls.loadSource(src);
+        const dispatch=hls.loadSource;
+        if(load===loadGeneration)dispatch.call(hls,src);
       }
     }:{}),
     ...(Array.isArray(hls.audioTracks)&&typeof hls.audioTrack==="number"?{
@@ -180,4 +186,5 @@ export function createHlsProvider(video,hls,options){
       ],"HLS subscription failed","HLS unsubscription failed");
     }
   };
+  return withMediaLifetime(controls,invalidateCommands);
 }

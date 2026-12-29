@@ -172,6 +172,27 @@ test('direct HLS source replacement revokes outstanding native fallback selectio
   equal(provider.getTextTracks()[0].label,'replacement');
 });
 
+test('HLS stops loading when releasing a native caption closes the player',async()=>{
+  const {hls,video}=admissionFixture();
+  const events=boundary();
+  let mode='disabled';
+  const caption={
+    kind:'captions',label:'English',language:'en',
+    get mode(){return mode},
+    set mode(value){mode=value;events.emit('change')}
+  };
+  video.textTracks=Object.assign([caption],{addEventListener:events.on,removeEventListener:events.off});
+  hls.subtitleTracks=[];
+  const player=createVideoPlayer(createHlsProvider(video,hls));
+  const [track]=await player.getTextTracks();
+  await player.setTextTrack(track.id);
+  equal(caption.mode,'showing');
+  player.subscribe(()=>{if(caption.mode==='disabled')player.destroy()});
+  await player.loadSource({kind:'hls',src:'/next.m3u8'});
+  equal(player.destroyed,true);
+  equal(hls.loaded,undefined);
+});
+
 test('direct HLS load releases only its previously selected fallback caption before SDK source replacement',()=>{
   const {hls,video}=fixture();
   const owned={kind:'captions',label:'Owned',mode:'disabled'};
@@ -282,6 +303,22 @@ for(const action of ['enable-disable','disable-enable']){
   });
 }
 
+test('HLS leaves subtitle visibility to the host when a switch listener destroys the player',async()=>{
+  const {hls,video}=admissionFixture();
+  let selected=-1;
+  Object.defineProperty(hls,'subtitleTrack',{
+    get:()=>selected,
+    set(value){selected=value;hls.emit('hlsSubtitleTrackSwitch')}
+  });
+  const player=createVideoPlayer(createHlsProvider(video,hls));
+  const [track]=await player.getTextTracks();
+  player.subscribe(()=>player.destroy());
+  await player.setTextTrack(track.id);
+  equal(player.destroyed,true);
+  equal(selected,0);
+  equal(hls.subtitleDisplay,false);
+});
+
 test('HLS direct provider never changes replacement-source visibility from a stale subtitle command',()=>{
   const {hls,video}=fixture();
   hls.subtitleTracks=[{name:'English',lang:'en'}];
@@ -320,7 +357,7 @@ const admissionKinds=[
   ['Quality','levels','nextLevel','hlsLevelsUpdated']
 ];
 for(const [kind,collection,selector,event] of admissionKinds){
-  for(const action of ['replace','source','invalid']){
+  for(const action of ['replace','source','destroy','invalid']){
     test('HLS '+kind+' lookup preserves latest valid ownership: '+action,async()=>{
       const {hls,video}=admissionFixture();
       const provider=createHlsProvider(video,hls);
@@ -342,16 +379,19 @@ for(const [kind,collection,selector,event] of admissionKinds){
           if(notified)return;
           notified=true;
           if(action==='source')nested=provider.loadSource({kind:'hls',src:'/replacement.m3u8'});
+          else if(action==='destroy')player.destroy();
           else if(action==='invalid')nested=rejects(()=>player[set]('missing'),RangeError);
           else nested=player[set](choices[start+1].id);
         });
         await player[set](choices[start].id);
         await nested;
         equal(notified,true);
-        equal(JSON.stringify(writes),action==='replace'?'[1]':action==='source'?'[]':'[0]');
+        equal(JSON.stringify(writes),action==='replace'?'[1]':action==='invalid'?'[0]':'[]');
         if(action==='source'){
           equal(hls.loaded,'/replacement.m3u8');
           equal((await player[get]())[start].id===choices[start].id,false);
+        }else if(action==='destroy'){
+          equal(player.destroyed,true);
         }else{
           equal(selected,action==='replace'?1:0);
         }

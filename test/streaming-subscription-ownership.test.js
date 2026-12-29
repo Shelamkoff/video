@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHlsProvider} from '../src/hls.js';
 import {createShakaProvider} from '../src/shaka.js';
+import {createNativeProvider} from '../src/native.js';
 
 function boundary(){
   const listeners=new Map(),retained=[],removed=[];
@@ -14,6 +15,84 @@ function boundary(){
     retained,removed,
     emit(name){for(const fn of [...(listeners.get(name)??[])])fn()},
     count(){return [...listeners.values()].reduce((sum,list)=>sum+list.size,0)}};
+}
+
+for(const [kind,create] of [
+  ['native',video=>createNativeProvider(video)],
+  ['HLS',createHlsProvider],
+  ['Shaka',createShakaProvider]
+]){
+  test(`${kind} teardown releases direct state and error subscriptions without touching host listeners`,()=>{
+    const video={...boundary(),play(){},pause(){}},sdk=boundary();
+    const events=[];
+    video.addEventListener('timeupdate',()=>events.push('host'));
+    const provider=create(video,sdk);
+    const stop=provider.subscribe(()=>events.push('state'));
+    const stopErrors=provider.subscribeErrors(()=>events.push('error'));
+    video.emit('timeupdate');
+    provider.destroy();
+    provider.destroy();
+    video.error={code:4,message:'unavailable'};
+    video.emit('timeupdate');video.emit('error');
+    assert.deepEqual(events,['host','state','host']);
+    assert.equal(video.count(),1);
+    assert.equal(sdk.count(),0);
+    stop();stopErrors();
+  });
+
+  test(`${kind} teardown silences every listener and finishes cleanup after a removal failure`,()=>{
+    const video={...boundary(),play(){},pause(){}},sdk=boundary();
+    const provider=create(video,sdk);
+    const events=[];
+    provider.subscribe(()=>events.push('state'));
+    provider.subscribeErrors(()=>events.push('error'));
+    const remove=video.removeEventListener;
+    video.removeEventListener=(name,fn)=>{
+      remove(name,fn);
+      if(name==='timeupdate'){
+        video.error={code:4,message:'unavailable'};
+        video.emit('error');
+        throw Error('remove failed');
+      }
+    };
+    assert.throws(()=>provider.destroy(),AggregateError);
+    assert.deepEqual(events,[]);
+    assert.equal(video.count(),0);
+    assert.equal(sdk.count(),0);
+    provider.destroy();
+  });
+
+  for(const [method,event] of [['subscribe','play'],['subscribeErrors','error']]){
+    test(`${kind} cleans up when ${method} closes the provider during registration`,()=>{
+      const video={...boundary(),play(){},pause(){},error:{code:4}},sdk=boundary();
+      const provider=create(video,sdk);
+      const add=video.addEventListener;
+      video.addEventListener=(name,fn)=>{
+        add(name,fn);
+        if(name===event)fn();
+      };
+      const off=provider[method](()=>provider.destroy());
+      assert.equal(video.count(),0);
+      assert.equal(sdk.count(),0);
+      off();
+      assert.throws(()=>provider[method](()=>{}),/destroyed/);
+    });
+  }
+
+  test(`${kind} retired controls cannot affect a new owner of the media`,()=>{
+    const calls=[];
+    const video={...boundary(),play(){calls.push('play')},pause(){calls.push('pause')}};
+    const sdk={...boundary(),destroy(){calls.push('destroy')}};
+    const provider=create(video,sdk);
+    const {play,getState}=provider;
+    provider.destroy();
+    const next=create(video,sdk);
+    assert.throws(play,/destroyed/);
+    assert.throws(getState,/destroyed/);
+    next.play();
+    next.destroy();
+    assert.deepEqual(calls,['play']);
+  });
 }
 
 for(const [kind,create,event] of [

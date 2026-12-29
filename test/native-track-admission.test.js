@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createVideoPlayer} from '../src/index.js';
 import {createNativeProvider} from '../src/native.js';
+import {createHlsProvider} from '../src/hls.js';
+import {createShakaProvider} from '../src/shaka.js';
 
 function boundary(){
   const listeners=new Map();
@@ -43,7 +45,43 @@ function duringLookup(list,action){
 }
 const loadSource={kind:'native',src:'/replacement.mp4'};
 
+for(const [kind,create] of [['hls',createHlsProvider],['shaka',createShakaProvider]]){
+  test(`${kind} stops native audio selection on a direct engine source change`,async()=>{
+    const writes=[],tracks=trackList('Audio',writes);
+    const video={...boundary(),audioTracks:tracks,play(){},pause(){}};
+    const replace=()=>{video.audioTracks=trackList('Audio',[])};
+    const provider=create(video,{loadSource:replace,load:replace});
+    const [,second]=provider.getAudioTracks();
+    let loading;
+    duringLookup(tracks,()=>{
+      loading=provider.loadSource({kind,src:kind==='hls'?'/next.m3u8':'/next.mpd'});
+    });
+    provider.setAudioTrack(second.id);
+    await loading;
+    assert.notEqual(video.audioTracks,tracks);
+    assert.deepEqual(writes,[]);
+    const [,current]=provider.getAudioTracks();
+    provider.setAudioTrack(current.id);
+    assert.equal(provider.getAudioTracks()[1].active,true);
+  });
+}
+
 for(const kind of ['Audio','Text']){
+  test(`native ${kind} stops changing tracks when the first change closes the player`,async()=>{
+    const f=fixture(kind);
+    const [,second]=await f.player[f.get]();
+    const prop=kind==='Text'?'mode':'enabled';
+    const first=f.list[0],descriptor=Object.getOwnPropertyDescriptor(first,prop);
+    Object.defineProperty(first,prop,{...descriptor,set(value){
+      descriptor.set(value);
+      f.list.emit('change');
+    }});
+    f.player.subscribe(()=>f.player.destroy());
+    await f.player[f.set](second.id);
+    assert.equal(f.player.destroyed,true);
+    assert.deepEqual(f.writes,[[0,kind==='Text'?'disabled':false]]);
+  });
+
   for(const action of ['replace','invalid']){
     test('native '+kind+' lookup preserves latest valid selection: '+action,async()=>{
       const f=fixture(kind);

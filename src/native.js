@@ -1,6 +1,6 @@
-import { nativeTextSelectionPolicy } from './native-text-ownership.js';
+import { nativeTrackSelectionPolicy } from './native-track-ownership.js';
 import { requireSourceKind, requireMediaUrl } from './source.js';
-import { subscribeEvents } from './media-events.js';
+import { subscribeEvents, withMediaLifetime } from './media-events.js';
 import { subscribeNativePlaybackErrors } from './media-errors.js';
 import { nativePlaybackDiagnostics } from './diagnostics.js';
 
@@ -104,7 +104,7 @@ function createNativeAudioTrackFeatures(video,readGeneration,transitioning) {
   };
 }
 
-export function createNativeProvider(video,{fullscreenTarget=video,[nativeTextSelectionPolicy]:textPolicy}={}){
+export function createNativeProvider(video,{fullscreenTarget=video,[nativeTrackSelectionPolicy]:tracks}={}){
   const document=video.ownerDocument;
   let requestedSrc=null,generation=0;
   const readGeneration=()=>generation;
@@ -119,10 +119,10 @@ export function createNativeProvider(video,{fullscreenTarget=video,[nativeTextSe
     if(video.error&&video.networkState===3){requestedSrc=null;return false}
     return true;
   }
-  return {
+  const controls={
     ...createNativeDisplayFeatures(video,fullscreenTarget),
-    ...createNativeTextTrackFeatures(video,textPolicy?.readGeneration??readGeneration,transitioning,textPolicy?.acceptSelection),
-    ...createNativeAudioTrackFeatures(video,readGeneration,transitioning),
+    ...createNativeTextTrackFeatures(video,tracks?.readTextGeneration??readGeneration,transitioning,tracks?.acceptTextSelection),
+    ...createNativeAudioTrackFeatures(video,tracks?.readAudioGeneration??readGeneration,transitioning),
     getPlaybackDiagnostics(){return transitioning()?{}:nativePlaybackDiagnostics(video)},
     getTimeline(){
       // HAVE_NOTHING has no media timeline. Avoid querying native ranges
@@ -165,14 +165,17 @@ export function createNativeProvider(video,{fullscreenTarget=video,[nativeTextSe
     },
     ...(typeof video.load==="function"?{
       loadSource(source){
+        const admission=generation;
         const src=requireMediaUrl(requireSourceKind(source,"native"),true);
+        if(admission!==generation)return;
         // A managed load supersedes in-flight selections, even if the
         // browser retains the original track objects across resources.
-        generation++;
-        if("srcObject" in video&&video.srcObject!==null)video.srcObject=null;
+        const load=++generation;
+        if(video.srcObject!=null&&load===generation)video.srcObject=null;
+        if(load!==generation)return;
         // Setting src already runs HTML's media element load algorithm.
         video.src=src;
-        requestedSrc=video.src;
+        if(load===generation)requestedSrc=video.src;
       }
     }:{}),
     goLive(){
@@ -191,4 +194,6 @@ export function createNativeProvider(video,{fullscreenTarget=video,[nativeTextSe
     setMuted(muted){video.muted=muted},
     setPlaybackRate(rate){video.playbackRate=rate}
   };
+  // Streaming adapters own their combined native and SDK subscriptions.
+  return tracks?controls:withMediaLifetime(controls,()=>{generation++});
 }

@@ -307,6 +307,41 @@ for(const action of ['disable','replace']){
   });
 }
 
+test('Shaka does not show subtitles after a text change listener destroys the player',async()=>{
+  const {video,engine,tracks}=fixture();
+  const select=engine.selectTextTrack.bind(engine);
+  let visible=false;
+  engine.selectTextTrack=track=>{select(track);engine.emit('textchanged')};
+  engine.setTextTrackVisibility=value=>{visible=value};
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  const [track]=await player.getTextTracks();
+  player.subscribe(()=>player.destroy());
+  await player.setTextTrack(track.id);
+  assert.equal(player.destroyed,true);
+  assert.equal(tracks[0].active,true);
+  assert.equal(visible,false);
+});
+
+for(const disabling of [false,true]){
+  test('Shaka honors a new subtitle choice during visibility lookup when '+(disabling?'hiding':'showing'),async()=>{
+    const {video,engine}=fixture();
+    const writes=[];
+    let armed=true,nested;
+    Object.defineProperty(engine,'setTextTrackVisibility',{get(){
+      if(armed){armed=false;engine.emit('texttrackvisibility')}
+      return function(value){assert.equal(this,engine);writes.push(value)};
+    }});
+    const player=createVideoPlayer(createShakaProvider(video,engine));
+    try{
+      const [track]=await player.getTextTracks();
+      player.subscribe(()=>{nested=player.setTextTrack(disabling?track.id:null)});
+      await player.setTextTrack(disabling?null:track.id);
+      await nested;
+      assert.deepEqual(writes,[disabling]);
+    }finally{player.destroy()}
+  });
+}
+
 test('Shaka direct provider does not change replacement-source text visibility',async()=>{
   const {video,engine}=fixture();
   const writes=[];
@@ -360,6 +395,22 @@ for(const action of ['auto','manual','read-auto']){
     }finally{player.destroy()}
   });
 }
+
+test('Shaka leaves the active variant alone when disabling ABR closes the player',async()=>{
+  const {video,engine,variants}=fixture();
+  const configure=engine.configure.bind(engine);
+  engine.configure=(path,value)=>{
+    const accepted=configure(path,value);
+    engine.emit('abrstatuschanged');
+    return accepted;
+  };
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  const qualities=await player.getQualities();
+  player.subscribe(()=>player.destroy());
+  await player.setQuality(qualities[2].id);
+  assert.equal(player.destroyed,true);
+  assert.equal(variants.find(track=>track.active).height,360);
+});
 
 test('Shaka direct source replacement during ABR configuration supersedes manual quality',async()=>{
   const {video,engine}=fixture();
@@ -467,6 +518,21 @@ for(const mode of ['replace','disable']){
     }finally{player.destroy()}
   });
 }
+
+test('Shaka does not send an audio selection if a track update closes the player',async()=>{
+  const f=trackAdmissionFixture();
+  const player=createVideoPlayer(createShakaProvider(f.video,f.engine));
+  const [,french]=await player.getAudioTracks();
+  const read=f.engine.getAudioTracks;
+  f.engine.getAudioTracks=()=>{
+    f.engine.emit('audiotrackschanged');
+    return read();
+  };
+  player.subscribe(()=>player.destroy());
+  await player.setAudioTrack(french.id);
+  assert.equal(player.destroyed,true);
+  assert.deepEqual(f.audioWrites,[]);
+});
 
 test('Shaka initial audio lookup cannot override a nested audio selection',async()=>{
   const f=trackAdmissionFixture();

@@ -1,18 +1,29 @@
 import { createNativeProvider } from './native.js';
+import { nativeTrackSelectionPolicy } from './native-track-ownership.js';
 import { requireSourceKind, requireMediaUrl } from './source.js';
-import { subscribeEvents, subscribeTogether } from './media-events.js';
+import { subscribeEvents, subscribeTogether, withMediaLifetime } from './media-events.js';
 import { subscribeShakaPlaybackErrors } from './media-errors.js';
 
 const engineEvents = ['loaded','unloading','trackschanged','adaptation','variantchanged','abrstatuschanged','textchanged','texttrackvisibility','audiotrackschanged','audiotrackchanged','buffering','manifestupdated','error'];
 
-export function createShakaProvider(video, engine, options) {
-  const { loadSource: _nativeLoad, ...native } = createNativeProvider(video, options);
+export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
   let generation = 0;
   let nextId = 0;
   let audioCommand = 0;
   let textCommand = 0;
   let qualityCommand = 0;
+  const { loadSource: _nativeLoad, ...native } = createNativeProvider(video, {
+    fullscreenTarget,
+    [nativeTrackSelectionPolicy]: { readAudioGeneration: () => audioCommand }
+  });
   const ids = new Map();
+  function invalidateCommands() {
+    audioCommand++;
+    qualityCommand++;
+    textCommand++;
+    ids.clear();
+    return ++generation;
+  }
   function idFor(kind, id) {
     const key = JSON.stringify([kind, id]);
     if (!ids.has(key)) ids.set(key, kind + '-' + generation + '-' + (++nextId));
@@ -33,6 +44,13 @@ export function createShakaProvider(video, engine, options) {
   }
   function textTracks() {
     return engine.getTextTracks();
+  }
+  function setTextVisibility(command, visible) {
+    // Resolving an optional SDK method can itself publish a new selection.
+    const setVisible = engine.setTextTrackVisibility;
+    if (command !== textCommand) return;
+    if (typeof setVisible === 'function') setVisible.call(engine, visible);
+    else if (!visible) engine.selectTextTrack(null);
   }
   // Shaka returns fresh descriptors; audio IDs are not necessarily populated
   // for MSE. Identify a choice by its documented distinguishing attributes.
@@ -87,13 +105,12 @@ export function createShakaProvider(video, engine, options) {
     },
     subscribeErrors(listener){return subscribeShakaPlaybackErrors(video,engine,listener)},
     async loadSource(source) {
+      const admission = generation;
       const url = requireMediaUrl(requireSourceKind(source, 'shaka'), false);
-      audioCommand++;
-      qualityCommand++;
-      generation++;
-      textCommand++;
-      ids.clear();
-      await engine.load(url);
+      if (admission !== generation) return;
+      const request = invalidateCommands();
+      const load = engine.load;
+      if (request === generation) await load.call(engine, url);
     },
     ...(typeof engine.getAudioTracks === 'function' && typeof engine.selectAudioTrack === 'function' ? {
       getAudioTracks() {
@@ -170,8 +187,7 @@ export function createShakaProvider(video, engine, options) {
     setTextTrack(id) {
       if (id === null) {
         textCommand++;
-        if (typeof engine.setTextTrackVisibility === 'function') engine.setTextTrackVisibility(false);
-        else engine.selectTextTrack(null);
+        setTextVisibility(textCommand, false);
         return;
       }
       const admission = textCommand;
@@ -180,7 +196,7 @@ export function createShakaProvider(video, engine, options) {
       if (!track) throw new RangeError('Unknown Shaka text track');
       const command = ++textCommand;
       engine.selectTextTrack(track);
-      if (command === textCommand && typeof engine.setTextTrackVisibility === 'function') engine.setTextTrackVisibility(true);
+      if (command === textCommand) setTextVisibility(command, true);
     },
     subscribe(listener) {
       return subscribeTogether(listener, [
@@ -189,5 +205,5 @@ export function createShakaProvider(video, engine, options) {
       ], 'Shaka subscription failed', 'Shaka subscription cleanup failed');
     }
   };
-  return controls;
+  return withMediaLifetime(controls, invalidateCommands);
 }

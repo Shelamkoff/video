@@ -39,7 +39,9 @@ The native and Vimeo adapters subscribe to media events. Vimeo reads several SDK
 
 Vimeo selects audio tracks by language and kind when the SDK supports it. Choices with the same language and kind are merged. A newer validated selection supersedes pending lookups of the same track type. Turning off subtitles also cancels a pending subtitle selection. Loading another source or destroying the player invalidates outstanding track lookups, including late failures. Commands already sent to Vimeo keep their original result, even after teardown.
 
-If you use the Vimeo adapter directly, `provider.destroy?.()` removes its state and error listeners and prevents new requests. The application still owns the SDK instance and can reuse it with a fresh adapter.
+If you use the native, HLS.js, Shaka or Vimeo adapter directly, call `provider.destroy?.()` to remove its state and error listeners and prevent new requests. The application can reuse the same media element or SDK instance with a fresh adapter. When using a controller, `player.destroy()` handles this for you.
+
+Native, HLS.js and Shaka stop an unfinished track or quality change if a callback closes the player or loads another source. For example, closing the player during a subtitle switch prevents a follow-up command to show subtitles. Changes the browser or SDK already accepted stay in effect.
 
 Native fullscreen can target a containing element via `createNativeProvider(video, { fullscreenTarget })`. The target must belong to the same document. Native exit operations do nothing when another element owns the respective display mode. Call display-entry operations in response to a user gesture; browser restrictions still apply. YouTube display modes, manual quality and caption selection remain under its native controls. The API does not provide supported manual quality selection for YouTube.
 

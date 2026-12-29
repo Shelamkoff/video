@@ -1,3 +1,37 @@
+/** Retire adapter commands and subscriptions without disposing the borrowed media. */
+export function withMediaLifetime({subscribe,subscribeErrors,...controls},invalidate){
+  let destroyed=false;
+  const removers=new Set();
+  const guard=operation=>(...args)=>{
+    if(destroyed)throw new Error("Media provider has been destroyed");
+    return operation(...args);
+  };
+  const observe=register=>guard(listener=>{
+    const remove=register((...args)=>{if(!destroyed)listener(...args)});
+    const unsubscribe=()=>{if(removers.delete(unsubscribe))remove()};
+    removers.add(unsubscribe);
+    // A listener can close the adapter before registration returns.
+    if(destroyed)unsubscribe();
+    return unsubscribe;
+  });
+  for(const [name,operation] of Object.entries(controls))controls[name]=guard(operation);
+  return {
+    ...controls,
+    subscribe:observe(subscribe),
+    subscribeErrors:observe(subscribeErrors),
+    destroy(){
+      if(destroyed)return;
+      destroyed=true;
+      invalidate();
+      const failures=[];
+      for(const remove of removers){
+        try{remove()}catch(error){failures.push(error)}
+      }
+      if(failures.length)throw new AggregateError(failures,"Media subscription cleanup failed");
+    }
+  };
+}
+
 export function subscribeEvents(events,add,remove,listener,revoke=()=>{}){
   let active=true;
   const handler=()=>{if(active)listener()};
