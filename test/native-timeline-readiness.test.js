@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {createVideoPlayer} from '../src/index.js';
 import {createNativeProvider} from '../src/native.js';
 
 function ranges(values){
@@ -59,4 +60,26 @@ test('native timeline still suppresses old metadata during a managed source tran
   f.video.readyState=1;f.replace([[0,3]],[[0,20]]);
   assert.deepEqual(f.provider.getTimeline(),{buffered:[[0,3]],seekable:[[0,20]]});
   assert.deepEqual(f.reads,{buffered:1,seekable:1});
+});
+
+test('native goLive never seeks using a retiring resource or missing replacement metadata',async()=>{
+  const f=fixture(4),player=createVideoPlayer(f.provider);
+  Object.assign(f.video,{duration:Infinity,currentTime:4});
+  try{
+    await player.loadSource({kind:'native',src:'https://example.test/replacement.mp4'});
+    assert.equal(player.sourceLoading,false);
+    await assert.rejects(player.goLive(),RangeError);
+    assert.deepEqual(f.reads,{buffered:0,seekable:0});
+    assert.equal(f.video.currentTime,4);
+
+    f.video.currentSrc=f.video.src;f.video.readyState=0;
+    await assert.rejects(player.goLive(),RangeError);
+    assert.deepEqual(f.reads,{buffered:0,seekable:0});
+    assert.equal(f.video.currentTime,4);
+
+    f.video.readyState=1;f.replace([[30,40]],[[30,70]]);
+    await player.goLive();assert.equal(f.video.currentTime,70);
+    f.video.duration=80;
+    await assert.rejects(player.goLive(),RangeError);
+  }finally{player.destroy()}
 });

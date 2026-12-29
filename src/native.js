@@ -169,6 +169,7 @@ export function createNativeProvider(video,{fullscreenTarget=video}={}){
       }
     }:{}),
     goLive(){
+      if(transitioning()||video.readyState===0)throw new RangeError("Live seek range is unavailable");
       if(video.duration!==Infinity)throw new RangeError("No known native live stream");
       const ranges=video.seekable;
       if(!ranges?.length)throw new RangeError("Live seek range is unavailable");
