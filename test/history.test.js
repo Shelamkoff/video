@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createVideoPlayer} from '../src/index.js';
 import {createVideoPlaylist} from '../src/playlist.js';
 import {createVideoHistory} from '../src/history.js';
+import {createStitchedTimeline,createStitchedContentCoordinates} from '../src/ads/ssai.js';
 
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 async function flush(){for(let i=0;i<80;i++)await Promise.resolve()}
@@ -309,5 +310,73 @@ test('clearing another episode preserves a restore awaiting the current seek ran
     pending.resolve({buffered:[],seekable:[[0,100]]});
     assert.equal(await restoring,37);
     assert.deepEqual(f.seeks,[37]);
+  }finally{f.destroy()}
+});
+
+
+for(const kind of ['uninstall','source','blocked','mapping','control'])test('completed history read rechecks '+kind+' ownership before returning',async()=>{
+  let blocked=false,mapping=null,navigation;
+  const f=fixture({blocked:()=>blocked,...(kind==='mapping'?{coordinates:()=>mapping}:{})});
+  const read=f.storage.getItem;
+  try{
+    if(kind==='mapping')mapping=createStitchedContentCoordinates(f.player,createStitchedTimeline(100,[]));
+    f.update({currentTime:100,ended:true,live:false});
+    const completed=await f.history.save();
+    assert.equal(completed.completed,true);
+    await flush();
+    f.writes.length=0;f.changes.length=0;
+    f.storage.getItem=name=>{
+      f.storage.getItem=read;
+      const record=read(name);
+      if(kind==='uninstall')f.off();
+      if(kind==='source')navigation=f.playlist.next();
+      if(kind==='blocked')blocked=true;
+      if(kind==='mapping')mapping=null;
+      return record;
+    };
+    const result=await f.history.save();
+    if(navigation){await navigation;assert.equal(f.playlist.getState().current.id,'b')}
+    assert.deepEqual(result,kind==='control'?completed:null);
+    assert.deepEqual(f.history.get('a'),completed);
+    assert.deepEqual(f.writes,[]);
+    assert.deepEqual(f.changes,[]);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.destroy()}
+});
+
+test('a completed history storage read failure still rejects the explicit save',async()=>{
+  const f=fixture(),read=f.storage.getItem,failure=Error('read failed');
+  try{
+    f.update({currentTime:100,ended:true});
+    const completed=await f.history.save();
+    assert.equal(completed.completed,true);
+    await flush();f.writes.length=0;f.changes.length=0;
+    f.storage.getItem=()=>{throw failure};
+    await assert.rejects(f.history.save(),error=>error===failure);
+    f.storage.getItem=read;
+    assert.deepEqual(f.history.get('a'),completed);
+    assert.deepEqual(f.writes,[]);assert.deepEqual(f.changes,[]);
+  }finally{f.destroy()}
+});
+
+
+test('completed history ownership recheck preserves a clear invalidating that read',async()=>{
+  let clearOnCapture=false;
+  const f=fixture({blocked(){
+    if(clearOnCapture){clearOnCapture=false;f.history.clear('a')}
+    return false;
+  }}),read=f.storage.getItem;
+  try{
+    f.update({currentTime:100,ended:true});
+    assert.equal((await f.history.save()).completed,true);
+    await flush();f.changes.length=0;f.writes.length=0;
+    f.storage.getItem=name=>{
+      f.storage.getItem=read;
+      const record=read(name);clearOnCapture=true;return record;
+    };
+    assert.equal(await f.history.save(),null);
+    assert.equal(f.history.get('a'),null);
+    assert.deepEqual(f.writes,[key('a')]);
+    assert.deepEqual(f.changes,[[null,'a']]);
   }finally{f.destroy()}
 });

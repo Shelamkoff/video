@@ -63,6 +63,9 @@ export function createVideoHistory(player,playlist,{
   function persist(binding,state,ticket){
     if(!current(binding)||ticket<=lastWrite||!usable(state))return null;
     const old=get(binding.itemId);
+    // Even a completed-record fast path returns an observation of this
+    // binding. A storage callback can retire it before the read returns.
+    if(old?.completed&&!current(binding))return null;
     if(ticket<=lastWrite)return null;
     if(old?.completed)return old;
     const completed=state.ended===true;
