@@ -3,7 +3,7 @@
  * auto-advance observer. The caller routes playback through the ad controller.
  */
 export function createAdPlaylistCompletion(player,playlist,play,{beforeNext}={}){
-  if(!player||typeof player.getState!=='function'||!playlist||typeof playlist.getState!=='function'||typeof playlist.next!=='function'||typeof play!=='function'||(beforeNext!==undefined&&typeof beforeNext!=='function'))throw new TypeError('Expected a player, playlist and coordinated play command');
+  if(!player||typeof player.getState!=='function'||typeof player.subscribe!=='function'||!playlist||typeof playlist.getState!=='function'||typeof playlist.next!=='function'||typeof play!=='function'||(beforeNext!==undefined&&typeof beforeNext!=='function'))throw new TypeError('Expected a player, playlist and coordinated play command');
   return async ({sourceRevision,signal})=>{
     if(signal.aborted||player.destroyed||player.sourceLoading||player.sourceRevision!==sourceRevision)return;
     const before=playlist.getState();
@@ -22,8 +22,28 @@ export function createAdPlaylistCompletion(player,playlist,play,{beforeNext}={})
       if(!proceed||!valid())return;
     }
     // Even the no-countdown path must not navigate after a replay or seek.
-    const state=await player.getState();
-    if(!valid()||state.ended!==true||state.loading===true||state.live===true||state.seeking===true)return;
+    // A same-source notification can supersede an asynchronous ended sample.
+    // Observe only while checking it, then release before our own navigation.
+    let dirty=false,state,cancel;
+    const cancelled=new Promise(resolve=>{cancel=()=>resolve(null)});
+    const unsubscribe=player.subscribe(()=>{
+      dirty=true;
+      if(player.destroyed||player.sourceLoading||player.sourceRevision!==sourceRevision)cancel();
+    });
+    try{
+      signal.addEventListener('abort',cancel,{once:true});
+      do{
+        if(!valid())return;
+        dirty=false;
+        state=await Promise.race([player.getState(),cancelled]);
+        if(!valid())return;
+      }while(dirty);
+    }finally{
+      signal.removeEventListener('abort',cancel);
+      cancel();
+      unsubscribe();
+    }
+    if(!valid()||state?.ended!==true||state.loading===true||state.live===true||state.seeking===true)return;
     const accepted=await playlist.next({expectedRevision:before.revision,expectedSourceRevision:sourceRevision,play:false,signal});
     // A source change performed by this command invalidates the old end signal.
     // Revalidate the accepted selection instead of relying on that signal.
