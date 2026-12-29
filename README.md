@@ -503,7 +503,7 @@ Setup must return undefined (as enforced by the TypeScript contract). Plugin met
 | `getTextTracks()`, `setTextTrack(id)` | Enumerate captions/subtitles and select an id from the current list, or pass null to disable them; native, Vimeo, HLS.js (manifest subtitles), Shaka. |
 | `getQualities()`, `setQuality(id)` | Enumerate and select provider qualities by id; Vimeo (subject to availability), HLS.js and Shaka. |
 | `getTimeline()` | Frozen, sorted, disjoint buffered and seekable time ranges in seconds. Overlapping or touching ranges are merged; invalid ranges reject. Native, HLS.js, Shaka and Vimeo. |
-| `getDisplayState()` | Observed fullscreen and picture-in-picture status; unknown values are null. |
+| `getDisplayState()` | Observed fullscreen and picture-in-picture status; unknown values are null. Native-view toggles and the fullscreen shortcut are unavailable until their corresponding state is observed; direct provider commands remain independently available. |
 | `requestFullscreen()`, `exitFullscreen()` | Request or exit fullscreen when supported. |
 | `requestPictureInPicture()`, `exitPictureInPicture()` | Request or exit picture-in-picture when supported. |
 | `use(plugin)` | Synchronously install a plugin and return its uninstaller. |

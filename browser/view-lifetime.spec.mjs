@@ -214,6 +214,7 @@ test('view updates dynamic controls and shortcuts and isolates obsolete settings
       setMuted:value=>calls.push(['mute',value]),setVolume:value=>calls.push(['volume',value]),
       seek:value=>calls.push(['seek',value]),requestFullscreen:()=>calls.push(['fullscreen']),
       exitFullscreen(){},requestPictureInPicture:()=>calls.push(['pip']),exitPictureInPicture(){},
+      getDisplayState:()=>({fullscreen:false,pictureInPicture:false}),
       setPlaybackRate:value=>calls.push(['rate',value]),
       getQualities:()=>oldChoices,setQuality:id=>calls.push(['quality',id])
     });
@@ -568,3 +569,12 @@ for(const scenario of ['replace','unchanged','remove','stale']){
     }
   });
 }
+
+test('display toggles require an observed active or inactive state',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {inspectDisplayControls}=await import('/browser/display-controls-scenario.mjs');
+    return inspectDisplayControls(document);
+  });
+  const {expectedDisplayControls}=await import('./display-controls-scenario.mjs');
+  expect(result).toEqual(expectedDisplayControls);
+});

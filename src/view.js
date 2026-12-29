@@ -320,7 +320,27 @@ export function mountVideoView(root, player, options) {
     return null;
   }
 
+  function canToggleFullscreen(c) {
+    return c.fullscreen&&c.displayState&&typeof display?.fullscreen==='boolean';
+  }
+
+  function canTogglePiP(c) {
+    return c.pictureInPicture&&c.displayState&&typeof display?.pictureInPicture==='boolean';
+  }
+
+  function syncDisplayControls(c) {
+    fullscreen.disabled=!canToggleFullscreen(c);
+    pip.disabled=!canTogglePiP(c);
+    const shortcuts=['Space','K',...(c.mute?['M']:[]),...(!fullscreen.disabled?['F']:[]),...(c.seek?['ArrowLeft','ArrowRight']:[])].join(' ');
+    const owned=addedAttributes.get('aria-keyshortcuts');
+    if(owned!==undefined&&root.getAttribute('aria-keyshortcuts')===owned){
+      setAttribute(root,'aria-keyshortcuts',shortcuts);
+      addedAttributes.set('aria-keyshortcuts',shortcuts);
+    }
+  }
+
   function syncControls(c) {
+    syncDisplayControls(c);
     if(controlCapabilities&&controlKeys.every(key=>controlCapabilities[key]===c[key]))return;
     controlCapabilities=c;
     mute.hidden=!c.mute;volume.hidden=!c.volume;fullscreen.hidden=!c.fullscreen;pip.hidden=!c.pictureInPicture;
@@ -340,12 +360,6 @@ export function mountVideoView(root, player, options) {
       // Keep admitted commands reserved until their acknowledgement, even
       // if their capability temporarily disappears.
       if(!pendingSettings.has(select))select.removeAttribute('aria-disabled');
-    }
-    const shortcuts=['Space','K',...(c.mute?['M']:[]),...(c.fullscreen?['F']:[]),...(c.seek?['ArrowLeft','ArrowRight']:[])].join(' ');
-    const owned=addedAttributes.get('aria-keyshortcuts');
-    if(owned!==undefined&&root.getAttribute('aria-keyshortcuts')===owned){
-      setAttribute(root,'aria-keyshortcuts',shortcuts);
-      addedAttributes.set('aria-keyshortcuts',shortcuts);
     }
     updateChapters(c);
     if(settingsChanged&&!menu.hidden)populateMenu();
@@ -648,6 +662,7 @@ export function mountVideoView(root, player, options) {
     latestState=null;latestTimeline=null;latestDisplay=null;
     observedRevision=player.sourceRevision;
     state=null;display=null;bounds=null;scrubbing=false;
+    syncDisplayControls(player.capabilities);
     resetGesture();hidePreview();
     if(!menu.hidden)closeMenu();
     pendingSettings.clear();settingReads.clear();
@@ -897,6 +912,7 @@ export function mountVideoView(root, player, options) {
   }
 
   function toggleFullscreen() {
+    if(!canToggleFullscreen(player.capabilities))return;
     return display?.fullscreen ? player.exitFullscreen() : player.requestFullscreen();
   }
 
@@ -979,7 +995,7 @@ export function mountVideoView(root, player, options) {
       setAttribute(volume,'aria-valuetext',Math.round(Number(volume.value)*100)+'%');
       if(player.capabilities.volume&&state?.volume!=null)run(() => player.setVolume(Number(volume.value)),{preference:'volume'});
     });
-    listen(fullscreen, 'click', () => {if(player.capabilities.fullscreen)run(toggleFullscreen)});
+    listen(fullscreen, 'click', () => {if(canToggleFullscreen(player.capabilities))run(toggleFullscreen)});
     listen(settings, 'click', () => {
       if (!menu.hidden) closeMenu();
       else if(!settings.hidden)openMenu();
@@ -994,7 +1010,7 @@ export function mountVideoView(root, player, options) {
     listen(quality,'change',()=>updateSetting(quality,value=>player.setQuality(value),'quality'));
     listen(audio,'change',()=>updateSetting(audio,value=>player.setAudioTrack(value),'audio'));
     listen(captions,'change',()=>updateSetting(captions,value=>player.setTextTrack(value || null),'text'));
-    listen(pip, 'click', () => {if(player.capabilities.pictureInPicture)run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture())});
+    listen(pip, 'click', () => {if(canTogglePiP(player.capabilities))run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture())});
     listen(goLive,'click',()=>{if(player.capabilities.goLive&&state?.live===true&&bounds)run(()=>player.goLive())});
     listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });
     listen(seek, 'change', () => {
@@ -1035,7 +1051,7 @@ export function mountVideoView(root, player, options) {
       switch (event.key.toLowerCase()) {
         case ' ': case 'k': action = togglePlayback; break;
         case 'm': if (c.mute&&state?.muted!=null) {action = () => player.setMuted(!state.muted);preference='muted'} break;
-        case 'f': if (c.fullscreen) action = toggleFullscreen; break;
+        case 'f': if (canToggleFullscreen(c)) action = toggleFullscreen; break;
         case 'arrowleft': case 'arrowright':
           if (bounds && c.seek) action = () => player.seek(clamp((state?.currentTime ?? bounds.start) + (event.key === 'ArrowLeft' ? -5 : 5), bounds.start, bounds.end));
           break;
@@ -1047,7 +1063,7 @@ export function mountVideoView(root, player, options) {
     if (originalTabindex === null) root.tabIndex = 0;
     defaultAttribute('role','group');
     if(!root.hasAttribute('aria-labelledby'))defaultAttribute('aria-label',accessibleLabel);
-    defaultAttribute('aria-keyshortcuts',['Space','K',...(c.mute?['M']:[]),...(c.fullscreen?['F']:[]),...(c.seek?['ArrowLeft','ArrowRight']:[])].join(' '));
+    defaultAttribute('aria-keyshortcuts',['Space','K',...(c.mute?['M']:[]),...(canToggleFullscreen(c)?['F']:[]),...(c.seek?['ArrowLeft','ArrowRight']:[])].join(' '));
     root.append(layer);
     video.controls = false;
     setMetadata(options);
