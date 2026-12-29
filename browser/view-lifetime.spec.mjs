@@ -4,6 +4,42 @@ test.beforeEach(async({page})=>{
   await page.goto('/browser/streaming.html');
 });
 
+test('AirPlay button follows changes to both media attributes and releases its slot',async({page})=>{
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {createRemotePlaybackPlugin}=await import('/src/remote-playback.js');
+    const video=document.querySelector('#media'),slot=document.createElement('div');
+    slot.id='route-slot';document.body.append(slot);
+    // Use real media attributes and MutationObserver. Only the receiver picker is simulated.
+    const route=window.routeTest={prompts:0};
+    Object.defineProperties(video,{
+      remote:{value:undefined},
+      webkitShowPlaybackTargetPicker:{value(){route.prompts++}}
+    });
+    video.setAttribute('x-webkit-airplay','deny');
+    route.player=createVideoPlayer(createNativeProvider(video));
+    route.remove=route.player.use(createRemotePlaybackPlugin(video,slot));
+  });
+  const button=page.locator('#route-slot button'),video=page.locator('#media');
+  try{
+    await expect(button).toHaveCount(1);
+    await expect(button).toBeHidden();
+    await video.evaluate(el=>el.removeAttribute('x-webkit-airplay'));
+    await expect(button).toBeVisible();
+    await expect(button).toHaveAccessibleName('AirPlay');
+    await button.click();
+    await video.evaluate(el=>el.setAttribute('disableremoteplayback',''));
+    await expect(button).toBeHidden();
+    await video.evaluate(el=>el.removeAttribute('disableremoteplayback'));
+    await expect(button).toBeVisible();
+    await button.click();
+    expect(await page.evaluate(()=>window.routeTest.prompts)).toBe(2);
+    await page.evaluate(()=>window.routeTest.remove());
+    await expect(button).toHaveCount(0);
+  }finally{await page.evaluate(()=>window.routeTest.player.destroy())}
+});
+
 test('view restores native controls, DOM and subscriptions even when preview cleanup fails',async({page})=>{
   await page.addStyleTag({url:'/src/styles.css'});
   await page.evaluate(async()=>{

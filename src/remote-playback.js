@@ -16,11 +16,17 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
     }catch{/* Observers cannot prevent cleanup. */}
   };
   const assertActive=()=>{if(destroyed)throw new Error('Remote playback has been destroyed')};
+  function disabled(){
+    if(video.disableRemotePlayback===true)return true;
+    // Older WebKit exposes the picker without reflecting the standard attribute.
+    return mode==='airplay'&&(video.hasAttribute?.('disableremoteplayback')===true||
+      video.getAttribute?.('x-webkit-airplay')?.toLowerCase()==='deny');
+  }
   function snapshot(){
     const connected=mode==='airplay'?video.webkitCurrentPlaybackTargetIsWireless===true:false;
     const observed=mode==='remote'?remote.state:null;
     const state=['connecting','connected','disconnected'].includes(observed)?observed:mode==='airplay'?(connected?'connected':'disconnected'):null;
-    const enabled=mode!==null&&video.disableRemotePlayback!==true;
+    const enabled=mode!==null&&!disabled();
     return Object.freeze({mode,supported:enabled,available:enabled?availability:null,state});
   }
   function notify(){
@@ -54,7 +60,7 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
     cancelWatch(current.id,current.retiredByPolicy);
   }
   function start(){
-    if(!mode||video.disableRemotePlayback===true||destroyed)return;
+    if(!mode||disabled()||destroyed)return;
     const current={active:true,watching:false,id:undefined,removers:[]};
     monitor=current;
     const listen=(target,name,fn)=>{
@@ -106,10 +112,9 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
     try{observer?.disconnect()}catch(error){report(error)}
   }
   function observePolicy(){
-    // The standard disableRemotePlayback property reflects this attribute.
-    // Keep observing it while subscribed even when no watch is permitted.
+    // Keep observing the host policy while availability monitoring is disabled.
     const Observer=video.ownerDocument?.defaultView?.MutationObserver;
-    if(mode!=='remote'||typeof Observer!=='function')return;
+    if(!mode||typeof Observer!=='function')return;
     const observer=new Observer(()=>{
       if(destroyed||policyObserver!==observer||!listeners.size)return;
       // Even if disable and re-enable were coalesced in one delivery, the
@@ -120,7 +125,9 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
       try{start()}catch(error){report(error)}
     });
     policyObserver=observer;
-    observer.observe(video,{attributes:true,attributeFilter:['disableremoteplayback']});
+    const attributeFilter=['disableremoteplayback'];
+    if(mode==='airplay')attributeFilter.push('x-webkit-airplay');
+    observer.observe(video,{attributes:true,attributeFilter});
   }
   return Object.freeze({
     getState(){assertActive();return snapshot()},
@@ -162,7 +169,7 @@ export function createRemotePlaybackPlugin(video,slot,options) {
       const remote=createRemotePlayback(video,options);
       onCleanup(()=>remote.destroy());
       const initial=remote.getState();
-      if(!initial.supported&&initial.mode!=='remote')return;
+      if(initial.mode===null)return;
       const button=slot.ownerDocument.createElement('button');
       button.type='button';
       button.className='vp-button';

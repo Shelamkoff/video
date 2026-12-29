@@ -1,4 +1,5 @@
 import {resolveContentCoordinates,projectContentState,planContentSeek} from './content-time.js';
+import {createPositionStorage} from './position-storage.js';
 
 function identifier(value,name){
   if(typeof value!=='string'||!value.trim())throw new TypeError(name+' must be nonempty');
@@ -26,12 +27,13 @@ export function createVideoHistory(player,playlist,{
   if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   const items=playlist.getState().items,ids=new Set(items.map(item=>item.id));
   const storageKey=itemId=>'video.history.v1:'+JSON.stringify([key,itemId]);
+  const positions=createPositionStorage(storage);
   let active=false,disposed=false,sequence=0,lastWrite=0,restoreSequence=0;
   let observation=null,token=null,dirty=false,previous=null;
   function checkId(itemId){if(!ids.has(itemId))throw new RangeError('Unknown history item')}
   function get(itemId){
     checkId(itemId);
-    const raw=storage.getItem(storageKey(itemId));
+    const raw=positions.getItem(storageKey(itemId));
     if(typeof raw!=='string'||raw.length>2048)return null;
     let value;
     try{value=JSON.parse(raw)}catch{return null}
@@ -61,6 +63,7 @@ export function createVideoHistory(player,playlist,{
   function persist(binding,state,ticket){
     if(!current(binding)||ticket<=lastWrite||!usable(state))return null;
     const old=get(binding.itemId);
+    if(ticket<=lastWrite)return null;
     if(old?.completed)return old;
     const completed=state.ended===true;
     const position=completed?state.duration:state.currentTime;
@@ -71,7 +74,8 @@ export function createVideoHistory(player,playlist,{
     // Storage and clock are synchronous trusted application boundaries.
     if(!current(binding)||ticket<=lastWrite)return null;
     if(old&&old.position===position&&old.duration===state.duration&&old.completed===completed){lastWrite=ticket;return old}
-    storage.setItem(storageKey(binding.itemId),JSON.stringify({position,duration:state.duration,completed,updatedAt}));
+    const saved=positions.setItem(storageKey(binding.itemId),JSON.stringify({position,duration:state.duration,completed,updatedAt}));
+    if(!saved)return null;
     lastWrite=ticket;
     changed(binding.itemId,record);
     return record;
@@ -190,7 +194,7 @@ export function createVideoHistory(player,playlist,{
       if(active&&playlist.getState().current?.id===itemId){
         lastWrite=++sequence;restoreSequence++;
       }
-      storage.removeItem(storageKey(itemId));changed(itemId,null);
+      positions.removeItem(storageKey(itemId),()=>changed(itemId,null));
     }
   });
 }

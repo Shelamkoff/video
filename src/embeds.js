@@ -99,7 +99,11 @@ export function createYouTubeSourceFactory(Player,{container,width=640,height=36
             if(disposed)return;
             const code=String(event?.data??'error');
             const error={provider:'youtube',code,message:'YouTube playback error ('+code+')',fatal:true};
-            if(!ready){initialError??=new Error(error.message);rejectReady(initialError);return}
+            if(!ready){
+              initialError??=Object.assign(new Error(error.message),error);
+              rejectReady(initialError);
+              return;
+            }
             for(const listener of [...errors])if(errors.has(listener))listener(error);
           }
         }

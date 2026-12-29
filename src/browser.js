@@ -1,4 +1,4 @@
-import { normalizeVideoSource, requireMediaUrl, sessionSource } from './source.js';
+import { normalizeVideoSource, requireMediaUrl, sessionSource, youtubeIdFromUrl } from './source.js';
 import { createVideoPlayer } from './index.js';
 import { createNativeProvider } from './native.js';
 import { createHlsProvider } from './hls.js';
@@ -10,7 +10,6 @@ export class VideoSourceInUseError extends Error {
   constructor(){super('A video source session already owns this media element');this.name='VideoSourceInUseError'}
 }
 
-const youtubeHosts = new Set(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtube-nocookie.com','www.youtube-nocookie.com','youtu.be']);
 const vimeoHosts = new Set(['vimeo.com','www.vimeo.com','player.vimeo.com']);
 
 /** Determine a source without fetching it, following redirects or loading an SDK. */
@@ -22,15 +21,8 @@ export function resolveVideoSource(input, { baseURL } = {}) {
   requireMediaUrl(url.href,true);
   const host = url.hostname;
   const path = url.pathname;
-  if (url.protocol !== 'blob:' && youtubeHosts.has(host)) {
-    if (url.port) throw new TypeError('Unsupported YouTube URL port');
-    let id;
-    if (host === 'youtu.be') id = /^\/([^/]+)\/?$/.exec(path)?.[1];
-    else if (path === '/watch') id = url.searchParams.get('v');
-    else id = /^\/(?:embed|shorts|live)\/([^/]+)\/?$/.exec(path)?.[1];
-    if (!/^[A-Za-z0-9_-]{11}$/.test(id ?? '')) throw new TypeError('URL does not identify a YouTube video');
-    return Object.freeze({kind:'youtube',src:id});
-  }
+  const youtubeId=youtubeIdFromUrl(url);
+  if (youtubeId!==null) return Object.freeze({kind:'youtube',src:youtubeId});
   if (url.protocol !== 'blob:' && vimeoHosts.has(host)) {
     if (url.protocol !== 'https:' || url.port) throw new TypeError('Expected a Vimeo HTTPS URL');
     const match = host === 'player.vimeo.com'

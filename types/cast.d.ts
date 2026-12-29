@@ -1,6 +1,8 @@
 import type {VideoProvider} from './index.js';
 
 export interface CastMediaStatus {
+  /** Cast media identity, when exposed by the receiver SDK. */
+  readonly mediaSessionId?: number;
   readonly playerState: string;
   readonly idleReason?: string | null;
   readonly media?: {readonly duration?: number | null; readonly streamType?: string} | null;

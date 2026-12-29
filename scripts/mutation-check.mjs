@@ -7,6 +7,18 @@ import {fileURLToPath} from 'node:url';
 // A deterministic set of deliberately selected contract violations. This is
 // not an exhaustive source-wide mutation score.
 const mutants=[
+  ["AirPlay can reappear when initially disabled","src/remote-playback.js","if(initial.mode===null)return;","if(!initial.supported&&initial.mode!=='remote')return;","test/remote-playback.test.js"],
+  ["AirPlay respects the standard attribute without a reflected property","src/remote-playback.js","video.hasAttribute?.('disableremoteplayback')===true||","","test/remote-playback.test.js"],
+  ["AirPlay monitors host policy","src/remote-playback.js","if(!mode||typeof Observer!=='function')return;","if(mode!=='remote'||typeof Observer!=='function')return;","test/remote-playback.test.js"],
+  ["Cast checks the receiver media session id","src/cast.js","if(latest!==id)throw new Error('Cast media session changed');","","test/cast-command-admission.test.js"],
+  ["Cast rejects a command superseded by a direct load","src/cast.js","if(revision!==observationRevision)throw new Error('Cast media session changed');","","test/cast-command-admission.test.js"],
+  ["YouTube preserves initial playback error fields","src/embeds.js","Object.assign(new Error(error.message),error)","new Error(error.message)","test/embeds.test.js"],
+  ["YouTube preserves unavailable volume","src/youtube.js","Number.isFinite(volume)&&volume>=0&&volume<=100?volume/100:null","volume/100","test/youtube-source-observation.test.js"],
+  ["YouTube mobile URL cue confirmation","src/source.js","'m.youtube.com',","","test/youtube-source-observation.test.js"],
+  ["a pending clear hides the old position","src/position-storage.js","pending.get(key)?.clear?null:storage.getItem(key)","storage.getItem(key)","test/resume.test.js"],
+  ["a clear during storage wins over the outer write","src/position-storage.js","current.clear=true;","","test/resume.test.js"],
+  ["history suppresses cancelled write notifications","src/history.js","if(!saved)return null;","","test/history.test.js"],
+  ["history rechecks a completed record retrieved during a clear","src/history.js","if(ticket<=lastWrite)return null;","","test/history.test.js"],
   ["native chapter records rollback before registration","src/chapters.js","    removers.push(()=>target.removeEventListener(name,handler,capture));\n    target.addEventListener(name,handler,capture);","    target.addEventListener(name,handler,capture);\n    removers.push(()=>target.removeEventListener(name,handler,capture));","test/native-chapter-cleanup.test.js"],
   ["native chapter restores owned mode despite failed unsubscription","src/chapters.js","try{track.removeEventListener('cuechange',refresh)}catch(error){failures.push(error)}","track.removeEventListener('cuechange',refresh);","test/native-chapter-cleanup.test.js"],
   ["native chapter preserves both cleanup failures","src/chapters.js","    if(failures.length)throw new AggregateError(failures,'Native chapter track cleanup failed');","    if(failures.length)throw failures[0];","test/native-chapter-cleanup.test.js"],

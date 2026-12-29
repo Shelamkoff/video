@@ -62,6 +62,20 @@ test('Safari AirPlay fallback observes wireless target and cleans all listeners'
   controller.destroy();video.emit('webkitcurrentplaybacktargetiswirelesschanged');
   assert.equal(notices,2);
 });
+test('AirPlay honors a present disable attribute on media without the reflected property',async()=>{
+  let disabled=true,prompts=0;
+  const media={...boundary(),hasAttribute:name=>disabled&&name==='disableremoteplayback',
+    webkitShowPlaybackTargetPicker(){prompts++}};
+  const controller=createRemotePlayback(media);
+  try{
+    assert.equal(controller.getState().supported,false);
+    await assert.rejects(controller.prompt(),/unavailable/);
+    disabled=false;
+    await controller.prompt();
+    assert.equal(prompts,1);
+  }finally{controller.destroy()}
+});
+
 test('disabled and unavailable playback cannot prompt or install monitoring',async()=>{
   let watched=0;
   const remote={...boundary(),prompt(){throw Error('must not prompt')},watchAvailability(){watched++},cancelWatchAvailability(){}};
@@ -73,7 +87,7 @@ test('disabled and unavailable playback cannot prompt or install monitoring',asy
   assert.equal(unsupported.getState().mode,null);unsupported.destroy();
 });
 
-function policyFixture(initiallyDisabled=false){
+function policyFixture(initiallyDisabled=false,airplay=false){
   const watches=new Map(),observers=new Set(),cancelled=[];
   let disabled=initiallyDisabled,next=0;
   const remote={...boundary(),state:'disconnected',prompt(){},
@@ -85,10 +99,14 @@ function policyFixture(initiallyDisabled=false){
     }};
   class Observer{
     constructor(callback){this.callback=callback}
-    observe(target,options){assert.equal(target,video);assert.deepEqual(options.attributeFilter,['disableremoteplayback']);observers.add(this)}
+    observe(target,options){
+      assert.equal(target,video);
+      assert.deepEqual(options.attributeFilter,airplay?['disableremoteplayback','x-webkit-airplay']:['disableremoteplayback']);
+      observers.add(this);
+    }
     disconnect(){observers.delete(this)}
   }
-  const video={...boundary(),remote,ownerDocument:{defaultView:{MutationObserver:Observer}},
+  const video={...boundary(),...(airplay?{webkitShowPlaybackTargetPicker(){}}:{remote}),ownerDocument:{defaultView:{MutationObserver:Observer}},
     get disableRemotePlayback(){return disabled}};
   return {video,watches,observers,cancelled,
     setDisabled(value){disabled=value;if(value)watches.clear()},
@@ -125,8 +143,8 @@ test('standard remote availability watches recover on host policy changes while 
   }finally{controller.destroy()}
 });
 
-test('standard remote picker mounted while disabled becomes visible after policy re-enable',async()=>{
-  const f=policyFixture(true),children=[];
+for(const airplay of [false,true])test((airplay?'AirPlay':'standard remote')+' picker mounted while disabled becomes visible after policy re-enable',async()=>{
+  const f=policyFixture(true,airplay),children=[];
   const document={createElement(){
     return {...boundary(),setAttribute(){},remove(){children.splice(children.indexOf(this),1)}};
   }};
@@ -136,9 +154,42 @@ test('standard remote picker mounted while disabled becomes visible after policy
     player.use(createRemotePlaybackPlugin(f.video,slot));
     assert.equal(children.length,1);assert.equal(children[0].hidden,true);assert.equal(f.watches.size,0);
     f.setDisabled(false);f.deliver();await flush();
-    f.publish(true);assert.equal(children[0].hidden,false);assert.equal(f.watches.size,1);
+    f.publish(true);assert.equal(children[0].hidden,false);assert.equal(f.watches.size,airplay?0:1);
+    f.setDisabled(true);f.deliver();await flush();
+    assert.equal(children[0].hidden,true);
   }finally{player.destroy()}
   await flush();assert.equal(children.length,0);assert.equal(f.watches.size,0);assert.equal(f.observers.size,0);
+});
+
+test('AirPlay respects the host policy and starts fresh after a disabled interval',async()=>{
+  const f=policyFixture(false,true),states=[];
+  let policy=null,prompts=0;
+  f.video.getAttribute=name=>name==='x-webkit-airplay'?policy:null;
+  f.video.webkitShowPlaybackTargetPicker=()=>{prompts++};
+  const controller=createRemotePlayback(f.video),off=controller.subscribe(state=>states.push(state));
+  const available=value=>f.video.emit('webkitplaybacktargetavailabilitychanged',{availability:value});
+  try{
+    available('available');
+    assert.equal(states.at(-1).available,true);
+    policy='DENY';
+    await assert.rejects(controller.prompt(),/unavailable/);
+    f.deliver();
+    assert.equal(states.at(-1).supported,false);
+    const count=states.length;
+    available('available');
+    assert.equal(states.length,count);
+    policy=null;f.deliver();
+    assert.equal(states.at(-1).supported,true);
+    assert.equal(states.at(-1).available,null);
+    available('not-available');
+    assert.equal(states.at(-1).available,false);
+    available('available');await controller.prompt();
+    assert.equal(prompts,1);
+    off();assert.equal(f.observers.size,0);
+    const final=states.length;
+    available('not-available');f.deliver();
+    assert.equal(states.length,final);
+  }finally{controller.destroy()}
 });
 
 test('route picker plugin removes its button and ignores late prompt rejection after uninstall',async()=>{

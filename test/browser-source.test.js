@@ -11,8 +11,11 @@ test('URL resolver recognizes only supported YouTube video forms',()=>{
     'https://youtube.com/shorts/'+id,
     'https://youtube.com/live/'+id
   ]) assert.deepEqual(resolveVideoSource(url),{kind:'youtube',src:id});
-  for(const url of ['https://youtube.com/playlist?list=x','https://youtube.com/watch?v=wrong','https://youtu.be/'+id+'/extra'])
-    assert.throws(()=>resolveVideoSource(url),TypeError);
+  for(const url of ['https://youtube.com/playlist?list=x','https://youtube.com/watch?v=wrong','https://youtu.be/'+id+'/extra',
+    'https://www.youtube.com/watch','https://youtube.com/watch?v=0'+id,'https://youtube.com/embed/'+id+'0',
+    'https://youtu.be/other/'+id,'https://youtube.com/foo/shorts/'+id,'https://youtube.com/live/'+id+'/extra'])
+    assert.throws(()=>resolveVideoSource(url),{name:'TypeError',message:/identify a YouTube video/});
+  assert.throws(()=>resolveVideoSource('https://youtube.com:8443/watch?v='+id),/YouTube URL port/);
   assert.equal(resolveVideoSource('https://youtube.com.evil.example/watch?v='+id).kind,'native');
 });
 test('resolver preserves signed URLs, private Vimeo hashes and explicit source kinds',()=>{
@@ -21,6 +24,7 @@ test('resolver preserves signed URLs, private Vimeo hashes and explicit source k
   assert.deepEqual(resolveVideoSource('/stream.M3U8?token=abc'),{kind:'hls',src:'/stream.M3U8?token=abc'});
   assert.deepEqual(resolveVideoSource('stream.mpd',{baseURL:'https://cdn.example/path/'}),{kind:'shaka',src:'https://cdn.example/path/stream.mpd'});
   assert.equal(resolveVideoSource('blob:https://example.com/abc').kind,'native');
+  assert.equal(resolveVideoSource('http://media.example/movie.mp4').kind,'native');
   assert.deepEqual(resolveVideoSource({kind:'custom',src:'opaque'}),{kind:'custom',src:'opaque'});
   for(const url of ['javascript:alert(1)','data:text/html,test','https://u:p@youtube.com/watch?v='+id,'https://vimeo.com/channels/abc'])assert.throws(()=>resolveVideoSource(url),TypeError);
 });
@@ -124,12 +128,15 @@ test('failed or aborted opening releases element reservation after cleanup',asyn
   const source={kind:'custom',src:'movie'};
   let finishCleanup;
   const gate=new Promise(resolve=>{finishCleanup=resolve});
-  let cleanupStarted=false;
-  const failed=openVideoSource(source,{video,factories:{custom:()=>({...fixture(()=>{throw Error('load failed')}),dispose(){cleanupStarted=true;return gate}})}});
-  const rejected=assert.rejects(failed,/load failed/);
-  while(!cleanupStarted)await Promise.resolve();
-  await assert.rejects(openVideoSource(source,{video,factories:{custom:()=>fixture(()=>{})}}),VideoSourceInUseError);
-  finishCleanup();await rejected;
+  let startCleanup;
+  const cleanupStarted=new Promise(resolve=>{startCleanup=resolve});
+  const failed=openVideoSource(source,{video,factories:{custom:()=>({...fixture(()=>{throw Error('load failed')}),dispose(){startCleanup();return gate}})}});
+  // A failure before disposal must fail the test instead of spinning forever.
+  await Promise.race([cleanupStarted,failed.then(()=>assert.fail('Unexpectedly opened a failed source'))]);
+  try{
+    await assert.rejects(openVideoSource(source,{video,factories:{custom:()=>fixture(()=>{})}}),VideoSourceInUseError);
+  }finally{finishCleanup()}
+  await assert.rejects(failed,/load failed/);
   const controller=new AbortController();
   await assert.rejects(openVideoSource(source,{video,signal:controller.signal,factories:{custom:()=>{controller.abort();return fixture(()=>{})}}}),{name:'AbortError'});
   const next=await openVideoSource(source,{video,factories:{custom:()=>fixture(()=>{})}});

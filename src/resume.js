@@ -1,4 +1,5 @@
 import {resolveContentCoordinates,projectContentState,planContentSeek} from './content-time.js';
+import {createPositionStorage} from './position-storage.js';
 
 /**
  * A resume session owns one logical media key and one player source revision.
@@ -21,6 +22,7 @@ export function createVideoResume(player, {
   if(coordinates!==undefined&&typeof coordinates!=='function')throw new TypeError('Expected content coordinate resolver');
   const revision = player.sourceRevision;
   const storageKey = 'video.resume.v1:' + key;
+  const positions=createPositionStorage(storage);
   const current = () => !player.destroyed && player.sourceRevision === revision;
   let observationSequence=0,lastWrite=0,restoreSequence=0,lastWriteWasClear=false;
   // Both explicit saves and plugin observations move the throttle baseline.
@@ -48,10 +50,10 @@ export function createVideoResume(player, {
   function persist(state, sequence,mapping,valid=()=>validMapping(mapping)) {
     if (!valid() || sequence<=lastWrite || !validDuration(state)) return null;
     const complete=completed(state),time=state.currentTime,baseline=baselineRevision;
-    if (complete) storage.removeItem(storageKey);
+    if (complete) positions.removeItem(storageKey);
     else {
       if (!validPosition(time,state.duration)) return null;
-      storage.setItem(storageKey, String(time));
+      positions.setItem(storageKey, String(time));
     }
     // A synchronous storage hook can clear the key or replace the timeline.
     if(sequence<=lastWrite)return null;
@@ -78,7 +80,7 @@ export function createVideoResume(player, {
     const mapping=capture();if(mapping===null||!current())return null;
     const ticket=++restoreSequence,write=lastWrite;
     const restorable=()=>validMapping(mapping)&&ticket===restoreSequence&&write===lastWrite;
-    const raw=storage.getItem(storageKey);
+    const raw=positions.getItem(storageKey);
     if (typeof raw !== 'string' || !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(raw)) return null;
     const time=Number(raw);
     // Synchronous storage can also remove the session or destroy the player.
@@ -172,6 +174,6 @@ export function createVideoResume(player, {
     // Invalidate outstanding storage observations before invoking storage.
     lastWrite=++observationSequence;
     restoreSequence++;
-    storage.removeItem(storageKey);
+    positions.removeItem(storageKey);
   },plugin});
 }

@@ -81,6 +81,71 @@ for(const action of ['destroy','disconnect']){
   }
 }
 
+for(const name of ['play','pause','seek']){
+  test('Cast '+name+' rejects a replaced media session even on the same connected receiver',async()=>{
+    const f=fixture();
+    try{
+      f.media.mediaSessionId=1;
+      const next={mediaSessionId:2,[name](request,ok){f.calls.push('new '+name);ok()}};
+      duringLookup(f.media,name,()=>{f.session.getMediaSession=()=>next});
+      await assert.rejects(f.player[name](25),/Cast media session changed/);
+      assert.deepEqual(f.calls,[]);
+      await f.player[name](25);
+      assert.deepEqual(f.calls,['new '+name]);
+    }finally{f.player.destroy()}
+  });
+}
+
+test('Cast checks the sampled media id even if the SDK reuses the same object',async()=>{
+  const f=fixture();
+  try{
+    f.media.mediaSessionId=0;
+    duringLookup(f.media,'play',()=>{f.media.mediaSessionId=3});
+    await assert.rejects(f.player.play(),/Cast media session changed/);
+    assert.deepEqual(f.calls,[]);
+  }finally{f.player.destroy()}
+});
+
+test('Cast does not dispatch an old command after a direct provider load during lookup',async()=>{
+  const f=fixture();
+  let loading;
+  try{
+    duringLookup(f.media,'seek',()=>{loading=f.provider.loadSource(source)});
+    await assert.rejects(f.player.seek(10),/Cast media session changed/);
+    await loading;
+    assert.deepEqual(f.calls,['loadMedia']);
+  }finally{f.player.destroy()}
+});
+
+test('Cast accepts another wrapper for the same id and keeps a dispatched acknowledgement',async()=>{
+  const f=fixture();
+  let finish,id=7;
+  f.session.getMediaSession=()=>({
+    mediaSessionId:id,
+    play(request,ok){f.calls.push('play');finish=ok}
+  });
+  try{
+    const playing=f.player.play();
+    assert.deepEqual(f.calls,['play']);
+    id=8;finish();
+    await playing;
+  }finally{f.player.destroy()}
+});
+
+test('Cast disconnecting during the final media id check prevents dispatch',async()=>{
+  const f=fixture();
+  let reads=0;
+  f.media.mediaSessionId=4;
+  f.session.getMediaSession=()=>{
+    if(++reads===2)f.session.state='SESSION_ENDED';
+    return f.media;
+  };
+  try{
+    await assert.rejects(f.player.play(),/No active Cast/);
+    assert.deepEqual(f.calls,[]);
+  }finally{f.player.destroy()}
+});
+
 test('Cast checks provider lifetime after observing connection before looking up media',async()=>{
   const f=fixture();
   let mediaReads=0;

@@ -213,6 +213,79 @@ test('starting playback while restoration awaits the timeline prevents a late se
   f.destroy();
 });
 
+for(const when of ['before','after'])test('a history clear '+when+' the underlying write suppresses stale notifications',async()=>{
+  const f=fixture(),write=f.storage.setItem;
+  try{
+    f.update({currentTime:12});
+    await f.history.save();
+    f.changes.length=0;
+    f.storage.setItem=(name,value)=>{
+      f.storage.setItem=write;
+      if(when==='after')write(name,value);
+      f.history.clear('a');
+      assert.equal(f.history.get('a'),null);
+      if(when==='before')write(name,value);
+    };
+    f.update({currentTime:31});
+    assert.equal(await f.history.save(),null);
+    assert.equal(f.history.get('a'),null);
+    assert.equal(f.values.has(key('a')),false);
+    assert.deepEqual(f.changes,[[null,'a']]);
+    assert.equal((await f.history.save()).position,31);
+  }finally{f.destroy()}
+});
+
+test('history clears deduplicate same-key removal callbacks without blocking a different episode',async()=>{
+  const f=fixture(),remove=f.storage.removeItem;
+  try{
+    f.update({currentTime:12});
+    await f.history.save();
+    f.changes.length=0;f.writes.length=0;
+    f.storage.removeItem=name=>{
+      f.storage.removeItem=remove;
+      f.history.clear('a');
+      f.history.clear('b');
+      remove(name);
+    };
+    f.history.clear('a');
+    assert.deepEqual(f.writes,[key('b'),key('a')]);
+    assert.deepEqual(f.changes,[[null,'b'],[null,'a']]);
+  }finally{f.destroy()}
+});
+
+test('a completed history read cleared inside getItem cannot become the result of a new save',async()=>{
+  const f=fixture(),read=f.storage.getItem;
+  try{
+    f.update({currentTime:100,ended:true});
+    assert.equal((await f.history.save()).completed,true);
+    f.storage.getItem=name=>{
+      f.storage.getItem=read;
+      const stale=read(name);
+      f.history.clear('a');
+      return stale;
+    };
+    assert.equal(await f.history.save(),null);
+    assert.equal(f.history.get('a'),null);
+  }finally{f.destroy()}
+});
+
+test('a failed deferred history removal does not announce a clear or block later edits',async()=>{
+  const f=fixture(),write=f.storage.setItem,remove=f.storage.removeItem;
+  const failure=Error('removal failed');
+  try{
+    f.storage.setItem=(name,value)=>{f.history.clear('a');write(name,value)};
+    f.storage.removeItem=()=>{throw failure};
+    f.update({currentTime:18});
+    await assert.rejects(f.history.save(),error=>error===failure);
+    assert.deepEqual(f.changes,[]);
+    f.storage.setItem=write;f.storage.removeItem=remove;
+    assert.equal(f.history.get('a').position,18);
+    f.history.clear('a');
+    assert.equal(f.history.get('a'),null);
+    assert.deepEqual(f.changes,[[null,'a']]);
+  }finally{f.destroy()}
+});
+
 test('clearing another episode preserves an in-flight save of the current episode',async()=>{
   const f=fixture(),pending=deferred();
   try{

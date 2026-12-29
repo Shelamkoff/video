@@ -52,6 +52,29 @@ test('missing source capability and malformed descriptors reject explicitly', as
   player.destroy();
 });
 
+test('invalid descriptors leave the current media and both source revisions untouched',async()=>{
+  const calls=[];
+  const player=createVideoPlayer(provider({loadSource(source){calls.push(source)}}));
+  try{
+    await player.loadSource({kind:'custom',src:'  original  '});
+    const revision=player.sourceRevision,content=player.contentRevision;
+    for(const source of [null,'video.mp4',Object.assign(()=>{},{kind:'native',src:'one'})]){
+      await assert.rejects(player.loadSource(source),{name:'TypeError',message:/source must be an object/});
+    }
+    for(const source of [
+      {kind:'   ',src:'file'},{kind:'native',src:'   '},
+      {kind:{trim:()=> 'custom'},src:'file'},{kind:'custom',src:{trim:()=> 'file'}}
+    ]){
+      await assert.rejects(player.loadSource(source),{name:'TypeError',message:/kind and a nonempty src/});
+    }
+    assert.equal(player.sourceRevision,revision);
+    assert.equal(player.contentRevision,content);
+    assert.deepEqual(calls,[{kind:'custom',src:'original'}]);
+    await player.reloadSource();
+    assert.deepEqual(calls[1],calls[0]);
+  }finally{player.destroy()}
+});
+
 test('native source loading resets borrowed media, rejects invalid kind and unsafe URL before changing it', async () => {
   let count=0;
   let assigned='/old.mp4';
@@ -63,6 +86,9 @@ test('native source loading resets borrowed media, rejects invalid kind and unsa
     assert.throws(()=>adapter.loadSource(source),TypeError);
   }
   assert.equal(video.src,'/new.mp4');assert.equal(count,1);
+  assert.throws(()=>adapter.loadSource({kind:'native',src:'https://demo@example.com/video'}),/credentials/);
+  assert.throws(()=>adapter.loadSource({kind:'native',src:'file:///video.mp4'}),/URL scheme/);
+  assert.equal(count,1);
 });
 
 test('YouTube cues by id without calling playback', async () => {

@@ -339,6 +339,60 @@ test('a late explicit write does not hide a pause after a newer throttled observ
   }finally{f.player.destroy()}
 });
 
+test('a clear requested before storage commits wins and prevents nested restoration',async()=>{
+  const f=fixture(),write=f.storage.setItem;
+  f.values.set(key,'43');
+  let restoring;
+  f.storage.setItem=(name,value)=>{
+    f.storage.setItem=write;
+    f.session.clear();
+    restoring=f.session.restore();
+    write(name,value);
+  };
+  try{
+    assert.equal(await f.session.save(),null);
+    assert.equal(await restoring,null);
+    assert.deepEqual(f.seeks,[]);
+    assert.equal(f.values.has(key),false);
+    assert.equal(await f.session.restore(),null);
+    assert.equal(await f.session.save(),20);
+    assert.equal(f.values.get(key),'20');
+  }finally{f.player.destroy()}
+});
+
+test('a nested clear still runs after storage writes and then throws',async()=>{
+  const f=fixture(),write=f.storage.setItem,failure=Error('write reported failure');
+  f.storage.setItem=(name,value)=>{
+    f.storage.setItem=write;
+    f.session.clear();
+    write(name,value);
+    throw failure;
+  };
+  try{
+    await assert.rejects(f.session.save(),error=>error===failure);
+    assert.equal(f.values.has(key),false);
+    assert.equal(await f.session.save(),20);
+  }finally{f.player.destroy()}
+});
+
+test('resume preserves both storage failures and allows a later successful save',async()=>{
+  const f=fixture(),write=f.storage.setItem,remove=f.storage.removeItem;
+  const saving=Error('write failed'),clearing=Error('removal failed');
+  f.storage.setItem=()=>{f.session.clear();throw saving};
+  f.storage.removeItem=()=>{throw clearing};
+  try{
+    await assert.rejects(f.session.save(),error=>{
+      assert.ok(error instanceof AggregateError);
+      assert.deepEqual(error.errors,[saving,clearing]);
+      return true;
+    });
+    f.storage.setItem=write;f.storage.removeItem=remove;
+    assert.equal(await f.session.save(),20);
+    f.session.clear();
+    assert.equal(f.values.size,0);
+  }finally{f.player.destroy()}
+});
+
 test('clearing inside a storage callback also invalidates a nested save',async()=>{
   const f=fixture(),write=f.storage.setItem;
   let nested;

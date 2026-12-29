@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createYouTubeProvider} from '../src/youtube.js';
+import {resolveVideoSource} from '../src/browser.js';
 
 const first={kind:'youtube',src:'newVideo123'};
 const second={kind:'youtube',src:'another1234'};
@@ -24,6 +25,57 @@ function unknown(state,loading){
     volume:null,muted:null,playbackRate:null,buffering:null,loading,live:null
   });
 }
+
+test('YouTube recognizes the same video URLs when choosing and confirming a source',()=>{
+  const f=fixture(),id=first.src;
+  for(const link of [
+    'https://m.youtube.com/shorts/'+id+'?feature=share',
+    'http://youtube.com/watch?v='+id,
+    'https://youtube-nocookie.com/embed/'+id+'/',
+    'https://music.youtube.com/live/'+id,
+    'https://www.youtube-nocookie.com/watch?v='+id,
+    'https://www.youtube-nocookie.com/embed/'+id+'?start=10',
+    'https://youtu.be/'+id+'/?t=5',
+    'https://www.youtube.com/watch?list=abc&v='+id
+  ]){
+    const source=resolveVideoSource(link);
+    assert.deepEqual(source,first);
+    f.provider.loadSource(source);
+    f.sdk.getVideoUrl=()=>url(second.src);
+    unknown(f.provider.getState(),true);
+    f.sdk.getVideoUrl=()=>link;
+    assert.deepEqual(f.provider.getPlaybackRates(),[.5,1,2],link);
+    assert.equal(f.provider.getState().loading,null);
+  }
+});
+
+test('unrecognized YouTube URL variants do not release previous media observations',()=>{
+  const f=fixture(),id=first.src;
+  f.provider.loadSource(first);
+  for(const link of ['https://youtube.com:8443/watch?v='+id,'https://youtu.be/'+id+'/extra',
+    'https://example@youtube.com/watch?v='+id,'https://youtube.com/watch?v='+id+'1',
+    'https://youtu.be/extra/'+id,'https://youtube.com/extra/embed/'+id,
+    'https://youtube.com/shorts/'+id+'/extra',
+    'https://example.org/watch?v='+id,'https://youtube.com/playlist?list='+id]){
+    f.sdk.getVideoUrl=()=>link;
+    unknown(f.provider.getState(),true);
+    assert.deepEqual(f.provider.getPlaybackRates(),[]);
+  }
+  f.sdk.getVideoUrl=()=>url(id);
+  assert.equal(f.provider.getState().currentTime,20);
+});
+
+test('YouTube distinguishes a silent player from an unavailable volume reading',()=>{
+  const f=fixture();
+  for(const value of [null,undefined,'0',false,-1,101,NaN]) {
+    f.sdk.getVolume=()=>value;
+    assert.equal(f.provider.getState().volume,null);
+  }
+  for(const value of [0,50,100]){
+    f.sdk.getVolume=()=>value;
+    assert.equal(f.provider.getState().volume,value/100);
+  }
+});
 
 test('YouTube latest accepted nested cue retains its requested identity',()=>{
   const f=fixture(),cue=f.sdk.cueVideoById;

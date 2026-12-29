@@ -85,9 +85,19 @@ export function createCastProvider(session,mediaApi,{contentType=inferType,pollI
   }
   function command(name,request){
     return new Promise((resolve,reject)=>{
+      const revision=observationRevision;
       const media=currentMedia();
+      const id=media.mediaSessionId;
       const method=media[name];
       requireConnected('No active Cast media session');
+      // The receiver can remain connected while the SDK replaces its media.
+      // Use the Cast id, since two wrappers can represent the same session.
+      if(Number.isSafeInteger(id)){
+        const latest=session.getMediaSession()?.mediaSessionId;
+        requireConnected('No active Cast media session');
+        if(latest!==id)throw new Error('Cast media session changed');
+      }
+      if(revision!==observationRevision)throw new Error('Cast media session changed');
       // The receiver acknowledges explicit commands. Never infer success from
       // optimistic local mutations or toggle a potentially stale paused state.
       Reflect.apply(method,media,[request,()=>resolve(),reject]);

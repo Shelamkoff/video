@@ -36,6 +36,20 @@ test('YouTube factory uses official controls, waits for readiness, forwards erro
   assert.equal(destroyed,1);assert.deepEqual(root.children,[unrelated]);
   config.events.onError({data:100});assert.equal(errors.length,1);
 });
+test('a YouTube failure before readiness exposes the first SDK code without parsing a message',async()=>{
+  const root=container();
+  let destroyed=0;
+  class Player{
+    constructor(target,{events}){events.onError({data:150});events.onError({data:101});events.onReady()}
+    destroy(){destroyed++}
+  }
+  const factory=createYouTubeSourceFactory(Player,{container:root});
+  await assert.rejects(openVideoSource({kind:'youtube',src:id},{factories:{youtube:factory}}),{
+    name:'Error',provider:'youtube',code:'150',message:'YouTube playback error (150)',fatal:true
+  });
+  assert.equal(destroyed,1);
+  assert.equal(root.children.length,0);
+});
 test('YouTube factory cancels or times out before readiness and cleans its partial embed',async()=>{
   const root=container();
   let destroyed=0;

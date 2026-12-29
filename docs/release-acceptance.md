@@ -4,8 +4,10 @@ Status: **Not accepted for release.** This is a finite acceptance register for t
 
 ## Verified baseline
 
+- [CI on a791c44](https://github.com/Shelamkoff/video/actions/runs/52557125643) passed 1,257 tests on each of Node 20, 22 and 24. Chromium passed 94 tests, Firefox and WebKit 73 each. All 538 targeted mutations were detected. [View coverage](https://github.com/Shelamkoff/video/actions/runs/52557125735) ran 66 cases successfully.
+- On 397f0a7, [repeated WebKit checks](https://github.com/Shelamkoff/video/actions/runs/52556574055) passed all 150 cases. [Native lifecycle checks](https://github.com/Shelamkoff/video/actions/runs/52556573931) retained zero of 325 tracked objects after 24 managed sessions in each run.
 - [CI on 7987e7f](https://github.com/Shelamkoff/video/actions/runs/52550578294) passed on Node 20, 22 and 24, Chromium, Firefox and WebKit. [Node 24](https://github.com/Shelamkoff/video/actions/runs/52550578294/job/162591522979) passed 1,234 tests and detected all 533 targeted mutations. Coverage reached 99.89% of lines, 94.74% of branches and 96.79% of functions.
-- The [full audit on 09982c0](https://github.com/Shelamkoff/video/actions/runs/48783390558/job/150216277861) reported 42 source files across all 12 shards. Of 19,192 valid mutations, 11,422 were killed, 1,337 timed out and 6,433 survived. The resulting 66.48% fell short of the 90% target. The current source tree has 45 JavaScript files and requires a fresh audit.
+- The [full audit on 09982c0](https://github.com/Shelamkoff/video/actions/runs/48783390558/job/150216277861) reported 42 source files across all 12 shards. Of 19,192 valid mutations, 11,422 were killed, 1,337 timed out and 6,433 survived. The resulting 66.48% fell short of the 90% target. The [audit on 397f0a7](https://github.com/Shelamkoff/video/actions/runs/52556573951) targets 45 files and predates the shared position storage module.
 - Revision [f106130](https://github.com/Shelamkoff/video/commit/f1061307f3db7cc9d020cb6786a3097be2247ca9): [CI 48779740622](https://github.com/Shelamkoff/video/actions/runs/48779740622), 1112/1112 Node tests, 521/521 targeted mutants; line 99.93%, branch 94.69%, function 96.64% (Node coverage). Node 20/22/24 and Chromium, Firefox, WebKit passed. Demo and browser view execution coverage passed.
 - Cast admission fix [d62a181](https://github.com/Shelamkoff/video/commit/d62a18151b199b5aa6f320d30941eee969443a39): 23 new contract tests, 20/20 Cast targeted mutants verified in a focused V8 harness.
 - Vimeo overlapping-load fix [8d7b75a](https://github.com/Shelamkoff/video/commit/8d7b75aec0073c04dead827e289782de761c971f): eight new contract tests, 18/18 Vimeo targeted mutants verified in a focused V8 harness.
@@ -36,10 +38,10 @@ References: [Stryker configuration](https://stryker-mutator.io/docs/stryker-js/c
 
 ## External evidence and limitations
 
-- [External SDK checks on 2fdb0da](https://github.com/Shelamkoff/video/actions/runs/52539037278/job/162551724348) passed both lifecycle checks and Vimeo playback through the adapter and the direct SDK. YouTube reported `LOGIN_REQUIRED` and code 150 in both playback tests. Retest both paths with authorized embeddable inventory in a supported environment.
+- [External SDK checks on 397f0a7](https://github.com/Shelamkoff/video/actions/runs/52556573926/job/162612491674) passed both lifecycle checks and Vimeo playback through the adapter and the direct SDK. YouTube reported `LOGIN_REQUIRED` and code 150 in both playback tests. Retest both paths with authorized embeddable inventory in a supported environment.
 - [ClearKey on bb88f9e](https://github.com/Shelamkoff/video/actions/runs/52548645466) passed in Chromium and Firefox. The WebKit runner did not expose native EME. Verify the supported Safari environment before claiming compatibility.
-- Physical Cast receiver: not verified. Local SDK contract tests are not hardware acceptance.
-- Real IMA and DAI VOD/live tests passed on earlier revisions ([IMA](https://github.com/Shelamkoff/video/actions/runs/48426407713), [DAI VOD](https://github.com/Shelamkoff/video/actions/runs/48542859877), [DAI live](https://github.com/Shelamkoff/video/actions/runs/48542859801)). Re-run for the final candidate.
+- Physical Cast and AirPlay receivers still need hardware verification. Local tests cover command admission, route selection and cleanup with simulated receivers.
+- [IMA](https://github.com/Shelamkoff/video/actions/runs/52556573953), [DAI VOD](https://github.com/Shelamkoff/video/actions/runs/52556573889) and [DAI live](https://github.com/Shelamkoff/video/actions/runs/52556574006) passed on 397f0a7. Repeat these tests on the final candidate.
 - DAI native-only HLS, Pod Serving and service-specific live ad seeking are outside the currently documented supported modes. Do not add them as silent release requirements.
 
 ## Closure rule

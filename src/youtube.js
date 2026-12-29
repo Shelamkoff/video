@@ -1,4 +1,4 @@
-import { requireSourceKind } from './source.js';
+import { requireSourceKind, youtubeIdFromUrl } from './source.js';
 
 export function createYouTubeProvider(player,{pollInterval=250}={}){
   if(!Number.isFinite(pollInterval)||pollInterval<100||pollInterval>60000)throw new RangeError("pollInterval must be between 100 and 60000 ms");
@@ -13,12 +13,7 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
     if(expected===null)return false;
     let id;
     try{
-      const url=new URL(player.getVideoUrl());
-      if(url.protocol==="https:"||url.protocol==="http:"){
-        if(["youtube.com","www.youtube.com","m.youtube.com","music.youtube.com"].includes(url.hostname)&&url.pathname==="/watch")id=url.searchParams.get("v");
-        else if(url.hostname==="youtu.be")id=url.pathname.slice(1).replace(/\/$/,"");
-        else if(["youtube.com","www.youtube.com","youtube-nocookie.com","www.youtube-nocookie.com"].includes(url.hostname))id=/^\/(?:embed|shorts|live)\/([A-Za-z0-9_-]{11})\/?$/.exec(url.pathname)?.[1];
-      }
+      id=youtubeIdFromUrl(new URL(player.getVideoUrl()));
     }catch{/* Unknown identity during asynchronous cueing. */}
     // Identity discovery belongs to the cue that initiated the observation.
     if(revision!==observationRevision)return true;
@@ -36,13 +31,15 @@ export function createYouTubeProvider(player,{pollInterval=250}={}){
       const state=player.getPlayerState();
       const duration=player.getDuration();
       const currentTime=player.getCurrentTime();
+      const volume=player.getVolume();
       const knownState=[-1,0,1,2,3,5].includes(state);
       const snapshot={
         currentTime:Number.isFinite(currentTime)&&currentTime>=0?currentTime:null,
         duration:Number.isFinite(duration)&&duration>0?duration:null,
         paused:state===1?false:[-1,0,2,5].includes(state)?true:null,
         ended:knownState?state===0:null,seeking:null,buffering:knownState?state===3:null,loading:null,live:null,
-        volume:player.getVolume()/100,muted:player.isMuted(),playbackRate:player.getPlaybackRate()
+        volume:Number.isFinite(volume)&&volume>=0&&volume<=100?volume/100:null,
+        muted:player.isMuted(),playbackRate:player.getPlaybackRate()
       };
       return revision===observationRevision?snapshot:unavailableState();
     }catch(error){
