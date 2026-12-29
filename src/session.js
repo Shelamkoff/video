@@ -1,3 +1,4 @@
+import {createErrorChannel} from './error-channel.js';
 import {createVideoPlayer,SourceCommandInProgressError,UnsupportedOperationError} from './index.js';
 import {resolveVideoSource,openVideoSource} from './browser.js';
 
@@ -157,23 +158,37 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
         try{await dispose(previous)}catch(error){poisoned=error;throw error}
       }
       if(!valid())throw aborted();
-      let entry,registrationFailure=null,errorOwner=null;
+      let entry,registrationFailure=null,registrationError=null,errorOwner=null,errorChannel=null;
       function requireCandidate(){
         if(!valid())throw aborted();
+        if(registrationError)throw registrationError;
         if(registrationFailure)throw new Error(registrationFailure.message,{cause:registrationFailure});
       }
       function observeCandidateErrors(candidate){
-        if(errorOwner===candidate)return;
-        const {session}=candidate;
-        if(!session.player.capabilities.errors)return;
-        candidate.removers.push(session.player.subscribeErrors(error=>{
-          if(entry!==candidate)return;
-          if(active===candidate&&!closed)emit(errorListeners,error);
-          // Keep the candidate's fatal observations through activation and
-          // registration, without forwarding them as active-source events.
-          else if(valid()&&error.fatal===true)registrationFailure??=error;
+        if(errorOwner!==candidate){
+          const {session}=candidate;
+          const channel=createErrorChannel(session.player,error=>{
+            if(entry!==candidate)return;
+            if(active===candidate&&!closed)emit(errorListeners,error);
+            // Keep the candidate's fatal observations through activation and
+            // registration, without forwarding them as active-source events.
+            else if(valid()&&error.fatal===true)registrationFailure??=error;
+          });
+          errorOwner=candidate;errorChannel=channel;
+          candidate.removers.push(channel.dispose);
+        }
+        errorChannel.sync();
+      }
+      function registerCandidateState(candidate){
+        candidate.removers.push(candidate.session.player.subscribe(()=>{
+          if(entry!==candidate||closed)return;
+          try{observeCandidateErrors(candidate)}
+          catch(error){
+            if(active===candidate)report(error);
+            else if(valid())registrationError??=error??new Error('Video error channel registration failed');
+          }
+          if(active===candidate&&!closed)emit(listeners);
         }));
-        errorOwner=candidate;
       }
       try{
         entry=await takePrepared(source,valid);
@@ -192,7 +207,7 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
             if(!(error instanceof PreparedVideoSourceUnavailableError))throw error;
             // A failed speculative session is disposable. Only this explicit
             // pre-activation failure permits a cold open of the same source.
-            const failed=entry;entry=null;registrationFailure=null;
+            const failed=entry;entry=null;registrationFailure=null;registrationError=null;
             try{await dispose(failed)}catch(cleanup){
               poisoned=cleanup;
               throw new VideoSessionCleanupError([error,cleanup],'Prepared video cleanup failed');
@@ -213,9 +228,8 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
         // A provider can report a fatal error synchronously while its state
         // subscription is being installed. Observe errors before that boundary.
         observeCandidateErrors(entry);
-        entry.removers.push(session.player.subscribe(()=>{
-          if(active===entry&&!closed)emit(listeners);
-        }));
+        registerCandidateState(entry);
+        observeCandidateErrors(entry);
         requireCandidate();
         if(session.player.destroyed)throw new TypeError('Owned video source session was destroyed during registration');
         active=entry;
