@@ -78,3 +78,72 @@ test('dynamic metric channel releases a registration completed after synchronous
   }finally{player.destroy()}
   assert.equal(removals,3);assert.equal(states.size,0);assert.equal(errors.size,0);
 });
+
+for(const [kind,withdraw] of [['analytics',false],['qoe',true]]){
+  test(kind+' recovers from a failed dynamic error subscription after a capability cycle',async()=>{
+    const states=new Set(),errors=new Set(),reports=[];
+    let attempts=0,position=0;
+    const emit=()=>{for(const listener of [...states])listener()};
+    const provider={getState:()=>({paused:true,currentTime:position}),subscribe(listener){states.add(listener);return()=>states.delete(listener)},play(){},pause(){}};
+    const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+    const options={onError:error=>reports.push(error)};
+    const metrics=kind==='analytics'?createVideoAnalytics(player,options):createVideoQoE(player,options);
+    const failure=Error('Provider could not register playback errors');
+    player.use(metrics.plugin);
+    try{
+      await flush();
+      provider.subscribeErrors=()=>{
+        attempts++;
+        if(withdraw){delete provider.subscribeErrors;emit()}
+        throw failure;
+      };
+      emit();await flush();
+      assert.deepEqual(reports,[failure]);assert.equal(attempts,1);
+      position=3;emit();await flush();
+      assert.equal(metrics.getMetrics().lastPosition,3);assert.equal(attempts,1);
+      if(!withdraw){delete provider.subscribeErrors;emit();await flush()}
+      provider.subscribeErrors=listener=>{attempts++;errors.add(listener);return()=>errors.delete(listener)};
+      emit();await flush();assert.equal(attempts,2);assert.equal(errors.size,1);
+      for(const listener of errors)listener({provider:'test',code:'x',message:'Playback failed',fatal:true});
+      assert.equal(metrics.getMetrics().fatalErrors,1);
+    }finally{player.destroy()}
+    assert.equal(states.size,0);assert.equal(errors.size,0);
+  });
+}
+
+test('retired error notification during subscription replacement is inert before its disposer returns',async()=>{
+  const states=new Set(),errors=new Set();
+  let registrations=0,removals=0,probes=0,staleProbes=null;
+  const emit=()=>{for(const listener of [...states])listener()};
+  const provider={getState:()=>({paused:true}),subscribe(listener){states.add(listener);return()=>states.delete(listener)},play(){},pause(){}};
+  const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+  const metrics=createVideoAnalytics(player);
+  player.use(metrics.plugin);
+  const register=listener=>{
+    registrations++;errors.add(listener);
+    return()=>{removals++;errors.delete(listener)};
+  };
+  try{
+    await flush();
+    provider.subscribeErrors=listener=>{
+      registrations++;
+      // The old registration is still on the stack, but the state channel
+      // admits a different capability generation before it can return.
+      delete provider.subscribeErrors;emit();
+      Object.defineProperty(provider,'subscribeErrors',{configurable:true,get(){probes++;return register}});
+      emit();
+      const before=probes;
+      listener({provider:'test',code:'x',message:'Retired playback error',fatal:true});
+      staleProbes=probes-before;
+      errors.add(listener);
+      return()=>{removals++;errors.delete(listener)};
+    };
+    emit();await flush();
+    assert.equal(staleProbes,0);
+    assert.equal(registrations,2);assert.equal(removals,1);assert.equal(errors.size,1);
+    assert.equal(metrics.getMetrics().fatalErrors,0);
+    for(const listener of errors)listener({provider:'test',code:'x',message:'Current playback error',fatal:true});
+    assert.equal(metrics.getMetrics().fatalErrors,1);
+  }finally{player.destroy()}
+  assert.equal(removals,2);assert.equal(states.size,0);assert.equal(errors.size,0);
+});

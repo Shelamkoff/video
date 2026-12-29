@@ -118,6 +118,37 @@ test('collection rejects ambiguous identities and invalid selection without load
   f.player.destroy();
 });
 
+test('collection validates public metadata before navigation and normalizes omitted titles and poster',()=>{
+  const f=fixture();
+  const valid={id:'catalog',groups:[{id:'one',items:[{id:'a',source:{kind:'custom',src:'a'}}]}]};
+  try{
+    for(const malformed of [
+      null,{...valid,groups:null},{...valid,id:''},{...valid,title:3},
+      {...valid,groups:[{id:' ',items:[]}]},
+      {...valid,groups:[{id:'one',items:null}]},
+      {...valid,groups:[{id:'one',title:false,items:[]}]},
+      {...valid,groups:[{id:'one',items:[{...valid.groups[0].items[0],poster:12}]}]}
+    ])assert.throws(()=>createVideoCollection(f.player,malformed),TypeError);
+    const list=createVideoCollection(f.player,valid,{initialItemId:'a'});
+    const {collection,currentGroup,currentItem}=list.getState();
+    assert.equal(collection.title,'');assert.equal(currentGroup.title,'');
+    assert.equal(currentItem.title,'');assert.equal(currentItem.poster,null);
+    assert.deepEqual(f.calls,[]);
+    list.destroy();
+  }finally{f.player.destroy()}
+});
+
+test('collection routes throwing navigation observers to its configured error callback',async()=>{
+  const f=fixture(),failure=Error('collection observer failed'),reports=[];
+  const list=createVideoCollection(f.player,input(),{initialItemId:'a',onListenerError:error=>reports.push(error)});
+  list.subscribe(()=>{throw failure});
+  try{
+    assert.equal((await list.next()).currentItem.id,'b');
+    assert.deepEqual(f.calls,['b']);
+    assert.ok(reports.length>=1&&reports.every(error=>error===failure));
+  }finally{list.destroy();f.player.destroy()}
+});
+
 test('series supplies season and episode projections and reuses playlist auto-advance',async()=>{
   const f=fixture(),data=seriesInput(),series=createVideoSeries(f.player,data,{initialItemId:'b'});
   data.seasons[0].episodes[1].number=99;

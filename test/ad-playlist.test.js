@@ -9,11 +9,11 @@ import {createNextItemCountdown} from '../src/countdown.js';
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 async function flush(){for(let i=0;i<160;i++)await Promise.resolve()}
 function fixture(load){
-  let state={currentTime:0,duration:100,paused:true,ended:false};
+  let state={currentTime:0,duration:100,paused:true,ended:false},reads=0;
   const calls=[],listeners=new Set();
   const emit=()=>{for(const fn of [...listeners])fn()};
   const player=createVideoPlayer({
-    getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+    getState:()=>{reads++;return state},subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
     play(){calls.push('play');state={...state,currentTime:state.ended?0:state.currentTime,paused:false,ended:false};emit()},
     pause(){calls.push('pause');state={...state,paused:true};emit()},
     async loadSource(source){calls.push('load:'+source.src);await load?.(source);state={currentTime:0,duration:100,paused:true,ended:false};emit()}
@@ -22,7 +22,7 @@ function fixture(load){
     {id:'s1',number:1,episodes:[{id:'a',number:1,source:{kind:'custom',src:'a'}}]},
     {id:'s2',number:2,episodes:[{id:'b',number:1,source:{kind:'custom',src:'b'}},{id:'c',number:2,source:{kind:'custom',src:'c'}}]}
   ]},{initialItemId:'a'});
-  return {player,series,calls,end(){state={...state,paused:true,ended:true,currentTime:100};emit()},emit};
+  return {player,series,calls,reads:()=>reads,end(){state={...state,paused:true,ended:true,currentTime:100};emit()},emit};
 }
 const schedule=[{id:'pre',position:'pre'},{id:'post',position:'post'}];
 function setup(f,playBreak,extra={}){
@@ -108,6 +108,38 @@ test('a stale or cancelled completion does not submit a navigation request',asyn
   assert.deepEqual(f.calls,[]);
   f.player.destroy();f.series.destroy();
 });
+
+test('an invalid beforeNext decision rejects without next-selection or content playback',async()=>{
+  const f=fixture(),controller=new AbortController();
+  f.end();
+  const complete=createAdPlaylistCompletion(f.player,f.series,()=>f.player.play(),{beforeNext:async()=>({allow:true})});
+  try{
+    await assert.rejects(complete({sourceRevision:0,signal:controller.signal}),TypeError);
+    assert.deepEqual(f.calls,[]);assert.equal(f.series.getCurrentEpisode().id,'a');
+    assert.equal(f.series.getState().pendingIndex,null);assert.equal(f.player.sourceRevision,0);
+  }finally{f.player.destroy();f.series.destroy()}
+});
+
+for(const supersede of ['abort','source']){
+  test('a true beforeNext resolution does not authorize stale completion after '+supersede,async()=>{
+    const f=fixture(),controller=new AbortController(),hold=deferred();
+    f.end();
+    let entered=0;
+    const complete=createAdPlaylistCompletion(f.player,f.series,()=>f.player.play(),{beforeNext:()=>{entered++;return hold.promise}});
+    const pending=complete({sourceRevision:0,signal:controller.signal});
+    try{
+      await flush();assert.equal(entered,1);
+      if(supersede==='abort')controller.abort();
+      else await f.series.selectEpisode('c');
+      const reads=f.reads();
+      hold.resolve(true);await pending;
+      assert.equal(f.reads(),reads);
+      assert.deepEqual(f.calls,supersede==='abort'?[]:['load:c']);
+      assert.equal(f.series.getCurrentEpisode().id,supersede==='abort'?'a':'c');
+      assert.equal(f.series.getState().pendingIndex,null);
+    }finally{hold.resolve(false);await pending;f.player.destroy();f.series.destroy()}
+  });
+}
 
 test('failed automatic load is not retried and does not request content play',async()=>{
   const f=fixture(()=>{throw Error('source failed')}),errors=[];

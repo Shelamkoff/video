@@ -42,6 +42,54 @@ test('direct ad pods play in order and skip is scoped to the current clip and th
   assert.deepEqual(f.calls,['src:/ad1.mp4','play','pause','remove','load','src:/ad2.mp4','play','pause','remove','load']);
 });
 
+test('linear skip waits for the selected resource and its metadata even past the threshold',async()=>{
+  const f=media(),r=request(),p=createLinearAdProvider(f.video,{resolveAds:()=>[{src:'/ad.mp4',skippableAfter:2}]});
+  const running=p.playBreak(r.context);const outcome=running.then(value=>({value}),error=>({error}));
+  try{
+    await flush();f.video.currentTime=2;
+    f.video.currentSrc='/previous.mp4';
+    assert.equal(p.skip(r.context),false);
+    assert.deepEqual(f.calls,['src:/ad.mp4','play']);
+    f.video.currentSrc=f.video.src;f.video.readyState=0;
+    assert.equal(p.skip(r.context),false);
+    assert.deepEqual(f.calls,['src:/ad.mp4','play']);
+    assert.equal(f.video.src,'/ad.mp4');
+    f.video.readyState=1;
+    assert.equal(p.skip(r.context),true);
+    assert.deepEqual(await outcome,{value:'skipped'});
+    assert.deepEqual(f.calls,['src:/ad.mp4','play','pause','remove','load']);
+    assert.equal(f.listenerCount(),0);
+  }finally{r.controller.abort();await outcome}
+});
+
+test('linear provider releases its element when a media error has no message',async()=>{
+  const f=media(),r=request(),p=createLinearAdProvider(f.video,{resolveAds:()=>[{src:'/ad.mp4'}]});
+  const running=p.playBreak(r.context),rejected=assert.rejects(running,{message:'Advertisement playback failed'});
+  try{
+    await flush();f.video.error={message:''};f.video.emit('error');await rejected;
+    assert.deepEqual(f.calls,['src:/ad.mp4','play','pause','remove','load']);
+    assert.equal(f.video.src,'');assert.equal(f.listenerCount(),0);
+    const replacement=createLinearAdProvider(f.video,{resolveAds:()=>[]});
+    assert.equal(await replacement.playBreak(request().context),'no-fill');
+  }finally{r.controller.abort();await rejected}
+});
+
+test('linear provider does not touch media if markStarted refuses without abort',async()=>{
+  const f=media(),r=request(),p=createLinearAdProvider(f.video,{resolveAds:()=>[{src:'/ad.mp4'}]});
+  let attempts=0;r.context.markStarted=()=>{attempts++;return false};
+  const running=p.playBreak(r.context),outcome=running.then(value=>({value}),error=>({error}));
+  try{
+    await flush();
+    assert.equal(attempts,1);
+    assert.deepEqual(f.calls,[]);
+    const result=await outcome;
+    assert.equal(result.error?.message,'Advertising request is no longer current');
+    assert.equal(f.listenerCount(),0);
+    const replacement=createLinearAdProvider(f.video,{resolveAds:()=>[]});
+    assert.equal(await replacement.playBreak(request().context),'no-fill');
+  }finally{r.controller.abort();await outcome}
+});
+
 test('direct provider validates all clips before playback and leaves no-fill media untouched',async()=>{
   const f=media(),r=request(),empty=createLinearAdProvider(f.video,{resolveAds:()=>[]});
   assert.equal(await empty.playBreak(r.context),'no-fill');
