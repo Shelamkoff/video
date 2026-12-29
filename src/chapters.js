@@ -49,6 +49,11 @@ export function chaptersFromCues(cues) {
   })));
 }
 
+// Multiple chapter consumers can use the same temporarily enabled native track.
+// Weak keys and per-activation leases distinguish library-owned hidden mode
+// from a host-enabled track or a newer activation after a host mode change.
+const chapterModeLeases=new WeakMap();
+
 /**
  * Observe the selected native chapter track, including asynchronously loaded
  * WebVTT. Only a disabled selected track is switched to hidden; no captions
@@ -74,7 +79,7 @@ export function observeNativeChapters(video, listener, {language, onError = erro
     notify(createVideoChapters());
     return ()=>{};
   }
-  let active=true, selected=null, ownedMode=false, refreshing=false, dirty=false, signature=null;
+  let active=true, selected=null, ownedMode=null, refreshing=false, dirty=false, signature=null;
   const removers=[];
   const listen=(target,name,handler,capture=false)=>{
     // Record rollback before registration in case the boundary installs and then throws.
@@ -90,12 +95,19 @@ export function observeNativeChapters(video, listener, {language, onError = erro
   }
   function detach(){
     const track=selected;
-    const restore=ownedMode;
-    selected=null;ownedMode=false;
+    const lease=ownedMode;
+    selected=null;ownedMode=null;
     if(!track)return;
     const failures=[];
     try{track.removeEventListener('cuechange',refresh)}catch(error){failures.push(error)}
-    try{if(restore&&track.mode==='hidden')track.mode='disabled'}catch(error){failures.push(error)}
+    try{
+      let restore=false;
+      if(lease&&--lease.owners===0&&chapterModeLeases.get(track)===lease){
+        chapterModeLeases.delete(track);
+        restore=true;
+      }
+      if(restore&&track.mode==='hidden')track.mode='disabled'
+    }catch(error){failures.push(error)}
     if(failures.length===1)throw failures[0];
     if(failures.length)throw new AggregateError(failures,'Native chapter track cleanup failed');
   }
@@ -122,8 +134,15 @@ export function observeNativeChapters(video, listener, {language, onError = erro
             if(next){
               next.addEventListener('cuechange',refresh);
               if(active&&next.mode==='disabled'){
-                ownedMode=true;
+                ownedMode={owners:1};
+                chapterModeLeases.set(next,ownedMode);
                 next.mode='hidden';
+              }else if(active){
+                const lease=chapterModeLeases.get(next);
+                if(lease&&next.mode==='hidden'&&active&&chapterModeLeases.get(next)===lease){
+                  lease.owners++;
+                  ownedMode=lease;
+                }
               }
             }
           }

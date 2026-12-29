@@ -320,3 +320,49 @@ for(const [primaryMode,secondaryMode] of [
     }
   });
 }
+
+for(const scenario of ['owner-first','joiner-first','host-hidden'])test('native chapter observer cleanup preserves another live consumer: '+scenario,async({page})=>{
+  await page.goto('/browser/native-chapter-ownership.html');
+  await page.evaluate(async()=>{
+    const {observeNativeChapters}=await import('/src/chapters.js');
+    const video=document.createElement('video');
+    video.muted=true;video.preload='metadata';video.src='/.test-media/fixture.mp4';
+    document.body.append(video);
+    const track=document.createElement('track');
+    track.kind='chapters';track.srclang='en';track.src='/.test-media/native-chapters.vtt';
+    const snapshots=[[],[]],errors=[],stops=[];
+    window.chapterOwnership={video,track,snapshots,errors,stops,observeNativeChapters};
+  });
+  try{
+    await expect.poll(()=>page.evaluate(()=>window.chapterOwnership.video.duration),{timeout:15000}).toBeGreaterThan(6);
+    await page.evaluate(scenario=>{
+      const {video,track,snapshots,errors,stops,observeNativeChapters}=window.chapterOwnership;
+      video.append(track);
+      if(scenario==='host-hidden')track.track.mode='hidden';
+      for(let i=0;i<2;i++)stops.push(observeNativeChapters(video,index=>snapshots[i].push(index.items.map(item=>item.title)),
+        {language:'en',onError:error=>errors.push(String(error))}));
+    },scenario);
+    await expect.poll(()=>page.evaluate(()=>window.chapterOwnership.track.readyState)).toBe(2);
+    await expect.poll(()=>page.evaluate(()=>window.chapterOwnership.snapshots.map(items=>items.at(-1)))).toEqual([
+      ['Opening','Finale'],['Opening','Finale']
+    ]);
+    const leaving=scenario==='joiner-first'?1:0,remaining=1-leaving;
+    await page.evaluate(async leaving=>{
+      window.chapterOwnership.stops[leaving]();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    },leaving);
+    const held=await page.evaluate(remaining=>{
+      const {track,snapshots,errors}=window.chapterOwnership;
+      return {mode:track.track.mode,cues:Array.from(track.track.cues??[],cue=>cue.text),index:snapshots[remaining].at(-1),errors};
+    },remaining);
+    expect(held).toEqual({mode:'hidden',cues:['Opening','Finale'],index:['Opening','Finale'],errors:[]});
+    await page.evaluate(remaining=>window.chapterOwnership.stops[remaining](),remaining);
+    expect(await page.evaluate(()=>window.chapterOwnership.track.track.mode)).toBe(scenario==='host-hidden'?'hidden':'disabled');
+  }finally{
+    await page.evaluate(()=>{
+      const {video,stops}=window.chapterOwnership;
+      for(const stop of stops)stop();
+      video.pause();video.removeAttribute('src');video.load();video.remove();
+    });
+  }
+});

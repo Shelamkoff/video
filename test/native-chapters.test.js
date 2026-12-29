@@ -163,3 +163,95 @@ test('chapter observation rolls back earlier listeners on registration failure',
   assert.throws(()=>observeNativeChapters(video,()=>{}),error=>error===failure);
   assert.equal(list.count()+video.count(),0);
 });
+
+function sharedChapterFixture(initialMode='disabled'){
+  const chapter=track('en');
+  const list=Object.assign([chapter],boundary()),video={...boundary(),textTracks:list};
+  let mode=initialMode,cues=[{startTime:0,endTime:5,text:'Opening'}];
+  const transitions=[];
+  Object.defineProperties(chapter,{
+    mode:{get:()=>mode,set(value){mode=value;transitions.push(value);list.emit('change')}},
+    cues:{get:()=>mode==='disabled'?null:cues}
+  });
+  const subscribe=()=>{
+    const snapshots=[],errors=[];
+    const off=observeNativeChapters(video,index=>snapshots.push(index.items.map(item=>item.title)),{onError:error=>errors.push(error)});
+    return {off,snapshots,errors};
+  };
+  return {chapter,list,video,transitions,subscribe,
+    changeCues(title){cues=[{startTime:0,endTime:5,text:title}];chapter.emit('cuechange')},
+    count:()=>video.count()+list.count()+chapter.count()};
+}
+
+for(const ownerFirst of [true,false])test(`shared native chapter mode survives ${ownerFirst?'initial owner':'later observer'} disposal until the last consumer leaves`,()=>{
+  const f=sharedChapterFixture(),first=f.subscribe(),second=f.subscribe();
+  const [leaving,remaining]=ownerFirst?[first,second]:[second,first];
+  try{
+    assert.deepEqual(first.snapshots,[['Opening']]);
+    assert.deepEqual(second.snapshots,[['Opening']]);
+    assert.equal(f.chapter.mode,'hidden');
+    leaving.off();leaving.off();
+    assert.equal(f.chapter.mode,'hidden');
+    assert.deepEqual(f.transitions,['hidden']);
+    assert.deepEqual(remaining.snapshots,[['Opening']]);
+    f.changeCues('New chapter');
+    assert.deepEqual(leaving.snapshots,[['Opening']]);
+    assert.deepEqual(remaining.snapshots,[['Opening'],['New chapter']]);
+    remaining.off();remaining.off();
+    assert.equal(f.chapter.mode,'disabled');
+    assert.deepEqual(f.transitions,['hidden','disabled']);
+    assert.equal(f.count(),0);
+    assert.deepEqual([...first.errors,...second.errors],[]);
+  }finally{first.off();second.off()}
+});
+
+for(const initialMode of ['hidden','showing'])test(`shared native chapter observers retain the host's pre-enabled ${initialMode} mode`,()=>{
+  const f=sharedChapterFixture(initialMode),first=f.subscribe(),second=f.subscribe();
+  first.off();second.off();
+  assert.equal(f.chapter.mode,initialMode);
+  assert.deepEqual(f.transitions,[]);
+  assert.equal(f.count(),0);
+});
+
+test('all shared native chapter owners respect a host mode change to showing',()=>{
+  const f=sharedChapterFixture(),a=f.subscribe(),b=f.subscribe();
+  f.chapter.mode='showing';
+  a.off();b.off();
+  assert.equal(f.chapter.mode,'showing');
+  assert.deepEqual(f.transitions,['hidden','showing']);
+  assert.equal(f.count(),0);
+});
+
+test('a retired mode lease cannot disable a newly admitted observer after an external disable',()=>{
+  const f=sharedChapterFixture(),old=f.subscribe();
+  f.chapter.mode='disabled';
+  const newer=f.subscribe();
+  try{
+    assert.equal(f.chapter.mode,'hidden');
+    old.off();
+    assert.equal(f.chapter.mode,'hidden');
+    assert.deepEqual(newer.snapshots,[['Opening']]);
+    newer.off();
+    assert.equal(f.chapter.mode,'disabled');
+    assert.deepEqual(f.transitions,['hidden','disabled','hidden','disabled']);
+    assert.equal(f.count(),0);
+  }finally{old.off();newer.off()}
+});
+
+test('a chapter observer admitted during the initial owner cleanup retains the existing hidden mode',()=>{
+  const f=sharedChapterFixture(),first=f.subscribe();
+  const remove=f.chapter.removeEventListener;
+  let successor;
+  f.chapter.removeEventListener=(...args)=>{remove(...args);successor??=f.subscribe()};
+  try{
+    first.off();
+    assert.ok(successor);
+    assert.equal(f.chapter.mode,'hidden');
+    assert.deepEqual(successor.snapshots,[['Opening']]);
+    f.changeCues('Successor chapter');
+    assert.deepEqual(successor.snapshots,[['Opening'],['Successor chapter']]);
+    successor.off();
+    assert.equal(f.chapter.mode,'disabled');
+    assert.equal(f.count(),0);
+  }finally{first.off();successor?.off()}
+});
