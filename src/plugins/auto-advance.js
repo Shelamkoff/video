@@ -67,6 +67,9 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
             return;
           }
           if (state.ended !== true || state.seeking === true || !armed) return;
+          // A newer notification may be a replay or seek on the same item.
+          // Keep the transition armed until a current end sample confirms it.
+          if (dirty) return;
           armed = false;
           if (!selection.canNext) return;
           advancing = true;

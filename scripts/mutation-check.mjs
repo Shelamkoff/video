@@ -242,6 +242,7 @@ const mutants=[
     "if (false && job.expectedRevision !== undefined && job.expectedRevision !== revision) {",
     "test/playlist.test.js"
   ],
+  ["auto-advance confirms an end after same-source replay","src/plugins/auto-advance.js","          if (dirty) return;","","test/auto-advance.test.js"],
   ["auto-advance waits for a settled end observation","src/plugins/auto-advance.js","if (state.ended !== true || state.seeking === true || !armed) return;","if (state.ended !== true || !armed) return;","test/auto-advance.test.js"],
   ["IMA defers terminal cleanup until manager acquisition returns","src/ads/ima.js","if(acquiringManager){pendingSettlement={outcome,error};return}","if(false){pendingSettlement={outcome,error};return}","test/ima-ads.test.js"],
   ["IMA prevents duplicate acquisition during synchronous manager opening","src/ads/ima.js","if(event.getUserRequestContext()!==key||settled||manager||acquiringManager)return;","if(event.getUserRequestContext()!==key||settled||manager)return;","test/ima-ads.test.js"],

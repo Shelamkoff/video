@@ -306,3 +306,23 @@ test('an armed episode cannot advance on an ended observation while seeking',asy
   assert.deepEqual(f.calls,['b']);
   off();f.playlist.destroy();f.player.destroy();
 });
+
+test('replay during a delayed end observation keeps the current item until it ends again',async()=>{
+  const f=fixture();
+  f.player.use(createAutoAdvancePlugin(f.playlist));
+  await flush();
+  const oldEnd=deferred();
+  f.reader(()=>oldEnd.promise);
+  f.reader(()=>({ended:false,paused:false})); // Replay on the same source.
+  oldEnd.resolve({ended:true,paused:true});
+  await flush();
+  assert.deepEqual(f.calls,[]);
+  assert.equal(f.plays(),0);
+  assert.equal(f.playlist.getState().currentIndex,0);
+
+  f.reader(()=>({ended:true,paused:true}));
+  await flush();
+  assert.deepEqual(f.calls,['b']);
+  assert.equal(f.plays(),1);
+  f.playlist.destroy();f.player.destroy();
+});
