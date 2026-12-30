@@ -163,6 +163,7 @@ export function mountVideoView(root, player, options) {
   let display = null;
   let bounds = null;
   let scrubbing = false;
+  let seekPointer = null, seekDraftEpoch = null;
   let volumeNeedsReconcile = false;
   const pendingReads = new Map();
   const dirtyReads = new Set();
@@ -1204,10 +1205,28 @@ export function mountVideoView(root, player, options) {
     listen(captions,'change',()=>updateSetting(captions,value=>player.setTextTrack(value || null),'text'));
     listen(pip, 'click', () => {if(canTogglePiP(player.capabilities))run(() => display?.pictureInPicture ? player.exitPictureInPicture() : player.requestPictureInPicture())});
     listen(goLive,'click',()=>{if(player.capabilities.goLive&&state?.live===true&&bounds)run(()=>player.goLive())});
-    listen(seek, 'input', () => { scrubbing = true; renderTime(Number(seek.value)); showControls(); });
+    // Native range dragging may survive disabling and re-enabling the input
+    // during a source change, especially with touch. Keep its original media
+    // epoch even after pointerup: the native change can follow lost capture.
+    listen(seek,'pointerdown',event=>{
+      if(event.isPrimary&&event.button===0&&!seek.disabled){
+        seekPointer={id:event.pointerId,epoch:mediaEpoch};seekDraftEpoch=mediaEpoch;
+      }
+    });
+    const releaseSeekPointer=event=>{if(seekPointer?.id===event.pointerId)seekPointer=null};
+    for(const type of ['pointerup','pointercancel'])window.addEventListener(type,releaseSeekPointer,{capture:true,signal:events.signal});
+    listen(seek,'keydown',()=>{if(!seekPointer)seekDraftEpoch=mediaEpoch});
+    listen(seek, 'input', () => {
+      seekDraftEpoch=seekPointer?.epoch??seekDraftEpoch??mediaEpoch;
+      if(seekDraftEpoch!==mediaEpoch){scrubbing=false;requestRefresh();return}
+      scrubbing = true; renderTime(Number(seek.value)); showControls();
+    });
     listen(seek, 'change', () => {
+      const epoch=seekPointer?.epoch??seekDraftEpoch;
+      seekDraftEpoch=seekPointer?.epoch??null;
       scrubbing = false;
-      if (bounds && player.capabilities.seek) run(() => player.seek(clamp(Number(seek.value),bounds.start,bounds.end)));
+      if(epoch!==null&&epoch!==mediaEpoch)requestRefresh();
+      else if (bounds && player.capabilities.seek) run(() => player.seek(clamp(Number(seek.value),bounds.start,bounds.end)));
       showControls();
     });
     function cancelScrub() { if (scrubbing) { scrubbing = false; requestRefresh(); } }

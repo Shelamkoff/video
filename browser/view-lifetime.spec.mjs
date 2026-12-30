@@ -1507,3 +1507,59 @@ for(const mode of ['native','adjusted','rejected','deferred','external'])test(`v
     if(mode!=='rejected')expect(result.events.some(event=>event.type==='volumechange'&&event.trust)).toBe(true);
   }finally{await page.mouse.up();await page.evaluate(()=>{window.volumeRelease.view.destroy();window.volumeRelease.player.destroy()})}
 });
+
+test.describe('touch gestures: seek source ownership',()=>{
+  test.use({hasTouch:true,viewport:{width:960,height:640}});
+  for(const surface of ['light','closed','iframe'])for(const playing of [false,true])for(const moved of [false,true])test(`an old seek contact cannot seek replacement media (${surface}, ${playing?'playing':'paused'}, ${moved?'move':'release'})`,async({page,browserName})=>{
+    test.skip(browserName!=='chromium','Native held touch contact requires Chromium CDP');
+    await page.evaluate(async surface=>{
+      const {createVideoPlayer}=await import('/src/index.js'),{createNativeProvider}=await import('/src/native.js'),{mountVideoView}=await import('/src/view.js');
+      let doc=document,host=doc.createElement('div'),target=host;document.body.replaceChildren(host);
+      if(surface==='closed')target=host.attachShadow({mode:'closed'});
+      if(surface==='iframe'){
+        const frame=doc.createElement('iframe');frame.style='border:0;width:840px;height:560px';frame.srcdoc='<html><body></body></html>';
+        await new Promise(resolve=>{frame.onload=resolve;host.append(frame)});doc=frame.contentDocument;target=doc.body;
+      }
+      const style=doc.createElement('link');style.rel='stylesheet';style.href='/src/styles.css';await new Promise(resolve=>{style.onload=resolve;target.append(style)});
+      const root=doc.createElement('div'),video=doc.createElement('video');root.style='position:relative;width:640px;height:360px';video.style='width:640px;height:360px';video.muted=true;video.preload='auto';root.append(video);target.append(root);
+      const native=createNativeProvider(video),seeks=[],events=[];
+      const player=createVideoPlayer({...native,seek(time){seeks.push({revision:player.sourceRevision,time});return native.seek(time)}});
+      await player.loadSource({kind:'native',src:'/.test-media/fixture.mp4?seek-source=first'});
+      const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0}),seek=root.querySelector('[data-vp=seek]');
+      for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture','input','change','keydown'])seek.addEventListener(type,event=>events.push({type,trust:event.isTrusted,revision:player.sourceRevision,id:event.pointerId??null}));
+      window.seekOwnership={root,video,player,view,seek,seeks,events,box(){const r=seek.getBoundingClientRect(),frame=doc.defaultView.frameElement?.getBoundingClientRect();return {x:r.x+(frame?.x??0),y:r.y+(frame?.y??0),width:r.width,height:r.height}}};
+    },surface);
+    const inspect=()=>page.evaluate(()=>{const f=window.seekOwnership;return {time:f.video.currentTime,paused:f.video.paused,ready:f.video.readyState,src:f.video.currentSrc,disabled:f.seek.disabled,value:Number(f.seek.value),revision:f.player.sourceRevision,seeks:f.seeks,events:f.events}});
+    const cdp=await page.context().newCDPSession(page);
+    try{
+      await expect.poll(async()=>{const f=await inspect();return f.ready>=2&&!f.disabled}).toBe(true);
+      const initial=await inspect(),box=await page.evaluate(()=>window.seekOwnership.box());
+      const x=fraction=>Math.round(box.x+box.width*fraction),y=Math.round(box.y+box.height/2);
+      const touch=(type,fraction)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:fraction===undefined?[]:[{x:x(fraction),y,id:0}]});
+      await touch('touchStart',.30);await touch('touchMove',.65);
+      await expect.poll(async()=>{const f=await inspect();return f.value>7&&f.time===0&&f.seeks.length===0}).toBe(true);
+      const first=await inspect(),contact=first.events.find(e=>e.type==='pointerdown');expect(contact).toMatchObject({trust:true,revision:initial.revision});
+      await page.evaluate(()=>window.seekOwnership.player.loadSource({kind:'native',src:'/.test-media/fixture-bunny.mp4?seek-source=replacement'}));
+      await expect.poll(async()=>{const f=await inspect();return f.ready>=2&&!f.disabled&&f.src.endsWith('?seek-source=replacement')&&f.value===0}).toBe(true);
+      if(playing){await page.evaluate(()=>window.seekOwnership.player.play());await expect.poll(async()=>{const f=await inspect();return !f.paused&&f.value>.1}).toBe(true)}
+      if(moved)await touch('touchMove',.80);
+      await touch('touchEnd');
+      await expect.poll(async()=>{const f=await inspect();return f.events.some(e=>e.type==='pointerup'&&e.id===contact.id&&e.revision===initial.revision+1&&e.trust)}).toBe(true);
+      // Allow the native release/change sequence and the view's next state render.
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const settled=await inspect();expect(settled.seeks).toEqual([]);expect(settled.paused).toBe(!playing);expect(settled.time).toBeLessThan(3);if(!playing)expect(settled.time).toBe(0);
+      expect(Math.abs(settled.value-settled.time)).toBeLessThan(.5);
+      if(playing)await page.evaluate(()=>window.seekOwnership.player.pause());
+      await page.evaluate(()=>window.seekOwnership.seek.focus());await page.keyboard.press('Home');await page.keyboard.press('ArrowRight');
+      await expect.poll(async()=>{const f=await inspect();return f.seeks.at(-1)?.time>0&&f.seeks.at(-1)?.revision===settled.revision}).toBe(true);
+      const keyboard=await inspect();
+      await touch('touchStart',.35);await touch('touchMove',.45);await touch('touchEnd');
+      await expect.poll(async()=>(await inspect()).seeks.length).toBe(keyboard.seeks.length+1);
+      const freshTouch=await inspect();expect(freshTouch.seeks.at(-1).time).toBeGreaterThan(4);expect(freshTouch.seeks.at(-1).time).toBeLessThan(7);
+      await page.mouse.move(x(.55),y);await page.mouse.down();await page.mouse.move(x(.70),y,{steps:3});await page.mouse.up();
+      await expect.poll(async()=>(await inspect()).seeks.length).toBe(freshTouch.seeks.length+1);
+      const freshMouse=await inspect();expect(freshMouse.seeks.at(-1).time).toBeGreaterThan(7);expect(freshMouse.seeks.at(-1).time).toBeLessThan(9);
+      expect(freshMouse.seeks.every(s=>s.revision===settled.revision)).toBe(true);expect(freshMouse.events.every(e=>e.trust)).toBe(true);expect(freshMouse.paused).toBe(true);
+    }finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]}).catch(()=>{});await page.mouse.up();await cdp.detach();await page.evaluate(()=>{const f=window.seekOwnership;f.view.destroy();f.player.destroy()})}
+  });
+});
