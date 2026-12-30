@@ -168,7 +168,7 @@ const openSource = createRecoveringSessionOpener(opener, {
 const manager = createVideoSessionManager({openSource});
 ```
 
-The application supplies the finite plan, error policy and equivalent authorized sources. Failed attempts are disposed before retry. Cancellation and uncertain resource cleanup never trigger fallback. `manager.source` remains the logical source and `manager.resolvedSource` identifies the concrete transport. The optional readiness helper verifies positive duration or confirmed live metadata, not decoded frames. It has a bounded timeout and detaches its observers. Opening does not start playback.
+The application supplies the finite plan, error policy and equivalent authorized sources. Failed attempts are disposed before retry. Cancellation and uncertain resource cleanup never trigger fallback. `manager.source` remains the logical source and `manager.resolvedSource` identifies the concrete transport. The optional readiness helper verifies positive duration or confirmed live metadata, not decoded frames. It has a bounded timeout and detaches its observers. Opening does not start playback. For a managed Shaka VOD load, native seekable ranges are withheld until initial media data readiness is observed after SDK load acceptance: Shaka startup positioning can overwrite an earlier seek even when duration is known. Metadata-only readiness and the SDK load acknowledgement stay unchanged; a position-specific readiness request still uses its bounded timeout. Once initial readiness is observed it is not withdrawn solely because a later seek buffers. Borrowed host-loaded media and confirmed SDK live seek ranges are unchanged.
 
 ### Recover the current playback
 

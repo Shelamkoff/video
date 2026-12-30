@@ -8,6 +8,7 @@ const engineEvents = ['loaded','unloading','trackschanged','adaptation','variant
 
 export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
   let generation = 0;
+  let initialSeekRange = null;
   let nextId = 0;
   let audioCommand = 0;
   let textCommand = 0;
@@ -22,7 +23,16 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
     qualityCommand++;
     textCommand++;
     ids.clear();
+    initialSeekRange = null;
     return ++generation;
+  }
+  function observeInitialSeekRange() {
+    const pending = initialSeekRange;
+    if (!pending?.accepted) return;
+    const ready = video.readyState;
+    if (initialSeekRange === pending && (typeof ready !== 'number' || ready >= 2)) {
+      initialSeekRange = null;
+    }
   }
   function idFor(kind, id) {
     const key = JSON.stringify([kind, id]);
@@ -88,11 +98,22 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
     },
     getTimeline(){
       const timeline=native.getTimeline();
-      if(typeof engine.isLive==='function'&&engine.isLive()&&typeof engine.seekRange==='function'){
+      const live=typeof engine.isLive==='function'?engine.isLive():null;
+      observeInitialSeekRange();
+      if(live===true&&typeof engine.seekRange==='function'){
         const {start,end}=engine.seekRange();
         return {...timeline,seekable:Number.isFinite(start)&&Number.isFinite(end)&&start>=0&&end>start?[[start,end]]:[]};
       }
-      return timeline;
+      // A managed Shaka VOD may expose metadata and native ranges before
+      // its startup positioning has finished. Do not admit a restoration
+      // against those early ranges. Once observed, initial data readiness
+      // stays established even when a subsequent seek drops readyState.
+      return live===false&&initialSeekRange!==null?{...timeline,seekable:[]}:timeline;
+    },
+    seek(seconds){
+      const admission=generation;
+      observeInitialSeekRange();
+      if(admission===generation)native.seek(seconds);
     },
     goLive(){
       if(typeof engine.isLive==='function'&&engine.isLive()){
@@ -112,8 +133,11 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
       const url = requireMediaUrl(requireSourceKind(source, 'shaka'), false);
       if (admission !== generation) return;
       const request = invalidateCommands();
+      const pending = {accepted:false};
+      initialSeekRange = pending;
       const load = engine.load;
       if (request === generation) await load.call(engine, url);
+      if (request === generation && initialSeekRange === pending) pending.accepted = true;
     },
     ...(typeof engine.getAudioTracks === 'function' && typeof engine.selectAudioTrack === 'function' ? {
       getAudioTracks() {

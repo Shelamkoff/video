@@ -270,6 +270,74 @@ test('real native failure falls back to authorized local media and recovery rest
 });
 
 
+for(const playing of [false,true])test('real Shaka fallback preserves a '+(playing?'playing':'paused')+' recovery checkpoint',async({page})=>{
+  test.setTimeout(60000);
+  await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});
+  await page.addScriptTag({url:'/node_modules/shaka-player/dist/shaka-player.compiled.js'});
+  await page.evaluate(async()=>{
+    window.shaka.polyfill.installAll();
+    const {createVideoSessionManager,createBrowserSessionOpener}=await import('/src/session.js');
+    const {createHlsSourceFactory,createShakaSourceFactory}=await import('/src/browser.js');
+    const {createRecoveringSessionOpener,waitForVideoReady,capturePlaybackCheckpoint,recoverVideoPlayback}=await import('/src/recovery.js');
+    const {createVideoPlaylist}=await import('/src/playlist.js');
+    const container=document.createElement('div');container.id='shaka-recovery-test';document.body.append(container);
+    const opened=[],retried=[];
+    const opener=createBrowserSessionOpener(container,{
+      configureVideo(video){video.muted=true;video.preload='metadata'},
+      createFactories(){return {hls:createHlsSourceFactory(window.Hls,{enableWorker:false}),shaka:createShakaSourceFactory(window.shaka.Player,engine=>engine.configure({streaming:{bufferingGoal:6}}))}}
+    });
+    let planned=0;
+    const manager=createVideoSessionManager({openSource:createRecoveringSessionOpener(
+      (source,signal)=>{opened.push([source.kind,container.querySelectorAll('video').length]);return opener(source,signal)},
+      {
+        plan:()=>++planned===1?[{source:{kind:'hls',src:'/.test-media/hls/master.m3u8'}}]:[
+          {source:{kind:'native',src:'/.test-media/missing-recovery.mp4'}},
+          {source:{kind:'shaka',src:'/.test-media/dash/index.mpd'}}
+        ],
+        shouldRetry(error,ctx){retried.push(ctx.attempt.source.kind);return true},
+        verify(session,signal){return waitForVideoReady(session.player,{timeoutMs:10000,signal})}
+      }
+    )});
+    const player=manager.player;
+    const playlist=createVideoPlaylist(player,[{id:'one',source:{kind:'native',src:'/logical-film.mp4'}}]);
+    await playlist.select(0);
+    window.shakaRecoveryTest={container,manager,player,playlist,opened,retried,capturePlaybackCheckpoint,recoverVideoPlayback};
+  });
+  const video=page.locator('#shaka-recovery-test video');
+  try{
+    await expect.poll(()=>video.evaluate(el=>el.readyState),{timeout:15000}).toBeGreaterThanOrEqual(2);
+    await page.evaluate(async()=>{const t=window.shakaRecoveryTest;await t.player.play();await t.player.seek(4.5)});
+    await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeGreaterThanOrEqual(4.4);
+    await expect.poll(()=>video.evaluate(el=>el.seeking)).toBe(false);
+    if(!playing)await page.evaluate(()=>window.shakaRecoveryTest.player.pause());
+    const recovery=await page.evaluate(async()=>{
+      const t=window.shakaRecoveryTest,old=t.container.querySelector('video');
+      const checkpoint=await t.capturePlaybackCheckpoint(t.player);
+      const result=await t.recoverVideoPlayback(t.player,{checkpoint,playlist:t.playlist,timeoutMs:15000});
+      return {checkpoint,result,logical:t.manager.source.src,resolved:t.manager.resolvedSource.kind,
+        revision:t.player.sourceRevision,contentRevision:t.player.contentRevision,
+        selection:t.playlist.getState().currentSourceRevision,opened:t.opened,retried:t.retried,
+        oldReleased:!old.isConnected&&old.paused};
+    });
+    expect(recovery.checkpoint.resume).toBe(playing);
+    expect(recovery.result).toEqual({status:'recovered',restoredPosition:recovery.checkpoint.position,resumed:playing});
+    expect(recovery.logical).toBe('/logical-film.mp4');
+    expect(recovery.resolved).toBe('shaka');
+    expect(recovery.revision).toBe(recovery.checkpoint.sourceRevision+1);
+    expect(recovery.contentRevision).toBe(recovery.checkpoint.contentRevision);
+    expect(recovery.selection).toBe(recovery.revision);
+    expect(recovery.opened).toEqual([['hls',0],['native',0],['shaka',0]]);
+    expect(recovery.retried).toEqual(['native']);expect(recovery.oldReleased).toBe(true);
+    await expect(video).toHaveCount(1);
+    await expect.poll(()=>video.evaluate(el=>el.readyState),{timeout:15000}).toBeGreaterThanOrEqual(2);
+    await expect.poll(()=>video.evaluate(el=>el.seeking)).toBe(false);
+    expect(await video.evaluate(el=>el.paused)).toBe(!playing);
+    if(playing)await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeGreaterThanOrEqual(recovery.checkpoint.position-.1);
+    else expect(await video.evaluate(el=>el.currentTime)).toBeCloseTo(recovery.checkpoint.position,1);
+  }finally{await page.evaluate(async()=>{const t=window.shakaRecoveryTest;t.playlist.destroy();await t.manager.destroy()})}
+  await expect(video).toHaveCount(0);
+});
+
 test('real browser MediaSession receives metadata, playback state and cleanup',async({page})=>{
   await page.goto('/extensions.html');
   expect(await page.evaluate(()=>!!navigator.mediaSession&&typeof MediaMetadata==='function')).toBe(true);
