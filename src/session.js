@@ -20,6 +20,9 @@ const optional={
 // Accessor descriptors can outlive an instance in V8's cached object
 // shapes. Keep their functions independent of any particular session.
 const routeOptional=Symbol('optional session operation');
+// Only the built-in browser preparer promises cold fallback for known
+// fatal errors before activation. Do not change custom opener contracts.
+const browserPreparedSessions=new WeakSet();
 const optionalDescriptors=Object.fromEntries(Object.entries(optional).map(([name,capability])=>[
   name,{get(){return this[routeOptional](name,capability)}}
 ]));
@@ -159,10 +162,15 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
       }
       if(!valid())throw aborted();
       let entry,registrationFailure=null,registrationError=null,errorOwner=null,errorChannel=null;
-      function requireCandidate(){
+      function requireCandidate(beforeActivation=false){
         if(!valid())throw aborted();
         if(registrationError!==null)throw registrationError;
-        if(registrationFailure)throw new Error(registrationFailure.message,{cause:registrationFailure});
+        if(registrationFailure){
+          if(beforeActivation&&browserPreparedSessions.has(entry.session)){
+            throw new PreparedVideoSourceUnavailableError('Prepared source reported a fatal playback error',{cause:registrationFailure});
+          }
+          throw new Error(registrationFailure.message,{cause:registrationFailure});
+        }
       }
       function observeCandidateErrors(candidate){
         if(errorOwner!==candidate){
@@ -198,8 +206,10 @@ export function createVideoSessionManager({openSource,prepareSource,onError=erro
           // Observe the prepared candidate before its speculative observer
           // is detached by activation; keep this subscription after adoption.
           if(!entry.session.player.destroyed)observeCandidateErrors(entry);
-          requireCandidate();
           try{
+            // The browser-owned handoff still precedes activation. Known
+            // fatal errors at this boundary can take the existing fallback.
+            requireCandidate(true);
             if(entry.session.player.destroyed)throw new PreparedVideoSourceUnavailableError('Prepared player has been destroyed');
             await entry.session.activate();
           }
@@ -407,7 +417,7 @@ export function createBrowserSessionOpener(container,{
         checkPrepared();
       }
       let activated=!prepared;
-      return Object.freeze({
+      const result=Object.freeze({
         player:session.player,source:session.source,surface,video,
         activate(){
           if(closing)throw new Error('Browser session is closing');
@@ -434,6 +444,8 @@ export function createBrowserSessionOpener(container,{
           return closing;
         }
       });
+      if(prepared)browserPreparedSessions.add(result);
+      return result;
     }catch(error){
       try{await release()}catch(cleanup){throw new VideoSessionCleanupError([error,cleanup],'Browser session initialization failed')}
       // openVideoSource and owned SDK factories use AggregateError to expose

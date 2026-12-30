@@ -395,6 +395,66 @@ test('HLS and DASH preparation reuses real buffered engines and leaves the activ
   await expect(page.locator('#stream-preload video')).toHaveCount(0);
 });
 
+for(const fatal of [true,false]){
+  test('native browser preparation handoff '+(fatal?'falls back before activation':'adopts after a warning'),async({page})=>{
+    const result=await page.evaluate(async fatal=>{
+      const {createVideoSessionManager,createBrowserSessionOpener}=await import('/src/session.js');
+      const {createNativeProvider}=await import('/src/native.js');
+      const {waitForVideoReady}=await import('/src/recovery.js');
+      const container=document.createElement('div');document.body.append(container);
+      const entries=[],log=[],reports=[],runtime=[];
+      const failure={provider:'local-test',code:'handoff',message:'prepared handoff notification',fatal};
+      const opener=createBrowserSessionOpener(container,{
+        configureVideo(video){video.muted=true},
+        async verifyPrepared(){
+          const video=entries.at(-1).video;
+          // Observe actual metadata without an extra error-channel subscription
+          // so the second provider registration really is the handoff.
+          if(video.readyState<1)await new Promise((resolve,reject)=>{
+            video.addEventListener('loadedmetadata',resolve,{once:true});
+            video.addEventListener('error',reject,{once:true});
+          });
+        },
+        createFactories({source,surface,video,prepared}){
+          const entry={source,prepared,surface,video,registrations:0,live:0};entries.push(entry);log.push('open:'+prepared);
+          const native=createNativeProvider(video,{fullscreenTarget:surface});
+          return {native:()=>({provider:{...native,subscribeErrors(listener){
+            const off=native.subscribeErrors(listener);
+            entry.live++;
+            // The first subscription belongs to browser preparation; the
+            // second is the manager's synchronous handoff observation.
+            if(++entry.registrations===2&&prepared)listener(failure);
+            return ()=>{entry.live--;off()};
+          }},dispose(){log.push('close:'+prepared)}})};
+        }
+      });
+      const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare,onError:error=>reports.push({name:error.name,cause:error.cause})});
+      manager.player.subscribeErrors(error=>runtime.push(error));
+      try{
+        await manager.open('/.test-media/fixture.mp4');
+        const revision=manager.player.sourceRevision;
+        const next='/.test-media/fixture-bunny.mp4';
+        await manager.prepare(next);
+        const staged=entries[1];
+        const ready=staged.video.readyState>=1&&staged.video.paused&&staged.surface.hidden&&staged.surface.inert;
+        const unchanged=manager.player.sourceRevision===revision;
+        await manager.open(next);
+        await waitForVideoReady(manager.player,{timeoutMs:10000});
+        const current=entries.at(-1),surfaceCount=container.children.length;
+        return {ready,unchanged,source:manager.source.src,reservation:manager.preparationReserved,entries:entries.length,
+          reused:current===staged,retiredHidden:staged.surface.hidden,retiredConnected:staged.surface.isConnected,
+          oldReleased:!entries[0].surface.isConnected&&entries[0].video.paused,surfaceCount,
+          currentReady:current.video.readyState>=1&&current.video.paused&&!current.surface.hidden&&!current.surface.inert,
+          live:entries.map(e=>e.live),log:[...log],reports:[...reports],runtime:[...runtime]};
+      }finally{await manager.destroy();container.remove()}
+    },fatal);
+    expect(result).toEqual({ready:true,unchanged:true,source:'/.test-media/fixture-bunny.mp4',reservation:false,
+      entries:fatal?3:2,reused:!fatal,retiredHidden:fatal,retiredConnected:!fatal,oldReleased:true,surfaceCount:1,
+      currentReady:true,live:fatal?[0,0,1]:[0,1],log:fatal?['open:false','open:true','close:false','close:true','open:false']:['open:false','open:true','close:false'],
+      reports:fatal?[{name:'PreparedVideoSourceUnavailableError',cause:{provider:'local-test',code:'handoff',message:'prepared handoff notification',fatal:true}}]:[],runtime:[]});
+  });
+}
+
 test('discarding a real HLS preparation preserves the current source and releases its surface',async({page})=>{
   test.setTimeout(60000);
   await page.addScriptTag({url:'/node_modules/hls.js/dist/hls.min.js'});

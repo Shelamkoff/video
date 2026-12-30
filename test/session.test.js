@@ -848,3 +848,87 @@ test('conditional preparation cleanup addresses one reservation even for an iden
   assert.equal(manager.preparationId,null);assert.equal(manager.source.src,'next');
   await manager.destroy();
 });
+
+for(const mode of ['fatal','nonfatal','cleanup','registration','activation']){
+  test('browser preparation handoff '+mode+' keeps the pre-activation boundary',async()=>{
+    const {container}=fakeDom(),entries=[],log=[],reports=[],runtime=[];
+    const failure={provider:'test',code:'network',message:'prepared handoff error',fatal:mode!=='nonfatal'};
+    const opener=createBrowserSessionOpener(container,{createFactories({source,prepared,surface}){
+      const entry={prepared,surface,errors:new Set(),registrations:0};entries.push(entry);
+      log.push('open:'+source.src+':'+prepared);
+      return {native:()=>({
+        provider:{getState:()=>({duration:100,paused:true}),subscribe:()=>()=>{},play(){},pause(){},loadSource(){},
+          subscribeErrors(fn){
+            const registration=++entry.registrations;
+            if(prepared&&registration===2&&mode==='registration')throw Error('registration failed');
+            entry.errors.add(fn);
+            // Browser preparation already owns a speculative subscription.
+            // A provider can synchronously replay its fatal error when the
+            // manager installs the handoff subscription before activation.
+            if(prepared&&registration===2&&mode!=='activation'){
+              assert.equal(surface.hidden,true);assert.equal(surface.inert,true);
+              fn(failure);
+            }
+            return ()=>{
+              entry.errors.delete(fn);
+              // Once activation is entered, do not infer that a cold open is
+              // safe from an ordinary fatal error during its side effects.
+              if(prepared&&registration===1&&mode==='activation'){
+                for(const notify of [...entry.errors])notify(failure);
+              }
+            };
+          }},
+        dispose(){
+          log.push('close:'+source.src+':'+prepared);
+          if(prepared&&mode==='cleanup')throw Error('cleanup failed');
+        }
+      })};
+    }});
+    const manager=createVideoSessionManager({openSource:opener,prepareSource:opener.prepare,onError:error=>reports.push(error)});
+    manager.player.subscribeErrors(error=>runtime.push(error));
+    try{
+      await manager.open(source('native','first'));
+      assert.equal(await manager.prepare(source('native','candidate')),true);
+      assert.equal(entries[1].surface.hidden,true);
+      if(mode==='fatal'||mode==='nonfatal'){
+        await manager.open(source('native','candidate'));
+        assert.equal(manager.source?.src,'candidate');
+        assert.equal(entries.length,mode==='fatal'?3:2);
+        assert.deepEqual(log,mode==='fatal'?
+          ['open:first:false','open:candidate:true','close:first:false','close:candidate:true','open:candidate:false']:
+          ['open:first:false','open:candidate:true','close:first:false']);
+        if(mode==='fatal'){
+          assert.ok(reports[0] instanceof PreparedVideoSourceUnavailableError);
+          assert.deepEqual(reports[0].cause,failure);
+          assert.equal(reports.length,1);
+          assert.equal(entries[1].surface.hidden,true);
+          assert.equal(entries[1].errors.size,0);
+        }else assert.deepEqual(reports,[]);
+        assert.equal(entries.at(-1).errors.size,1);
+        assert.deepEqual(container.children,[entries.at(-1).surface]);
+        assert.equal(entries.at(-1).surface.hidden,false);
+        assert.equal(entries.at(-1).surface.inert,false);
+      }else{
+        await assert.rejects(manager.open(source('native','candidate')),error=>{
+          if(mode==='cleanup'){
+            assert.ok(error instanceof VideoSessionCleanupError);
+            assert.ok(error.errors[0] instanceof PreparedVideoSourceUnavailableError);
+            assert.deepEqual(error.errors[0].cause,failure);
+          }else assert.equal(error.message,mode==='activation'?failure.message:'registration failed');
+          return true;
+        });
+        assert.equal(manager.source,null);
+        assert.equal(entries.length,2);
+        assert.equal(entries[1].errors.size,0);
+        assert.equal(container.children.length,0);
+        assert.deepEqual(log,['open:first:false','open:candidate:true','close:first:false','close:candidate:true']);
+        assert.deepEqual(reports,[]);
+        if(mode==='cleanup')await assert.rejects(manager.open(source('native','other')),/requires replacement/);
+      }
+      assert.equal(manager.preparationReserved,false);
+      assert.deepEqual(runtime,[]);
+    }finally{await manager.destroy()}
+    assert.equal(entries.every(entry=>entry.errors.size===0),true);
+    assert.equal(container.children.length,0);
+  });
+}
