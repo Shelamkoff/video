@@ -46,6 +46,7 @@ const mutants=[
   ["YouTube mobile URL cue confirmation","src/source.js","'m.youtube.com',","","test/youtube-source-observation.test.js"],
   ["a pending clear hides the old position","src/position-storage.js","pending.get(key)?.clear?null:storage.getItem(key)","storage.getItem(key)","test/resume.test.js"],
   ["a clear during storage wins over the outer write","src/position-storage.js","current.clear=true;","","test/resume.test.js"],
+  ["history rechecks raw restore ownership after reading storage","src/history.js","if(!record||record.completed||!valid())return null;","if(!record||record.completed||binding.mapping!==undefined&&!valid())return null;","test/history.test.js"],
   ["history suppresses cancelled write notifications","src/history.js","if(!saved)return null;","","test/history.test.js"],
   ["history rechecks observation ownership after host gate","src/history.js","if(!available()||blocked()||!available())return null;","if(!available()||blocked())return null;","test/history-ownership.test.js"],
   ["history rechecks a completed record retrieved during a clear","src/history.js","if(ticket<=lastWrite)return null;","","test/history.test.js"],

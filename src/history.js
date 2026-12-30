@@ -99,8 +99,8 @@ export function createVideoHistory(player,playlist,{
     const ticket=++restoreSequence,write=lastWrite;
     const valid=()=>current(binding)&&ticket===restoreSequence&&write===lastWrite;
     const record=get(binding.itemId);
-    if(!record||record.completed)return null;
-    if(binding.mapping!==undefined&&!valid())return null;
+    // Reading storage may synchronously invalidate either raw or mapped history.
+    if(!record||record.completed||!valid())return null;
     const raw=await player.getState();
     if(binding.mapping!==undefined&&!valid())return null;
     const state=projectContentState(raw,binding.mapping);

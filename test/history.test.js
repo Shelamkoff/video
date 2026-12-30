@@ -412,3 +412,48 @@ test('raw history restore checks a seek range gained through the host gate befor
     }finally{off();list.destroy();player.destroy()}
   }
 });
+
+test('restore abandons the record when its storage read retires the player',async()=>{
+  const f=fixture(),getItem=f.storage.getItem;
+  try{
+    f.update({currentTime:25});await f.history.save();await flush();
+    f.storage.getItem=name=>{
+      const value=getItem(name);
+      f.player.destroy();
+      return value;
+    };
+    assert.equal(await f.history.restore(),null);
+    assert.deepEqual(f.seeks,[]);
+  }finally{f.destroy()}
+});
+
+for(const retirement of ['uninstall','clear']){
+  test('restore does not ask a retired provider for state after '+retirement+' during storage read',async()=>{
+    const f=fixture(),getItem=f.storage.getItem;
+    let reads=0;
+    try{
+      f.update({currentTime:25});await f.history.save();
+      f.reader(()=>{reads++;return {currentTime:0,duration:100,paused:true,ended:false}});
+      await flush();
+      const before=reads;
+      f.storage.getItem=name=>{
+        const value=getItem(name);
+        if(retirement==='uninstall')f.off();
+        else f.history.clear('a');
+        return value;
+      };
+      assert.equal(await f.history.restore(),null);
+      assert.equal(reads,before);
+      assert.deepEqual(f.seeks,[]);
+    }finally{f.destroy()}
+  });
+}
+
+test('restore propagates a genuine storage failure',async()=>{
+  const f=fixture(),failure=Error('storage unavailable');
+  try{
+    f.storage.getItem=()=>{throw failure};
+    await assert.rejects(f.history.restore(),error=>error===failure);
+    assert.deepEqual(f.seeks,[]);
+  }finally{f.destroy()}
+});
