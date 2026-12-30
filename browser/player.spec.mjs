@@ -222,22 +222,37 @@ test('WebVTT sprites crop the correct image region without starting another vide
 });
 
 test.describe('touch gestures',()=>{
-  test.use({hasTouch:true,viewport:{width:900,height:900}});
+  test.use({
+    hasTouch:true,
+    viewport:{width:900,height:900},
+    page:async({page},use)=>{
+      // Install before navigation so the view and its timers share one clock.
+      await page.clock.install({time:new Date(0)});
+      await page.clock.pauseAt(new Date(60_000));
+      await use(page);
+    }
+  });
   test('single tap reveals controls, double tap seeks without toggling playback',async({page})=>{
     const video=page.locator('#media');
     const box=await video.boundingBox();
     const tap=async(fraction)=>page.touchscreen.tap(box.x+box.width*fraction,box.y+box.height*.5);
     await tap(.75);
     await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(true);
+    // Exercise both sides of the double-tap window independently of driver latency.
+    await page.clock.runFor(500);
+    await tap(.75);
+    await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBe(0);
+    await page.clock.runFor(100);
     await tap(.75);
     await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(10,0);
     await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(true);
     await expect(page.locator('.vp-gesture')).toHaveText('+10 s');
-    await tap(.25);await tap(.25);
+    await tap(.25);await page.clock.runFor(100);await tap(.25);
     await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(0,0);
     await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(true);
-    await tap(.5);await tap(.5);
+    await tap(.5);await page.clock.runFor(100);await tap(.5);
     await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(0,0);
+    await page.clock.resume();
     await page.getByRole('button',{name:'Play',exact:true}).click();
     await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(false);
   });
