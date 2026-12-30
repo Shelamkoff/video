@@ -191,6 +191,7 @@ export function mountVideoView(root, player, options) {
   let menuEvents = null;
   let menuTimer;
   const pendingSettings = new Map();
+  let rateSettlement = null;
   const settingReads = new Map();
   const settingModes = new Map();
   const settingControls = [rate,quality,audio,captions];
@@ -392,6 +393,7 @@ export function mountVideoView(root, player, options) {
       const mode=settingMode(select,c);
       if(settingModes.get(select)===mode)continue;
       settingModes.set(select,mode);settingsChanged=true;
+      if(select===rate&&mode===null)rateSettlement=null;
       settingReads.delete(select);
       select.parentElement.hidden=mode===null;
       select.replaceChildren();select.disabled=true;
@@ -408,6 +410,7 @@ export function mountVideoView(root, player, options) {
     if(!active||select.disabled||settingMode(select,player.capabilities)===null)return;
     if(pendingSettings.has(select)){select.value=pendingSettings.get(select).value;return}
     const token={value:select.value};
+    if(select===rate)rateSettlement=null;
     settingReads.delete(select);
     const epoch=mediaEpoch,revision=player.sourceRevision;
     pendingSettings.set(select,token);
@@ -422,6 +425,10 @@ export function mountVideoView(root, player, options) {
     const done=error=>{
       if(!current())return;
       pendingSettings.delete(select);
+      // Rate selection is observed through the coalesced state reader, not
+      // an independent active-choice query. A cached state can predate the
+      // acknowledgement even when the native command already took effect.
+      if(select===rate)rateSettlement={value:token.value,observed:false};
       select.removeAttribute('aria-disabled');
       select.removeAttribute('aria-busy');
       if(error!==undefined)report(error);
@@ -433,7 +440,7 @@ export function mountVideoView(root, player, options) {
     catch(error){done(error)}
   }
 
-  function populateMenu(initial = false) {
+  function populateMenu(initial = false, settledRate = null) {
     if(!active||menu.hidden)return;
     const revision = menuRevision;
     const sourceRevision=player.sourceRevision, epoch=mediaEpoch;
@@ -442,7 +449,7 @@ export function mountVideoView(root, player, options) {
     updateChapters();
     if(initial){
       for(const select of [rate,quality,audio,captions]){
-        if(pendingSettings.has(select))continue;
+        if(pendingSettings.has(select)||select===rate&&rateSettlement)continue;
         select.replaceChildren();select.disabled=true;
         if(!select.parentElement.hidden)select.setAttribute('aria-busy','true');
       }
@@ -469,19 +476,21 @@ export function mountVideoView(root, player, options) {
         }
       })();
     };
-    if (c.playbackRate) add(rate,()=>c.playbackRates?player.getPlaybackRates():Promise.resolve([.25,.5,.75,1,1.25,1.5,1.75,2]),rates=>{
+    if (c.playbackRate&&!rateSettlement) add(rate,()=>c.playbackRates?player.getPlaybackRates():Promise.resolve([.25,.5,.75,1,1.25,1.5,1.75,2]),rates=>{
+      // A newer focused draft belongs to the user, not the retired command.
+      if(settledRate&&focusedElement()===rate&&rate.value!==settledRate.value)return;
       const values = [...new Set([...rates, state?.playbackRate].filter(value => Number.isFinite(value) && value > 0))].sort((a, b) => a - b);
       setSelect(rate, values.map(value => [String(value), value === 1 ? 'Normal' : value + '×']), state?.playbackRate);
     });
-    if (c.qualities && c.qualitySelection) add(quality,()=>player.getQualities(),values=>{
+    if (!settledRate&&c.qualities && c.qualitySelection) add(quality,()=>player.getQualities(),values=>{
       find('quality-row').hidden=values.length===0;
       setSelect(quality, values.map(item => [item.id, item.label]), values.find(item => item.active)?.id);
     });
-    if (c.audioTracks && c.audioTrackSelection) add(audio,()=>player.getAudioTracks(),values=>{
+    if (!settledRate&&c.audioTracks && c.audioTrackSelection) add(audio,()=>player.getAudioTracks(),values=>{
       find('audio-row').hidden=values.length<2;
       setSelect(audio, values.map(item => [item.id, item.label || item.language]), values.find(item => item.active)?.id);
     });
-    if (c.textTracks && c.textTrackSelection) add(captions,()=>player.getTextTracks(),values=>{
+    if (!settledRate&&c.textTracks && c.textTrackSelection) add(captions,()=>player.getTextTracks(),values=>{
       find('captions-row').hidden=values.length===0;
       setSelect(captions, [['', 'Off'], ...values.map(item => [item.id, item.label || item.language])], values.find(item => item.active)?.id ?? '');
     });
@@ -758,7 +767,10 @@ export function mountVideoView(root, player, options) {
     setAttribute(volume,'aria-valuetext',state.volume===null?'Unknown':Math.round(Number(volume.value)*100)+'%');
     setLabel(fullscreen, display?.fullscreen ? 'minimize' : 'fullscreen', display?.fullscreen ? 'Exit fullscreen' : 'Fullscreen');
     setText(pip,display?.pictureInPicture?'Exit picture in picture':'Picture in picture');
-    if (!menu.hidden && state.playbackRate !== null && focusedElement() !== rate&&!pendingSettings.has(rate)) rate.value = String(state.playbackRate);
+    if(rateSettlement?.observed){
+      const settled=rateSettlement;rateSettlement=null;
+      if(!menu.hidden)populateMenu(false,settled);
+    }else if (!rateSettlement&&!menu.hidden && state.playbackRate !== null && focusedElement() !== rate&&!pendingSettings.has(rate)) rate.value = String(state.playbackRate);
     if (changedPlayback) showControls();
   }
 
@@ -774,7 +786,7 @@ export function mountVideoView(root, player, options) {
     syncDisplayControls(player.capabilities);
     resetGesture();hidePreview();
     if(!menu.hidden)closeMenu();
-    pendingSettings.clear();settingReads.clear();
+    pendingSettings.clear();settingReads.clear();rateSettlement=null;
     for(const select of [rate,quality,audio,captions]){
       select.replaceChildren();select.disabled=true;select.removeAttribute('aria-busy');select.removeAttribute('aria-disabled');
     }
@@ -882,18 +894,24 @@ export function mountVideoView(root, player, options) {
       if(!dirtyReads.has(key)||pendingReads.has(key))continue;
       dirtyReads.delete(key);
       const token={};
+      const settledRate=key==='state'?rateSettlement:null;
       pendingReads.set(key,token);
       const current=()=>active&&pendingReads.get(key)===token&&revision===player.sourceRevision&&epoch===mediaEpoch;
       void (async()=>{
         try{
           const value=await read();
           if(!current())return;
-          if(key==='state')latestState=value;
+          if(key==='state'){
+            latestState=value;
+            if(settledRate&&rateSettlement===settledRate)settledRate.observed=true;
+          }
           else if(key==='timeline')latestTimeline=value;
           else latestDisplay=value;
           publishObservation();
         }catch(error){
           if(!current())return;
+          // A failed state observation reports the error but cannot confirm
+          // a rate settlement. The next valid state read still owns it.
           if(key==='state')report(error);
           else {
             // Auxiliary failures are isolated. Do not retain obsolete ranges
@@ -1040,7 +1058,7 @@ export function mountVideoView(root, player, options) {
       stopChapters = null;
       cleanup(()=>events.abort());
       cleanup(()=>menuEvents?.abort());menuEvents=null;
-      cleanup(stopMenuRefresh);pendingSettings.clear();settingReads.clear();
+      cleanup(stopMenuRefresh);pendingSettings.clear();settingReads.clear();rateSettlement=null;
       cleanup(clearHide);
       cleanup(cancelFocusReview);
       if(refreshFrame!==null)cleanup(()=>window.cancelAnimationFrame(refreshFrame));

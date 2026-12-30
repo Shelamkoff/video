@@ -1211,3 +1211,167 @@ test('native view toggles picture-in-picture from an open shadow root',async({pa
     finally{view.destroy();player.destroy();host.remove()}
   })}
 });
+
+async function mountRateAcknowledgement(page,mode){
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async mode=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.createElement('div'),video=document.createElement('video');root.id='rate-ack-view';
+    root.style.cssText='width:640px;height:360px';root.append(video);document.body.replaceChildren(root);
+    let state={paused:true,ended:false,currentTime:8,duration:30,playbackRate:1};
+    let holdNext=false,failNext=false,releaseState=null,complete=null,reads=0;
+    const commands=[],events=[],listeners=new Set(),emit=()=>{for(const listener of listeners)listener()};
+    const native=mode==='native'?createNativeProvider(video):null;
+    if(native){
+      video.muted=true;video.preload='auto';video.src='/.test-media/fixture.mp4';
+      video.addEventListener('ratechange',event=>events.push(['ratechange',event.isTrusted,String(video.playbackRate)]));
+    }
+    const update=rate=>{state={...state,playbackRate:rate};emit()};
+    const provider=native?{
+      ...native,getState(){reads++;return native.getState()},
+      setPlaybackRate(rate){commands.push(rate);return native.setPlaybackRate(rate)}
+    }:{
+      getState(){
+        reads++;
+        if(failNext){failNext=false;return Promise.reject(Error('Rate state unavailable'))}
+        if(holdNext){holdNext=false;const old=state;return new Promise(resolve=>{releaseState=()=>{releaseState=null;resolve(old)}})}
+        return state;
+      },
+      subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},play(){},pause(){},seek(){},loadSource(){update(.75)},
+      setPlaybackRate(rate){
+        commands.push(rate);
+        if(mode==='reject')return Promise.reject(Error('Rate unavailable'));
+        if(mode==='deferred')return new Promise(resolve=>{complete=()=>{update(rate);resolve()}});
+        if(mode==='state-error')failNext=true;
+        update(mode==='adjusted'?1.1:rate);
+      }
+    };
+    const player=createVideoPlayer(provider),view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0,settingsRefreshInterval:60000});
+    const rate=root.querySelector('[data-vp=rate]');
+    rate.addEventListener('input',event=>events.push(['input',event.isTrusted,rate.value]));
+    window.rateAckFixture={root,video,player,view,rate,commands,events,mode,
+      observed:()=>native?video.playbackRate:state.playbackRate,
+      reads:()=>reads,hold(){holdNext=true;emit()},arm(){holdNext=true},held:()=>releaseState!==null,
+      release(){releaseState?.()},complete(){complete?.()},update};
+  },mode);
+  if(mode==='native')await expect.poll(()=>page.evaluate(()=>window.rateAckFixture.video.readyState),{timeout:15000}).toBeGreaterThanOrEqual(2);
+  const root=page.locator('#rate-ack-view'),settings=root.getByRole('button',{name:'Settings'}),rate=root.getByRole('combobox',{name:'Playback speed'});
+  await settings.click();
+  await expect(rate).toHaveValue('1');
+  await page.keyboard.press('Tab');
+  await expect(rate).toBeFocused();
+  return {root,settings,rate};
+}
+
+async function rateAcknowledgementState(page){
+  return page.evaluate(()=>{
+    const f=window.rateAckFixture;
+    return {selected:f.rate.value,observed:f.observed(),commands:f.commands.slice(),events:f.events.slice(),
+      held:f.held(),reads:f.reads(),busy:f.rate.hasAttribute('aria-busy'),focused:document.activeElement===f.rate,
+      open:!f.root.querySelector('[data-vp=menu]').hidden};
+  });
+}
+
+async function rateAcknowledgementFrames(page){
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
+}
+
+for(const mode of ['native','sync','deferred','adjusted','reject','stale','newer','draft','state-error','reopen','retired']){
+  test('focused playback-rate selection reconciles acknowledged state: '+mode,async({page})=>{
+    const {root,settings,rate}=await mountRateAcknowledgement(page,mode);
+    try{
+      const held=['stale','newer','draft','reopen','retired'].includes(mode);
+      let heldReads;
+      if(held){
+        await page.evaluate(()=>window.rateAckFixture.hold());
+        await expect.poll(async()=>(await rateAcknowledgementState(page)).held).toBe(true);
+        heldReads=(await rateAcknowledgementState(page)).reads;
+      }
+      await page.keyboard.press('ArrowDown');
+      await expect.poll(async()=>(await rateAcknowledgementState(page)).commands).toEqual([1.25]);
+      if(mode==='deferred'){
+        await expect(rate).toHaveAttribute('aria-busy','true');
+        await expect(rate).toHaveValue('1.25');
+        await page.keyboard.press('ArrowDown');
+        expect(await rateAcknowledgementState(page)).toMatchObject({selected:'1.25',observed:1,commands:[1.25],busy:true,focused:true,open:true});
+        await page.evaluate(()=>window.rateAckFixture.complete());
+      }
+      await expect(rate).not.toHaveAttribute('aria-busy');
+      if(mode==='state-error'){
+        await expect(root.getByRole('status').filter({hasText:'Rate state unavailable'})).toBeVisible();
+        expect(await rateAcknowledgementState(page)).toMatchObject({selected:'1.25',observed:1.25,focused:true,open:true});
+        const before=(await rateAcknowledgementState(page)).reads;
+        await page.evaluate(()=>window.rateAckFixture.update(1.25));
+        await expect.poll(async()=>(await rateAcknowledgementState(page)).reads).toBeGreaterThan(before);
+      }
+      if(held){
+        // A state read admitted before the acknowledged command must not
+        // overwrite the requested choice or be mistaken for confirmation.
+        await rateAcknowledgementFrames(page);
+        expect(await rateAcknowledgementState(page)).toMatchObject({selected:'1.25',observed:1.25,held:true,reads:heldReads,focused:true,open:true});
+        if(mode==='newer'){
+          await page.keyboard.press('ArrowDown');
+          await expect.poll(async()=>(await rateAcknowledgementState(page)).commands).toEqual([1.25,1.5]);
+          await expect(rate).toHaveValue('1.5');
+        }else if(mode==='draft'){
+          // Model a focused, uncommitted native select choice separately
+          // from a trusted committed change event.
+          await rate.evaluate(element=>{element.value='1.75'});
+        }
+        if(mode==='reopen'){
+          await page.keyboard.press('Escape');
+          await expect(settings).toHaveAttribute('aria-expanded','false');
+          await settings.click();
+          await expect(rate).toHaveValue('1.25');
+          await page.keyboard.press('Tab');
+          await expect(rate).toBeFocused();
+        }
+        if(mode==='retired'){
+          await page.evaluate(()=>window.rateAckFixture.player.loadSource({kind:'native',src:'/next.mp4'}));
+          await expect(settings).toHaveAttribute('aria-expanded','false');
+          await settings.click();
+          await expect(rate).toHaveValue('0.75');
+          await page.keyboard.press('Tab');
+          await expect(rate).toBeFocused();
+          await page.evaluate(()=>window.rateAckFixture.release());
+          await rateAcknowledgementFrames(page);
+          expect(await rateAcknowledgementState(page)).toMatchObject({selected:'0.75',observed:.75,focused:true,open:true,commands:[1.25]});
+          return;
+        }
+        const before=(await rateAcknowledgementState(page)).reads;
+        expect(before).toBe(heldReads);
+        // Observe the obsolete read's publication while the new, valid
+        // read is deliberately held. A transient stale rollback cannot
+        // hide behind a fast subsequent state observation.
+        await page.evaluate(()=>{window.rateAckFixture.arm();window.rateAckFixture.release()});
+        await expect.poll(async()=>{const {held,reads}=await rateAcknowledgementState(page);return held&&reads===before+1}).toBe(true);
+        await rateAcknowledgementFrames(page);
+        expect(await rateAcknowledgementState(page)).toMatchObject({selected:mode==='newer'?'1.5':mode==='draft'?'1.75':'1.25',held:true,reads:before+1,focused:true,open:true});
+        await page.evaluate(()=>window.rateAckFixture.release());
+      }
+      const observed=mode==='adjusted'?1.1:mode==='reject'?1:mode==='newer'?1.5:1.25;
+      const selected=mode==='draft'?'1.75':String(observed);
+      await rateAcknowledgementFrames(page);
+      await expect.poll(async()=>{const {selected,observed,focused,open}=await rateAcknowledgementState(page);return {selected,observed,focused,open}}).toEqual({selected,observed,focused:true,open:true});
+      // This remains a real focus/draft contract, not simply a transient
+      // value before the asynchronous frame and menu observations settle.
+      await rateAcknowledgementFrames(page);
+      expect(await rateAcknowledgementState(page)).toMatchObject({selected,observed,focused:true,open:true,busy:false});
+      if(mode==='reject')await expect(root.getByRole('status').filter({hasText:'Rate unavailable'})).toBeVisible();
+      if(mode==='native'){
+        expect(await page.evaluate(async()=>(await window.rateAckFixture.player.getState()).playbackRate)).toBe(1.25);
+        expect((await rateAcknowledgementState(page)).events).toContainEqual(['ratechange',true,'1.25']);
+      }
+      expect((await rateAcknowledgementState(page)).events).toContainEqual(['input',true,'1.25']);
+      if(mode==='draft'){
+        expect((await rateAcknowledgementState(page)).commands).toEqual([1.25]);
+        await page.keyboard.press('Escape');
+        await expect(settings).toHaveAttribute('aria-expanded','false');
+        await settings.click();
+        await expect(rate).toHaveValue('1.25');
+      }
+    }finally{await page.evaluate(()=>{const f=window.rateAckFixture;f.view.destroy();f.player.destroy();f.release();f.root.remove()})}
+  });
+}
