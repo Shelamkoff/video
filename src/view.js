@@ -90,6 +90,8 @@ export function mountVideoView(root, player, options) {
   }
   const layer = document.createElement('div');
   layer.className = 'vp-layer';
+  // Native ranges and selects reflect controller state rather than a host
+  // form. Keep them out of form reset without affecting consumer slots.
   layer.innerHTML = `
     <div class="vp-top">
       <button type="button" class="vp-button" data-vp="back"></button>
@@ -105,7 +107,7 @@ export function mountVideoView(root, player, options) {
           <div class="vp-buffered" data-vp="buffered" aria-hidden="true"></div>
           <div class="vp-played" data-vp="played" aria-hidden="true"></div>
           <div class="vp-markers" data-vp="markers" aria-hidden="true"></div>
-          <input type="range" min="0" max="1" step="any" value="0" class="vp-range vp-seek" data-vp="seek" aria-label="Seek" disabled>
+          <input type="range" form="" min="0" max="1" step="any" value="0" class="vp-range vp-seek" data-vp="seek" aria-label="Seek" disabled>
           <div class="vp-preview" data-vp="preview" aria-hidden="true" hidden>
             <div class="vp-preview-image" data-vp="preview-image" hidden><img alt="" decoding="async" data-vp="preview-img"></div>
             <span data-vp="preview-time"></span>
@@ -116,7 +118,7 @@ export function mountVideoView(root, player, options) {
       <div class="vp-controls">
         <div class="vp-group vp-left">
           <button type="button" class="vp-button" data-vp="mute"></button>
-          <input class="vp-range vp-volume" type="range" min="0" max="1" step=".01" value="1" data-vp="volume" aria-label="Volume">
+          <input class="vp-range vp-volume" type="range" form="" min="0" max="1" step=".01" value="1" data-vp="volume" aria-label="Volume">
           <div class="vp-slot" data-vp="leading"></div>
         </div>
         <div class="vp-group vp-center">
@@ -129,11 +131,11 @@ export function mountVideoView(root, player, options) {
           <button type="button" class="vp-button" data-vp="fullscreen"></button>
           <button type="button" class="vp-button" data-vp="settings" aria-expanded="false"></button>
           <div class="vp-menu" data-vp="menu" role="group" aria-label="Playback settings" hidden>
-            <label data-vp="chapters-row" hidden>Chapter <select aria-label="Chapter" data-vp="chapter"></select></label>
-            <label data-vp="rate-row">Speed <select aria-label="Playback speed" data-vp="rate"></select></label>
-            <label data-vp="quality-row">Quality <select aria-label="Quality" data-vp="quality"></select></label>
-            <label data-vp="audio-row">Audio <select aria-label="Audio track" data-vp="audio"></select></label>
-            <label data-vp="captions-row">Subtitles <select aria-label="Subtitles" data-vp="captions"></select></label>
+            <label data-vp="chapters-row" hidden>Chapter <select form="" aria-label="Chapter" data-vp="chapter"></select></label>
+            <label data-vp="rate-row">Speed <select form="" aria-label="Playback speed" data-vp="rate"></select></label>
+            <label data-vp="quality-row">Quality <select form="" aria-label="Quality" data-vp="quality"></select></label>
+            <label data-vp="audio-row">Audio <select form="" aria-label="Audio track" data-vp="audio"></select></label>
+            <label data-vp="captions-row">Subtitles <select form="" aria-label="Subtitles" data-vp="captions"></select></label>
             <button type="button" data-vp="pip">Picture in picture</button>
           </div>
         </div>

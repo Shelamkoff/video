@@ -934,3 +934,75 @@ test('decoded preview frames fit the narrow player without moving main playback'
     await expect(frame).toBeHidden();
   }finally{await page.evaluate(()=>window.previewFrameFit.destroy())}
 });
+
+test('video view controls stay controlled when the embedding form resets',async({page})=>{
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const form=document.createElement('form'),host=document.createElement('input'),reset=document.createElement('button'),
+      root=document.createElement('div'),video=document.createElement('video');
+    form.id='view-host-form';host.name='host';host.defaultValue='host default';host.value='changed host';
+    reset.type='reset';reset.textContent='Reset host';root.style.width='640px';root.style.height='360px';
+    root.append(video);form.append(host,reset,root);document.body.append(form);
+    const state={currentTime:42,duration:120,volume:.35,playbackRate:1.5,live:false,paused:true,muted:false};
+    const listeners=new Set(),commands=[];let selected='high',release;
+    const player=createVideoPlayer({
+      getState:()=>state,subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener)},
+      play(){},pause(){},seek(value){commands.push(['seek',value])},setVolume(value){commands.push(['volume',value])},
+      setMuted(value){commands.push(['mute',value])},setPlaybackRate(value){commands.push(['rate',value])},
+      getPlaybackRates:()=>[.5,1,1.5,2],
+      getQualities:()=>['auto','high','low'].map(id=>({id,label:id,active:id===selected})),
+      setQuality(id){commands.push(['quality',id]);return new Promise(resolve=>{release=()=>{selected=id;resolve()}})},
+      getAudioTracks:()=>[{id:'a',label:'A',language:'en',active:false},{id:'b',label:'B',language:'fr',active:true}],
+      setAudioTrack(id){commands.push(['audio',id])},
+      getTextTracks:()=>[{id:'a',label:'A',language:'en',kind:'subtitles',active:false},{id:'b',label:'B',language:'fr',kind:'subtitles',active:true}],
+      setTextTrack(id){commands.push(['captions',id])}
+    });
+    const view=mountVideoView(root,player,{video,hideDelay:0,settingsRefreshInterval:60000,
+      chapters:[{start:0,title:'Start'},{start:20,title:'Middle'}]});
+    const slot=document.createElement('input');slot.name='slot';slot.defaultValue='slot default';slot.value='changed slot';
+    view.slots.trailing.append(slot);
+    const fields=[...root.querySelectorAll('input[data-vp],select[data-vp]')];
+    const read=()=>Object.fromEntries(fields.map(field=>[field.dataset.vp,field.value]));
+    const resetForm=()=>{host.value='changed host';slot.value='changed slot';form.reset();return {controls:read(),host:host.value,slot:slot.value}};
+    window.viewFormFixture={player,view,form,host,slot,fields,read,resetForm,commands,complete(){release()}};
+  });
+  const form=page.locator('#view-host-form'),reset=form.getByRole('button',{name:'Reset host'}),
+    quality=form.getByRole('combobox',{name:'Quality'}),settings=form.getByRole('button',{name:'Settings'});
+  const expected={seek:'42',volume:'0.35',chapter:'20',rate:'1.5',quality:'high',audio:'b',captions:'b'};
+  const read=()=>page.evaluate(()=>window.viewFormFixture.read());
+  const resetForm=()=>page.evaluate(()=>window.viewFormFixture.resetForm());
+  try{
+    await expect(form.getByRole('slider',{name:'Seek'})).toHaveValue('42');
+    await settings.click();
+    await expect.poll(read).toEqual(expected);
+    // A native form.reset() leaves focus and the disclosure untouched.
+    expect(await resetForm()).toEqual({controls:expected,host:'host default',slot:'slot default'});
+    expect(await page.evaluate(()=>window.viewFormFixture.commands)).toEqual([]);
+    await quality.selectOption('low');
+    await expect(quality).toHaveAttribute('aria-busy','true');
+    const pending={...expected,quality:'low'};
+    expect(await resetForm()).toEqual({controls:pending,host:'host default',slot:'slot default'});
+    await expect(quality).toHaveAttribute('aria-busy','true');
+    expect(await page.evaluate(()=>window.viewFormFixture.commands)).toEqual([['quality','low']]);
+    await page.evaluate(()=>window.viewFormFixture.complete());
+    await expect(quality).not.toHaveAttribute('aria-busy');
+    await expect.poll(read).toEqual(pending);
+    // The host's own reset button and controls, including a consumer-owned
+    // input mounted into a view slot, still use their native form owner.
+    await form.locator('input[name=host]').fill('changed again');
+    await form.locator('input[name=slot]').fill('changed again');
+    await reset.click();
+    await expect(form.locator('input[name=host]')).toHaveValue('host default');
+    await expect(form.locator('input[name=slot]')).toHaveValue('slot default');
+    await expect(form.getByRole('slider',{name:'Seek'})).toHaveValue('42');
+    await expect(form.getByRole('slider',{name:'Volume'})).toHaveValue('0.35');
+    expect(await page.evaluate(()=>{
+      const {fields,form,host,slot,commands}=window.viewFormFixture;
+      return {owned:fields.filter(field=>field.form===form).length,hostOwned:host.form===form,slotOwned:slot.form===form,commands};
+    })).toEqual({owned:0,hostOwned:true,slotOwned:true,commands:[['quality','low']]});
+  }finally{await page.evaluate(()=>{
+    const {view,player,form}=window.viewFormFixture;view.destroy();player.destroy();form.remove();
+  })}
+});
