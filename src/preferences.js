@@ -49,7 +49,7 @@ function playerBoundary(player,blocked,signal){
   if(signal!==undefined&&typeof signal?.aborted!=='boolean')throw new TypeError('Expected an AbortSignal');
   const revision=player.sourceRevision;
   const alive=()=>!player.destroyed&&!player.sourceLoading&&player.sourceRevision===revision&&!signal?.aborted;
-  return ()=>alive()&&!blocked()&&alive();
+  return {alive,allowed:()=>alive()&&!blocked()&&alive()};
 }
 function activeChoice(choices){
   const active=choices.filter(choice=>choice.active===true);
@@ -144,7 +144,7 @@ export function createVideoPreferences({key,storage}={}){
     return after;
   }
   async function capture(player,{fields:requested,signal,blocked=()=>false}={}){
-    const names=selectedFields(requested),current=playerBoundary(player,blocked,signal);
+    const names=selectedFields(requested),{allowed:current}=playerBoundary(player,blocked,signal);
     if(!current())return null;
     const ticket=invalidate(names),patch={};
     const scalar=names.filter(field=>field==='volume'||field==='muted'||field==='playbackRate');
@@ -174,7 +174,7 @@ export function createVideoPreferences({key,storage}={}){
     return persist(patch,ticket,current);
   }
   async function apply(player,{fields:requested,signal,blocked=()=>false}={}){
-    const names=selectedFields(requested),bound=playerBoundary(player,blocked,signal);
+    const names=selectedFields(requested),{allowed:bound,alive}=playerBoundary(player,blocked,signal);
     if(applying)throw new Error('A preference application is already pending');
     // Storage and admission policies are application code. Reserve before
     // either callback and bind the version before reading stored settings.
@@ -201,9 +201,12 @@ export function createVideoPreferences({key,storage}={}){
           case 'text':value=preference===false?null:resolveTrack(await player.getTextTracks(),preference,true);break;
           case 'quality':value=resolveQuality(await player.getQualities(),preference);break;
         }
-        // An asynchronous choice observation can itself withdraw selection.
-        const supported=method&&preferenceMethod(field,player.capabilities,preference);
+        // Both choice discovery and the host gate can withdraw a setter.
         if(!current())break;
+        const supported=method&&preferenceMethod(field,player.capabilities,preference);
+        // Dynamic capability discovery may itself retire the source or edit
+        // preferences. Recheck ownership without calling the host gate twice.
+        if(!alive()||generation!==version)break;
         if(!supported){skip(field,'unsupported');continue}
         if(value===undefined){skip(field,'unavailable');continue}
         await player[method](value);

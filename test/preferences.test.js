@@ -381,3 +381,53 @@ test('preference application refuses a command when its final host gate cancels 
     f.player.destroy();
   }
 });
+
+test('apply skips a setter withdrawn by the host gate after observing choices and continues',async()=>{
+  const f=fixture(true);
+  let observed=false;
+  f.audioReader(()=>{observed=true;return [{id:'audio-1',language:'en',label:'English',active:false}]});
+  f.preferences.update({audio:{language:'en',label:'English'},quality:{mode:'auto'}});
+  try{
+    const result=await f.preferences.apply(f.player,{blocked(){
+      if(observed)delete f.provider.setAudioTrack;
+      return false;
+    }});
+    assert.deepEqual(result,{applied:['quality'],skipped:[{field:'audio',reason:'unsupported'}],cancelled:false});
+    assert.deepEqual(f.calls,[['quality','auto']]);
+  }finally{f.player.destroy()}
+});
+
+for(const reason of ['edited','aborted']){
+  test('a preference apply '+reason+' during final capability discovery does not dispatch the obsolete command',async()=>{
+    const f=fixture(true),audio=f.provider.setAudioTrack,abort=new AbortController();
+    let observed=false,gatePassed=false,retired=false;
+    f.audioReader(()=>{observed=true;return [{id:'audio-1',language:'en',label:'English',active:false}]});
+    Object.defineProperty(f.provider,'setAudioTrack',{get(){
+      if(gatePassed&&!retired){
+        retired=true;
+        if(reason==='aborted')abort.abort();
+        else f.preferences.update({audio:{language:'fr',label:'French'}});
+      }
+      return audio;
+    }});
+    f.preferences.update({audio:{language:'en',label:'English'},quality:{mode:'auto'}});
+    try{
+      const result=await f.preferences.apply(f.player,{signal:abort.signal,blocked(){if(observed)gatePassed=true;return false}});
+      assert.equal(retired,true);
+      assert.deepEqual(result,{applied:[],skipped:[],cancelled:true});
+      assert.deepEqual(f.calls,[]);
+    }finally{f.player.destroy()}
+  });
+}
+
+test('capture cancelled by its admission gate does not start a retired provider read',async()=>{
+  const f=fixture(),abort=new AbortController();
+  f.reader(()=>{throw Error('capture should not read a retired player')});
+  try{
+    const result=await f.preferences.capture(f.player,{
+      fields:['volume'],signal:abort.signal,blocked(){abort.abort();return false}
+    });
+    assert.equal(result,null);
+    assert.equal(f.preferences.get().volume,null);
+  }finally{f.player.destroy()}
+});
