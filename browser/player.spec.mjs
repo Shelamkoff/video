@@ -232,6 +232,49 @@ test.describe('touch gestures',()=>{
       await use(page);
     }
   });
+  for(const order of ['drag first','drag second'])test(`a returning touch drag is not a double tap (${order})`,async({page,browserName})=>{
+    const video=page.locator('#media');
+    const box=await video.boundingBox(),x=Math.round(box.x+box.width*.76),y=Math.round(box.y+box.height*.5);
+    // Embedding applications may own touch-action. In Chromium, prevent the
+    // browser's pan cancellation so actual trusted movement reaches the view.
+    await video.evaluate(el=>{el.style.touchAction='none';window.touchPath=[];
+      for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])el.addEventListener(type,event=>window.touchPath.push({type,trust:event.isTrusted,x:event.clientX}));});
+    const session=browserName==='chromium'?await page.context().newCDPSession(page):null;
+    let pointerId=0;
+    const gesture=async offsets=>{
+      pointerId++;
+      if(session){
+        const send=(type,points)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:points});
+        await send('touchStart',[{x,y,id:pointerId}]);
+        for(const offset of offsets)await send('touchMove',[{x:x+offset,y,id:pointerId}]);
+        await send('touchEnd',[]);
+      }else{
+        // Other engines have no exposed native touch-drag automation API.
+        await video.evaluate((el,{x,y,offsets,pointerId})=>{
+          const send=(type,clientX)=>el.dispatchEvent(new PointerEvent(type,{pointerType:'touch',isPrimary:true,pointerId,bubbles:true,clientX,clientY:y}));
+          send('pointerdown',x);for(const offset of offsets)send('pointermove',x+offset);send('pointerup',x);
+        },{x,y,offsets,pointerId});
+      }
+    };
+    try{
+      const tap=()=>gesture([]),drag=()=>gesture([-65,0]);
+      await (order==='drag first'?drag():tap());await page.clock.runFor(100);await (order==='drag first'?tap():drag());
+      await page.clock.runFor(100);
+      const events=await page.evaluate(()=>window.touchPath);
+      expect(events.filter(event=>event.type==='pointerdown')).toHaveLength(2);
+      expect(events.filter(event=>event.type==='pointerup')).toHaveLength(2);
+      expect(events.some(event=>event.type==='pointermove'&&Math.abs(event.x-x)>18)).toBe(true);
+      expect(events.some(event=>event.type==='pointercancel')).toBe(false);
+      if(session)expect(events.every(event=>event.trust)).toBe(true);
+      await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBe(0);
+      await expect(page.locator('.vp-gesture')).toBeHidden();
+      // A sub-threshold motion remains a tap, and normal double tap can seek.
+      await page.clock.runFor(500);await gesture([-5,0]);await page.clock.runFor(100);await tap();
+      await expect.poll(()=>video.evaluate(el=>el.currentTime)).toBeCloseTo(10,0);
+      await expect.poll(()=>video.evaluate(el=>el.paused)).toBe(true);
+      await expect(page.locator('.vp-gesture')).toHaveText('+10 s');
+    }finally{await session?.detach();await page.clock.resume()}
+  });
   test('single tap reveals controls, double tap seeks without toggling playback',async({page})=>{
     const video=page.locator('#media');
     const box=await video.boundingBox();

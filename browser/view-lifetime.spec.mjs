@@ -104,14 +104,14 @@ test('view rollback removes partially installed DOM event listeners after regist
     });
     const add=video.addEventListener,failure=Error('partial event registration failed');
     video.addEventListener=function(name,handler,options){
-      signals.push(options.signal);
+      signals.push({name,signal:options.signal});
       add.call(this,name,handler,options);
       if(name==='pointerup')throw failure;
     };
     let caught=false;
     try{mountVideoView(root,player,{video,autoChapters:false})}catch(error){caught=error===failure}
     finally{video.addEventListener=add}
-    const aborted=signals.length===2&&signals.every(signal=>signal.aborted);
+    const aborted=signals.map(entry=>entry.name).join(',')==='pointerdown,pointermove,pointerup'&&signals.every(entry=>entry.signal.aborted);
     const restored=video.controls&&root.children.length===1&&!root.hasAttribute('tabindex')&&!root.classList.contains('vp-player');
     const next=mountVideoView(root,player,{video,autoChapters:false});
     const remounted=root.querySelectorAll('.vp-layer').length===1;

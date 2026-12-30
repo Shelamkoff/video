@@ -1007,6 +1007,19 @@ export function mountVideoView(root, player, options) {
     touchStart = {id:event.pointerId,x:event.clientX,y:event.clientY,time:window.performance.now()};
   }
 
+  function movedBeyondTap(start,event) {
+    return Math.hypot(start.x-event.clientX,start.y-event.clientY)>18;
+  }
+
+  function touchMove(event) {
+    if(event.pointerType==='touch'&&touchStart?.id===event.pointerId&&movedBeyondTap(touchStart,event)){
+      // A returning drag is still a drag. Retire both the current touch and
+      // the previous tap even when the host prevents native pan cancellation.
+      touchStart=null;
+      lastTap=null;
+    }
+  }
+
   function touchUp(event) {
     if (event.pointerType !== 'touch') return;
     const start=touchStart;
@@ -1014,7 +1027,7 @@ export function mountVideoView(root, player, options) {
     const now=window.performance.now();
     lastTouchEnd=now;
     if (!start || start.id!==event.pointerId || now-start.time>400 ||
-        Math.hypot(start.x-event.clientX,start.y-event.clientY)>18) {
+        movedBeyondTap(start,event)) {
       lastTap=null;
       return;
     }
@@ -1124,6 +1137,7 @@ export function mountVideoView(root, player, options) {
     listen(next, 'click', () => run(onNext,{navigation:true}));
     listen(play, 'click', () => run(togglePlayback));
     listen(video, 'pointerdown', touchDown);
+    listen(video, 'pointermove', touchMove);
     listen(video, 'pointerup', touchUp);
     listen(video, 'pointercancel', event => { if(event.pointerType==='touch'){touchStart=null;lastTap=null;} });
     listen(video, 'click', event => {
