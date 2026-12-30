@@ -53,6 +53,66 @@ test('named groups, unique disclosure relationships, keyboard scope and focus re
   await expect(second).toBeVisible();
 });
 
+for(const mode of ['light','nested-open','nested-closed','host-open']){
+  test('trusted player shortcuts preserve consumer input in the '+mode+' tree',async({page})=>{
+    await page.evaluate(async mode=>{
+      const {createVideoPlayer}=await import('/src/index.js');
+      const {createNativeProvider}=await import('/src/native.js');
+      const {mountVideoView}=await import('/src/view.js');
+      const root=document.createElement('div'),video=document.createElement('video');root.style='width:640px;height:360px;position:relative';
+      root.append(video);document.body.append(root);video.muted=true;
+      const player=createVideoPlayer(createNativeProvider(video));
+      await player.loadSource({kind:'native',src:'/.test-media/fixture.mp4'});
+      const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0});
+      const input=document.createElement('input');input.type='text';input.style='width:100px;height:24px';
+      let tree;
+      if(mode==='host-open'){
+        // A consumer's open shadow host projects the documented direct
+        // native video and view layer, while owning its own input.
+        tree=root.attachShadow({mode:'open'});tree.append(document.createElement('slot'));
+        input.style.cssText+=';position:absolute;top:15px;left:15px;z-index:100';tree.append(input);
+      }else if(mode.startsWith('nested-')){
+        const host=document.createElement('div');view.slots.trailing.append(host);
+        tree=host.attachShadow({mode:mode==='nested-open'?'open':'closed'});tree.append(input);
+      }else view.slots.trailing.append(input);
+      const events=[];
+      root.addEventListener('keydown',e=>events.push({key:e.key,trusted:e.isTrusted,prevented:e.defaultPrevented}));
+      window.shortcutScope={root,video,player,view,input,
+        snap:()=>({value:input.value,paused:video.paused,time:video.currentTime,muted:video.muted,events:[...events],
+          inputFocused:(tree??document).activeElement===input}),
+        close(){view.destroy();player.destroy();root.remove()}
+      };
+    },mode);
+    try{
+      await expect.poll(()=>page.evaluate(()=>{const {root,video}=window.shortcutScope;return video.readyState>=2&&!root.querySelector('[data-vp=seek]').disabled}),{timeout:15000}).toBe(true);
+      await page.evaluate(()=>window.shortcutScope.input.focus());
+      await page.keyboard.press('k');await page.keyboard.press('m');await page.keyboard.press('ArrowRight');
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      expect(await page.evaluate(()=>window.shortcutScope.snap())).toEqual({
+        value:'km',paused:true,time:0,muted:true,inputFocused:true,
+        events:[{key:'k',trusted:true,prevented:false},{key:'m',trusted:true,prevented:false},{key:'ArrowRight',trusted:true,prevented:false}]
+      });
+      // The focused player surface, not the consumer input, still owns
+      // the same actual native shortcut commands.
+      await page.evaluate(()=>window.shortcutScope.root.focus());
+      await page.keyboard.press('k');
+      await expect.poll(()=>page.evaluate(()=>!window.shortcutScope.video.paused&&window.shortcutScope.video.currentTime>0)).toBe(true);
+      await page.keyboard.press('m');
+      await expect.poll(()=>page.evaluate(()=>window.shortcutScope.video.muted)).toBe(false);
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(()=>page.evaluate(()=>window.shortcutScope.video.currentTime>=5)).toBe(true);
+      await page.keyboard.press('k');
+      await expect.poll(()=>page.evaluate(()=>window.shortcutScope.video.paused)).toBe(true);
+      const observed=await page.evaluate(()=>window.shortcutScope.snap());
+      expect(observed.inputFocused).toBe(false);expect(observed.value).toBe('km');
+      expect(observed.events.slice(3)).toEqual([
+        {key:'k',trusted:true,prevented:true},{key:'m',trusted:true,prevented:true},
+        {key:'ArrowRight',trusted:true,prevented:true},{key:'k',trusted:true,prevented:true}
+      ]);
+    }finally{await page.evaluate(()=>window.shortcutScope.close())}
+  });
+}
+
 test('settings never expose stale choices while loading and recover confirmed selection after a rejected command',async({page})=>{
   const root=page.locator('#accessible-0'),settings=root.getByRole('button',{name:'Settings'});
   await settings.click();

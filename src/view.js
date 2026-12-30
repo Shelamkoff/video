@@ -1232,7 +1232,10 @@ export function mountVideoView(root, player, options) {
     listen(bottom, 'pointerleave', () => { hovering = false; showControls(); });
     listen(root, 'keydown', event => {
       if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); closeMenu(true); return; }
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target!==root) return;
+      // A root that is itself an open shadow host retargets a consumer
+      // control's keydown to the root. The exposed path still identifies
+      // the original focused surface, unlike a closed root's hidden path.
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target!==root || event.composedPath()[0]!==root) return;
       const c=player.capabilities;
       let action,preference;
       switch (event.key.toLowerCase()) {
