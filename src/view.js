@@ -163,6 +163,7 @@ export function mountVideoView(root, player, options) {
   let display = null;
   let bounds = null;
   let scrubbing = false;
+  let volumeNeedsReconcile = false;
   const pendingReads = new Map();
   const dirtyReads = new Set();
   let latestState = null, latestTimeline = null, latestDisplay = null;
@@ -766,7 +767,12 @@ export function mountVideoView(root, player, options) {
     setLabel(mute, state.muted || state.volume === 0 ? 'mute' : 'volume', state.muted ? 'Unmute' : 'Mute');
     mute.disabled=!c.mute||state.muted===null;
     volume.disabled=!c.volume||state.volume===null;
-    if (!volume.matches(':active')) volume.value = String(state.volume ?? 1);
+    if (volume.matches(':active')) {
+      volumeNeedsReconcile = Number(volume.value) !== (state.volume ?? 1);
+    } else {
+      volume.value = String(state.volume ?? 1);
+      volumeNeedsReconcile = false;
+    }
     volume.style.setProperty('--vp-volume-fill', Number(volume.value) * 100 + '%');
     setAttribute(volume,'aria-valuetext',state.volume===null?'Unknown':Math.round(Number(volume.value)*100)+'%');
     setLabel(fullscreen, display?.fullscreen ? 'minimize' : 'fullscreen', display?.fullscreen ? 'Exit fullscreen' : 'Fullscreen');
@@ -786,7 +792,7 @@ export function mountVideoView(root, player, options) {
     pendingReads.clear();dirtyReads.clear();renderTicket=null;
     latestState=null;latestTimeline=null;latestDisplay=null;
     observedRevision=player.sourceRevision;
-    state=null;display=null;bounds=null;scrubbing=false;
+    state=null;display=null;bounds=null;scrubbing=false;volumeNeedsReconcile=false;
     syncDisplayControls(player.capabilities);
     resetGesture();hidePreview();
     if(!menu.hidden)closeMenu();
@@ -1152,6 +1158,15 @@ export function mountVideoView(root, player, options) {
       setAttribute(volume,'aria-valuetext',Math.round(Number(volume.value)*100)+'%');
       if(player.capabilities.volume&&state?.volume!=null)run(() => player.setVolume(Number(volume.value)),{preference:'volume'});
     });
+    function reconcileVolumeGesture() {
+      if(!volumeNeedsReconcile)return;
+      // A current observation received during a native range press leaves
+      // the draft alone. Release must reconcile even without a change event
+      // (for example, when the media volume changed externally).
+      volumeNeedsReconcile=false;
+      requestRefresh();
+    }
+    for(const event of ['pointerup','pointercancel','change','blur'])listen(volume,event,reconcileVolumeGesture);
     listen(fullscreen, 'click', () => {if(canToggleFullscreen(player.capabilities))run(toggleFullscreen)});
     listen(settings, 'click', () => {
       if (!menu.hidden) closeMenu();

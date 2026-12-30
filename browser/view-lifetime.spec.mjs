@@ -1463,3 +1463,47 @@ for(const mode of ['time','video','image']){
     }finally{await page.evaluate(()=>{const f=window.chapterHover;f.view.destroy();f.player.destroy();f.root.remove()})}
   });
 }
+
+for(const mode of ['native','adjusted','rejected','deferred','external'])test(`volume drag reconciles the observed value on release: ${mode}`,async({page})=>{
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async mode=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {mountVideoView}=await import('/src/view.js');
+    document.body.replaceChildren();
+    const root=document.body.appendChild(document.createElement('div')),video=root.appendChild(document.createElement('video'));
+    root.id='volume-release';root.style='width:640px;height:360px';video.volume=.5;video.muted=true;video.preload='auto';video.src='/test-media/sintel/trailer.mp4';
+    const native=createNativeProvider(video),calls=[],reads=[],events=[];let settle;
+    const player=createVideoPlayer({...native,getState(){const value=native.getState();reads.push({volume:value.volume,calls:calls.length});return value},setVolume(value){
+      calls.push(value);
+      if(mode==='rejected')return Promise.reject(Error('Volume unavailable'));
+      if(mode==='deferred')return new Promise(resolve=>{settle=()=>{native.setVolume(.4);resolve()}});
+      return native.setVolume(mode==='adjusted'?.4:value);
+    }});
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0}),range=root.querySelector('[data-vp=volume]');
+    for(const type of ['pointerdown','pointerup','input','change'])range.addEventListener(type,event=>events.push({type,trust:event.isTrusted}));
+    video.addEventListener('volumechange',event=>events.push({type:'volumechange',trust:event.isTrusted}));
+    window.volumeRelease={player,view,video,range,calls,reads,events,settle:()=>settle(),inspect:()=>({value:Number(range.value),text:range.getAttribute('aria-valuetext'),fill:range.style.getPropertyValue('--vp-volume-fill'),native:video.volume,active:range.matches(':active')})};
+  },mode);
+  const root=page.locator('#volume-release'),range=root.getByRole('slider',{name:'Volume'}),inspect=()=>page.evaluate(()=>window.volumeRelease.inspect());
+  try{
+    await expect(range).toBeEnabled();await expect(range).toHaveValue('0.5');
+    await expect.poll(()=>page.evaluate(()=>window.volumeRelease.video.readyState)).toBeGreaterThanOrEqual(2);
+    const box=await range.boundingBox();await page.mouse.move(box.x+box.width*(mode==='external'?.5:.2),box.y+box.height*.5);await page.mouse.down();
+    if(mode==='external')await page.evaluate(()=>{window.volumeRelease.video.volume=.4});
+    else await expect.poll(()=>page.evaluate(()=>window.volumeRelease.calls.length)).toBe(1);
+    const draft=mode==='external'?.5:await page.evaluate(()=>window.volumeRelease.calls[0]);
+    if(mode!=='external')expect(draft).toBeLessThan(.3);
+    const confirmed=mode==='native'?draft:mode==='rejected'?.5:.4;
+    if(mode!=='deferred')await expect.poll(()=>page.evaluate(({value,calls})=>window.volumeRelease.reads.some(read=>read.calls===calls&&read.volume===value),{value:confirmed,calls:mode==='external'?0:1})).toBe(true);
+    if(mode==='rejected')await expect(root.locator('[data-vp=status]')).toHaveText('Volume unavailable');
+    expect(await inspect()).toEqual({value:draft,text:Math.round(draft*100)+'%',fill:draft*100+'%',native:mode==='deferred'?.5:confirmed,active:true});
+    await page.mouse.up();
+    if(mode==='deferred')await page.evaluate(()=>window.volumeRelease.settle());
+    await expect.poll(inspect).toEqual({value:confirmed,text:Math.round(confirmed*100)+'%',fill:confirmed*100+'%',native:confirmed,active:false});
+    const result=await page.evaluate(()=>({calls:window.volumeRelease.calls,events:window.volumeRelease.events,paused:window.volumeRelease.video.paused}));
+    expect(result.calls).toEqual(mode==='external'?[]:[draft]);expect(result.paused).toBe(true);
+    for(const type of mode==='external'?['pointerdown','pointerup']:['pointerdown','input','pointerup','change'])expect(result.events.some(event=>event.type===type&&event.trust)).toBe(true);
+    if(mode!=='rejected')expect(result.events.some(event=>event.type==='volumechange'&&event.trust)).toBe(true);
+  }finally{await page.mouse.up();await page.evaluate(()=>{window.volumeRelease.view.destroy();window.volumeRelease.player.destroy()})}
+});
