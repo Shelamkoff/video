@@ -72,6 +72,51 @@ test("native: fullscreen follows the target's current tree and preserves documen
 
 test("native: picture-in-picture exit is scoped to the video", async()=>{const {video,target,document}=nativeFixture();const p=createVideoPlayer(createNativeProvider(video));await p.requestPictureInPicture();equal((await p.getDisplayState()).pictureInPicture,true);await p.exitPictureInPicture();equal((await p.getDisplayState()).pictureInPicture,false);document.pictureInPictureElement=target;await p.exitPictureInPicture();equal(document.pictureInPictureElement,target);p.destroy()});
 
+test('native: picture-in-picture follows the video’s current tree and preserves document fallback',async()=>{
+  const {video,target,document}=nativeFixture();
+  const host={},tree={pictureInPictureElement:null},other={};
+  let root=tree,entries=0,exits=0;
+  video.getRootNode=()=>root;
+  video.requestPictureInPicture=async()=>{
+    entries++;
+    document.pictureInPictureElement=root===tree?host:video;
+    if(root===tree)tree.pictureInPictureElement=video;
+  };
+  document.exitPictureInPicture=async()=>{
+    exits++;document.pictureInPictureElement=null;tree.pictureInPictureElement=null;
+  };
+  // The fullscreen target can be a different element and must not be used
+  // to look up picture-in-picture ownership.
+  target.getRootNode=()=>document;
+  const player=createVideoPlayer(createNativeProvider(video,{fullscreenTarget:target}));
+  try{
+    await player.requestPictureInPicture();
+    assert.equal((await player.getDisplayState()).pictureInPicture,true);
+    await player.requestPictureInPicture();
+    assert.equal(entries,1);
+    await player.exitPictureInPicture();
+    assert.equal(exits,1);
+    assert.equal((await player.getDisplayState()).pictureInPicture,false);
+
+    tree.pictureInPictureElement=other;document.pictureInPictureElement=host;
+    await player.exitPictureInPicture();
+    assert.equal(exits,1);
+    assert.equal((await player.getDisplayState()).pictureInPicture,false);
+
+    root=document;tree.pictureInPictureElement=null;document.pictureInPictureElement=null;
+    await player.requestPictureInPicture();
+    assert.equal((await player.getDisplayState()).pictureInPicture,true);
+    await player.exitPictureInPicture();
+    assert.equal(exits,2);
+
+    root={};await player.requestPictureInPicture();
+    assert.equal((await player.getDisplayState()).pictureInPicture,true);
+    await player.exitPictureInPicture();
+    assert.equal(exits,3);
+
+  }finally{player.destroy()}
+});
+
 test("native: unsupported display APIs are explicit", async()=>{const {video,document}=nativeFixture();delete video.requestPictureInPicture;delete video.requestFullscreen;delete document.pictureInPictureElement;const p=createVideoPlayer(createNativeProvider(video));equal(p.capabilities.pictureInPicture,false);equal((await p.getDisplayState()).pictureInPicture,null);await rejects(()=>p.requestPictureInPicture(),UnsupportedOperationError);p.destroy()});
 
 test("vimeo: timeline and display state use SDK observations and immutable copies", async()=>{const {sdk,buffered}=vimeoFixture();const p=createVideoPlayer(createVimeoProvider(sdk));const t=await p.getTimeline();buffered[0][0]=5;equal(t.buffered[0][0],0);await p.requestFullscreen();await p.requestPictureInPicture();const s=await p.getDisplayState();equal(s.fullscreen,true);equal(s.pictureInPicture,true);await p.exitFullscreen();await p.exitPictureInPicture();equal((await p.getDisplayState()).fullscreen,false);equal((await p.getDisplayState()).pictureInPicture,false);p.destroy()});

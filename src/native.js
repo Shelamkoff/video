@@ -21,11 +21,17 @@ function createNativeDisplayFeatures(video,target){
     const root=typeof target.getRootNode==="function"?target.getRootNode():null;
     return root&&"fullscreenElement" in root?root.fullscreenElement:document?.fullscreenElement;
   };
+  // Picture-in-picture is likewise retargeted, but belongs to the video,
+  // not the independently configurable fullscreen target.
+  const pictureInPictureElement=()=>{
+    const root=typeof video.getRootNode==="function"?video.getRootNode():null;
+    return root&&"pictureInPictureElement" in root?root.pictureInPictureElement:document?.pictureInPictureElement;
+  };
   const provider={
     getDisplayState(){
       return {
         fullscreen:document&&"fullscreenElement" in document?fullscreenElement()===target:null,
-        pictureInPicture:document&&"pictureInPictureElement" in document?document.pictureInPictureElement===video:null
+        pictureInPicture:document&&"pictureInPictureElement" in document?pictureInPictureElement()===video:null
       };
     }
   };
@@ -34,8 +40,8 @@ function createNativeDisplayFeatures(video,target){
     provider.exitFullscreen=async()=>{if(fullscreenElement()===target)await document.exitFullscreen()};
   }
   if(document&&document.pictureInPictureEnabled!==false&&typeof video.requestPictureInPicture==="function"&&typeof document.exitPictureInPicture==="function"){
-    provider.requestPictureInPicture=async()=>{if(document.pictureInPictureElement!==video)await video.requestPictureInPicture()};
-    provider.exitPictureInPicture=async()=>{if(document.pictureInPictureElement===video)await document.exitPictureInPicture()};
+    provider.requestPictureInPicture=async()=>{if(pictureInPictureElement()!==video)await video.requestPictureInPicture()};
+    provider.exitPictureInPicture=async()=>{if(pictureInPictureElement()===video)await document.exitPictureInPicture()};
   }
   return provider;
 }

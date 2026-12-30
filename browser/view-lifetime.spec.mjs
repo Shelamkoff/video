@@ -1100,3 +1100,76 @@ test('native view follows fullscreen state and exits from an open shadow root',a
     finally{view.destroy();player.destroy();host.remove()}
   })}
 });
+
+test('native picture-in-picture belongs to the video inside open and closed shadow trees',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Native Picture-in-Picture qualification requires the supported Chromium API');
+  const available=await page.evaluate(()=>document.pictureInPictureEnabled===true&&typeof document.exitPictureInPicture==='function'&&typeof HTMLVideoElement.prototype.requestPictureInPicture==='function'&&'pictureInPictureElement' in ShadowRoot.prototype);
+  test.skip(!available,'This Chromium environment does not expose native shadow-tree Picture-in-Picture');
+  for(const mode of ['light','open','closed','nested']){
+    await page.evaluate(async mode=>{
+      const {createVideoPlayer}=await import('/src/index.js');
+      const {createNativeProvider}=await import('/src/native.js');
+      const wrapper=document.createElement('div'),enter=document.createElement('button');
+      enter.id='native-pip-entry';enter.textContent='Enter';wrapper.append(enter);document.body.prepend(wrapper);
+      let tree=wrapper;
+      if(mode!=='light'){
+        const host=document.createElement('div');wrapper.append(host);
+        tree=host.attachShadow({mode:mode==='closed'?'closed':'open'});
+        if(mode==='nested'){
+          const nested=document.createElement('div');tree.append(nested);
+          tree=nested.attachShadow({mode:'closed'});
+        }
+      }
+      const root=document.createElement('div'),video=document.createElement('video'),other=document.createElement('video');
+      root.append(video);tree.append(root,other);
+      for(const media of [video,other]){
+        media.muted=true;media.preload='auto';media.src='/.test-media/fixture.mp4';
+      }
+      const player=createVideoPlayer(createNativeProvider(video,{fullscreenTarget:root}));
+      const fixture=window.nativePiPFixture={video,other,player,wrapper,enter,events:[],nativeEntries:0,error:null};
+      const request=video.requestPictureInPicture.bind(video);
+      video.requestPictureInPicture=()=>{fixture.nativeEntries++;return request()};
+      for(const name of ['enterpictureinpicture','leavepictureinpicture'])
+        video.addEventListener(name,event=>fixture.events.push([name,event.isTrusted]));
+      fixture.off=player.subscribe(()=>{fixture.notifications=(fixture.notifications??0)+1});
+      enter.addEventListener('click',async()=>{
+        try{await (fixture.useOther?other.requestPictureInPicture():player.requestPictureInPicture())}
+        catch(error){fixture.error=String(error)}
+      });
+    },mode);
+    const entry=page.locator('#native-pip-entry');
+    try{
+      await expect.poll(()=>page.evaluate(()=>{const {video,other}=window.nativePiPFixture;return Math.min(video.readyState,other.readyState)}),{timeout:15000}).toBeGreaterThanOrEqual(2);
+      const before=await page.evaluate(()=>window.nativePiPFixture.notifications??0);
+      await entry.click();
+      await expect.poll(()=>page.evaluate(()=>{const {video,error}=window.nativePiPFixture;return error??(video.getRootNode().pictureInPictureElement===video)})).toBe(true);
+      expect(await page.evaluate(async()=>{
+        const {player,video}=window.nativePiPFixture;
+        return {active:(await player.getDisplayState()).pictureInPicture,documentOwns:document.pictureInPictureElement===video};
+      })).toEqual({active:true,documentOwns:mode==='light'});
+      await expect.poll(()=>page.evaluate(()=>window.nativePiPFixture.events)).toContainEqual(['enterpictureinpicture',true]);
+      await expect.poll(()=>page.evaluate(()=>window.nativePiPFixture.notifications)).toBeGreaterThan(before);
+      await page.evaluate(()=>window.nativePiPFixture.player.requestPictureInPicture());
+      expect(await page.evaluate(()=>window.nativePiPFixture.nativeEntries)).toBe(1);
+      const beforeExit=await page.evaluate(()=>window.nativePiPFixture.notifications);
+      await page.evaluate(()=>window.nativePiPFixture.player.exitPictureInPicture());
+      await expect.poll(()=>page.evaluate(()=>document.pictureInPictureElement)).toBeNull();
+      await expect.poll(()=>page.evaluate(()=>window.nativePiPFixture.events)).toContainEqual(['leavepictureinpicture',true]);
+      await expect.poll(()=>page.evaluate(()=>window.nativePiPFixture.notifications)).toBeGreaterThan(beforeExit);
+      expect(await page.evaluate(async()=>(await window.nativePiPFixture.player.getDisplayState()).pictureInPicture)).toBe(false);
+
+      await page.evaluate(()=>window.nativePiPFixture.useOther=true);
+      await entry.click();
+      await expect.poll(()=>page.evaluate(()=>{const {other}=window.nativePiPFixture;return other.getRootNode().pictureInPictureElement===other})).toBe(true);
+      expect(await page.evaluate(async()=>(await window.nativePiPFixture.player.getDisplayState()).pictureInPicture)).toBe(false);
+      await page.evaluate(()=>window.nativePiPFixture.player.exitPictureInPicture());
+      expect(await page.evaluate(()=>{const {other}=window.nativePiPFixture;return other.getRootNode().pictureInPictureElement===other})).toBe(true);
+    }finally{
+      await page.evaluate(async()=>{
+        const {player,off,wrapper}=window.nativePiPFixture;
+        try{if(document.pictureInPictureElement)await document.exitPictureInPicture()}
+        finally{off();player.destroy();wrapper.remove()}
+      });
+    }
+  }
+});
