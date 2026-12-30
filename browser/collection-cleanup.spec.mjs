@@ -56,3 +56,59 @@ for(const scenario of [
       rootRemoved:true,unrelatedPreserved:true});
   });
 }
+
+test('collection selector stays controlled when the embedding form resets',async({page})=>{
+  await page.goto('/browser/streaming.html');
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createVideoSeries}=await import('/src/series.js');
+    const {mountCollectionSelector}=await import('/src/collection-view.js');
+    let release;
+    const loads=[],selections=[];
+    const player=createVideoPlayer({getState:()=>({}),subscribe:()=>()=>{},play(){},pause(){},
+      loadSource(source){loads.push(source.src);return new Promise(resolve=>{release=resolve})}});
+    const episode=(id,number)=>({id,number,title:id,source:{kind:'custom',src:id}});
+    const series=createVideoSeries(player,{id:'show',seasons:[
+      {id:'one',number:1,episodes:[episode('a1',1),episode('a2',2)]},
+      {id:'two',number:2,episodes:[episode('b1',1),episode('b2',2)]}
+    ]},{initialItemId:'b2'});
+    const form=document.createElement('form'),host=document.createElement('input'),reset=document.createElement('button');
+    form.id='host-form';host.name='host';host.defaultValue='host default';host.value='changed';
+    reset.type='reset';reset.textContent='Reset host';form.append(host,reset);document.body.append(form);
+    const selector=mountCollectionSelector(form,series,{groupLabel:'Season',itemLabel:'Episode',
+      onSelected(value){selections.push(value.currentItem.id)}});
+    window.collectionFormFixture={player,series,selector,form,host,loads,selections,complete(){release()}};
+  });
+  const form=page.locator('#host-form'),season=form.getByRole('combobox',{name:'Season'}),
+    episode=form.getByRole('combobox',{name:'Episode'}),reset=form.getByRole('button',{name:'Reset host'}),
+    host=form.locator('input[name=host]'),root=form.locator('.vp-collection-selector');
+  const model=()=>page.evaluate(()=>{
+    const {series,loads,selections}=window.collectionFormFixture,s=series.getState();
+    return {selected:s.currentItem.id,pending:s.pendingItem?.id??null,loads:[...loads],selections:[...selections]};
+  });
+  await expect(season).toHaveValue('two');await expect(episode).toHaveValue('b2');
+  await reset.click();await expect(host).toHaveValue('host default');
+  await expect(season).toHaveValue('two');await expect(episode).toHaveValue('b2');
+  expect(await model()).toEqual({selected:'b2',pending:null,loads:[],selections:[]});
+  // Reset a host field while a user selection is pending; both disabled
+  // selectors must continue displaying the pending group/item, not defaults.
+  await season.selectOption('one');await expect(root).toHaveAttribute('aria-busy','true');
+  await expect(season).toBeDisabled();await expect(episode).toBeDisabled();
+  await expect(season).toHaveValue('one');await expect(episode).toHaveValue('a1');
+  await host.fill('changed pending');await reset.click();await expect(host).toHaveValue('host default');
+  await expect(season).toHaveValue('one');await expect(episode).toHaveValue('a1');
+  expect(await model()).toEqual({selected:'b2',pending:'a1',loads:['a1'],selections:[]});
+  await page.evaluate(()=>window.collectionFormFixture.complete());
+  await expect(root).toHaveAttribute('aria-busy','false');
+  await expect(season).toBeEnabled();await expect(episode).toBeEnabled();
+  await episode.selectOption('a2');await expect(root).toHaveAttribute('aria-busy','true');
+  await page.evaluate(()=>window.collectionFormFixture.complete());
+  await expect(root).toHaveAttribute('aria-busy','false');
+  await host.fill('changed accepted');await reset.click();await expect(host).toHaveValue('host default');
+  await expect(season).toHaveValue('one');await expect(episode).toHaveValue('a2');
+  expect(await model()).toEqual({selected:'a2',pending:null,loads:['a1','a2'],selections:['a1','a2']});
+  await page.evaluate(()=>{
+    const {selector,series,player,form}=window.collectionFormFixture;
+    selector.destroy();series.destroy();player.destroy();form.remove();
+  });
+});

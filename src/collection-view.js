@@ -16,6 +16,9 @@ export function mountCollectionSelector(container,collection,{
   function field(label){
     const wrapper=document.createElement('label'),caption=document.createElement('span'),select=document.createElement('select');
     caption.textContent=label;select.setAttribute('aria-label',label);
+    // These controls reflect catalog state, not the embedding form. A
+    // native form reset must never replace a committed or pending selection.
+    select.setAttribute('form','');
     wrapper.append(caption,select);root.append(wrapper);return select;
   }
   const groups=field(groupLabel),items=field(itemLabel);
