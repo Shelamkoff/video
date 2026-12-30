@@ -15,17 +15,23 @@ function timeRanges(ranges){
 function createNativeDisplayFeatures(video,target){
   const document=video.ownerDocument;
   if(target.ownerDocument!==document)throw new TypeError("Fullscreen target must belong to the same document");
+  // Fullscreen is retargeted to a shadow host at the document boundary.
+  // Read the target's current tree instead, including closed shadow roots.
+  const fullscreenElement=()=>{
+    const root=typeof target.getRootNode==="function"?target.getRootNode():null;
+    return root&&"fullscreenElement" in root?root.fullscreenElement:document?.fullscreenElement;
+  };
   const provider={
     getDisplayState(){
       return {
-        fullscreen:document&&"fullscreenElement" in document?document.fullscreenElement===target:null,
+        fullscreen:document&&"fullscreenElement" in document?fullscreenElement()===target:null,
         pictureInPicture:document&&"pictureInPictureElement" in document?document.pictureInPictureElement===video:null
       };
     }
   };
   if(document&&document.fullscreenEnabled!==false&&typeof target.requestFullscreen==="function"&&typeof document.exitFullscreen==="function"){
-    provider.requestFullscreen=async()=>{if(document.fullscreenElement!==target)await target.requestFullscreen()};
-    provider.exitFullscreen=async()=>{if(document.fullscreenElement===target)await document.exitFullscreen()};
+    provider.requestFullscreen=async()=>{if(fullscreenElement()!==target)await target.requestFullscreen()};
+    provider.exitFullscreen=async()=>{if(fullscreenElement()===target)await document.exitFullscreen()};
   }
   if(document&&document.pictureInPictureEnabled!==false&&typeof video.requestPictureInPicture==="function"&&typeof document.exitPictureInPicture==="function"){
     provider.requestPictureInPicture=async()=>{if(document.pictureInPictureElement!==video)await video.requestPictureInPicture()};

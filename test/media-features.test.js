@@ -35,6 +35,41 @@ test("native: live timeline preserves discontinuous ranges and absolute seekable
 
 test("native: fullscreen follows the selected container and never exits an unrelated element", async()=>{const {video,target,document}=nativeFixture();const p=createVideoPlayer(createNativeProvider(video,{fullscreenTarget:target}));let count=0;p.subscribe(()=>count++);await p.requestFullscreen();equal((await p.getDisplayState()).fullscreen,true);equal(document.fullscreenElement,target);equal(count,1);await p.exitFullscreen();equal((await p.getDisplayState()).fullscreen,false);document.fullscreenElement=video;await p.exitFullscreen();equal(document.fullscreenElement,video);p.destroy();document.emit("fullscreenchange");equal(count,2)});
 
+test("native: fullscreen follows the target's current tree and preserves document fallback",async()=>{
+  const {video,target,document}=nativeFixture();
+  const host={},tree={fullscreenElement:null},other={};
+  let root=tree,entries=0,exits=0;
+  target.getRootNode=()=>root;
+  target.requestFullscreen=async()=>{entries++;document.fullscreenElement=root===tree?host:target;if(root===tree)tree.fullscreenElement=target};
+  document.exitFullscreen=async()=>{exits++;document.fullscreenElement=null;tree.fullscreenElement=null};
+  const player=createVideoPlayer(createNativeProvider(video,{fullscreenTarget:target}));
+  try{
+    await player.requestFullscreen();
+    assert.equal((await player.getDisplayState()).fullscreen,true);
+    await player.requestFullscreen();
+    assert.equal(entries,1);
+    await player.exitFullscreen();
+    assert.equal(exits,1);
+    assert.equal((await player.getDisplayState()).fullscreen,false);
+    tree.fullscreenElement=other;document.fullscreenElement=host;
+    await player.exitFullscreen();
+    assert.equal(exits,1);
+    assert.equal((await player.getDisplayState()).fullscreen,false);
+    // Reparent the target; the adapter must not retain its retired tree.
+    root=document;tree.fullscreenElement=null;document.fullscreenElement=null;
+    await player.requestFullscreen();
+    assert.equal((await player.getDisplayState()).fullscreen,true);
+    await player.exitFullscreen();
+    assert.equal(exits,2);
+    // Structural media hosts without a root fullscreen property still
+    // use their document's native observation.
+    root={};await player.requestFullscreen();
+    assert.equal((await player.getDisplayState()).fullscreen,true);
+    await player.exitFullscreen();
+    assert.equal(exits,3);
+  }finally{player.destroy()}
+});
+
 test("native: picture-in-picture exit is scoped to the video", async()=>{const {video,target,document}=nativeFixture();const p=createVideoPlayer(createNativeProvider(video));await p.requestPictureInPicture();equal((await p.getDisplayState()).pictureInPicture,true);await p.exitPictureInPicture();equal((await p.getDisplayState()).pictureInPicture,false);document.pictureInPictureElement=target;await p.exitPictureInPicture();equal(document.pictureInPictureElement,target);p.destroy()});
 
 test("native: unsupported display APIs are explicit", async()=>{const {video,document}=nativeFixture();delete video.requestPictureInPicture;delete video.requestFullscreen;delete document.pictureInPictureElement;const p=createVideoPlayer(createNativeProvider(video));equal(p.capabilities.pictureInPicture,false);equal((await p.getDisplayState()).pictureInPicture,null);await rejects(()=>p.requestPictureInPicture(),UnsupportedOperationError);p.destroy()});

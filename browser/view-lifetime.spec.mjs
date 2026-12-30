@@ -1006,3 +1006,97 @@ test('video view controls stay controlled when the embedding form resets',async(
     const {view,player,form}=window.viewFormFixture;view.destroy();player.destroy();form.remove();
   })}
 });
+
+test('native fullscreen owns the target inside shadow trees instead of the retargeted host',async({page})=>{
+  for(const mode of ['light','open','closed','nested']){
+    const available=await page.evaluate(async mode=>{
+      const {createVideoPlayer}=await import('/src/index.js');
+      const {createNativeProvider}=await import('/src/native.js');
+      const wrapper=document.createElement('div'),enter=document.createElement('button');
+      enter.id='native-fullscreen-entry';enter.textContent='Enter';wrapper.append(enter);document.body.append(wrapper);
+      let tree=wrapper;
+      if(mode!=='light'){
+        const host=document.createElement('div');wrapper.append(host);
+        tree=host.attachShadow({mode:mode==='closed'?'closed':'open'});
+        if(mode==='nested'){
+          const nested=document.createElement('div');tree.append(nested);
+          tree=nested.attachShadow({mode:'closed'});
+        }
+      }
+      const root=document.createElement('div'),other=document.createElement('div'),video=document.createElement('video');
+      root.append(video);tree.append(root,other);
+      const player=createVideoPlayer(createNativeProvider(video,{fullscreenTarget:root}));
+      const fixture=window.nativeFullscreenFixture={root,other,tree,player,wrapper,enter,events:0,error:null};
+      fixture.off=player.subscribe(()=>fixture.events++);
+      enter.addEventListener('click',async()=>{
+        try{await (fixture.useOther?other.requestFullscreen():player.requestFullscreen())}
+        catch(error){fixture.error=String(error)}
+      });
+      return player.capabilities.fullscreen;
+    },mode);
+    const entry=page.locator('#native-fullscreen-entry');
+    try{
+      if(available){
+        await entry.click();
+        await expect.poll(()=>page.evaluate(()=>window.nativeFullscreenFixture.root.getRootNode().fullscreenElement===window.nativeFullscreenFixture.root)).toBe(true);
+        expect(await page.evaluate(async()=>{
+          const {root,player}=window.nativeFullscreenFixture;
+          return {fullscreen:(await player.getDisplayState()).fullscreen,documentOwns:document.fullscreenElement===root};
+        })).toEqual({fullscreen:true,documentOwns:mode==='light'});
+        await expect.poll(()=>page.evaluate(()=>window.nativeFullscreenFixture.events)).toBeGreaterThan(0);
+        // Re-requesting the current target must not issue another native entry.
+        await page.evaluate(()=>window.nativeFullscreenFixture.player.requestFullscreen());
+        await page.evaluate(()=>window.nativeFullscreenFixture.player.exitFullscreen());
+        await expect.poll(()=>page.evaluate(()=>document.fullscreenElement)).toBeNull();
+        expect(await page.evaluate(async()=>(await window.nativeFullscreenFixture.player.getDisplayState()).fullscreen)).toBe(false);
+
+        // A different element in the same tree is not owned by this player.
+        await page.evaluate(()=>window.nativeFullscreenFixture.useOther=true);
+        await entry.click();
+        await expect.poll(()=>page.evaluate(()=>window.nativeFullscreenFixture.other.getRootNode().fullscreenElement===window.nativeFullscreenFixture.other)).toBe(true);
+        expect(await page.evaluate(async()=>(await window.nativeFullscreenFixture.player.getDisplayState()).fullscreen)).toBe(false);
+        await page.evaluate(()=>window.nativeFullscreenFixture.player.exitFullscreen());
+        expect(await page.evaluate(()=>window.nativeFullscreenFixture.other.getRootNode().fullscreenElement===window.nativeFullscreenFixture.other)).toBe(true);
+      }
+    }finally{
+      await page.evaluate(async()=>{
+        const {player,off,wrapper}=window.nativeFullscreenFixture;
+        try{if(document.fullscreenElement)await document.exitFullscreen()}
+        finally{off();player.destroy();wrapper.remove()}
+      });
+    }
+  }
+});
+
+test('native view follows fullscreen state and exits from an open shadow root',async({page})=>{
+  const available=await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const host=document.createElement('div');host.id='shadow-video-view';document.body.append(host);
+    const shadow=host.attachShadow({mode:'open'}),style=document.createElement('style');
+    style.textContent=await (await fetch('/src/styles.css')).text();
+    const root=document.createElement('div'),video=document.createElement('video');
+    root.style.width='640px';root.style.height='360px';root.append(video);shadow.append(style,root);
+    const player=createVideoPlayer(createNativeProvider(video,{fullscreenTarget:root}));
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0});
+    window.shadowVideoView={host,root,player,view,shadow};
+    return player.capabilities.fullscreen;
+  });
+  const control=page.locator('#shadow-video-view').locator('[data-vp=fullscreen]');
+  try{
+    if(available){
+      await expect(control).toHaveAccessibleName('Fullscreen');
+      await control.click();
+      await expect.poll(()=>page.evaluate(()=>window.shadowVideoView.shadow.fullscreenElement===window.shadowVideoView.root)).toBe(true);
+      await expect(control).toHaveAccessibleName('Exit fullscreen');
+      await control.click();
+      await expect.poll(()=>page.evaluate(()=>document.fullscreenElement)).toBeNull();
+      await expect(control).toHaveAccessibleName('Fullscreen');
+    }else await expect(control).toBeHidden();
+  }finally{await page.evaluate(async()=>{
+    const {host,player,view}=window.shadowVideoView;
+    try{if(document.fullscreenElement)await document.exitFullscreen()}
+    finally{view.destroy();player.destroy();host.remove()}
+  })}
+});
