@@ -144,6 +144,44 @@ test('Shaka quality choices do not infer missing audio identity and exclude audi
   player.destroy();
 });
 
+test('Shaka exposes both explicitly audio-free renditions without admitting unknown or muxed audio',async()=>{
+  const {video,engine,variants}=fixture();
+  const silent={audioId:null,audioCodec:null,audioMimeType:null};
+  variants.splice(0,variants.length,
+    {id:1,active:true,height:180,bandwidth:250000,...silent},
+    {id:2,active:false,height:270,bandwidth:600000,...silent},
+    {id:3,active:false,height:360,bandwidth:900000,audioId:null},
+    {id:4,active:false,height:720,bandwidth:1500000,...silent,audioCodec:'mp4a.40.2'},
+    {id:5,active:false,height:1080,bandwidth:3000000,...silent,audioMimeType:'video/mp4'},
+    {id:6,active:false,height:480,bandwidth:1000000,...silent,audioMimeType:undefined},
+    {id:7,active:false,height:600,bandwidth:1100000,...silent,audioId:4},
+    {id:8,active:false,height:0,bandwidth:100000,...silent},
+    {id:9,active:false,height:540,bandwidth:1050000,...silent,audioId:undefined},
+    {id:10,active:false,height:900,bandwidth:2500000,...silent,audioCodec:undefined}
+  );
+  const player=createVideoPlayer(createShakaProvider(video,engine));
+  try{
+    const choices=await player.getQualities();
+    assert.deepEqual(choices.map(q=>q.label),['Auto','180p · 0.25 Mbps','270p · 0.6 Mbps']);
+    await player.setQuality(choices[2].id);
+    assert.equal(variants.find(t=>t.active).id,2);
+    assert.deepEqual((await player.getQualities()).filter(q=>q.active).map(q=>q.id),[choices[2].id]);
+    await player.setQuality(choices[1].id);
+    assert.equal(variants.find(t=>t.active).id,1);
+    await player.setQuality('auto');
+    assert.equal((await player.getQualities())[0].active,true);
+    // A muxed/unknown current track may not gain access to silent choices.
+    for(const id of [3,4,5,6,7,9,10]){
+      for(const variant of variants)variant.active=variant.id===id;
+      assert.equal((await player.getQualities()).length,2);
+      await assert.rejects(player.setQuality(choices[2].id),RangeError);
+      assert.equal(variants.find(t=>t.active).id,id);
+    }
+    await player.loadSource({kind:'shaka',src:'/next.mpd'});
+    await assert.rejects(player.setQuality(choices[1].id),RangeError);
+  }finally{player.destroy()}
+});
+
 test('Shaka audio identity preserves roles and deduplicates fresh descriptors',async()=>{
   const {video,engine}=fixture();
   const first={id:undefined,language:'en',label:'English',roles:['main','alternate'],active:false};

@@ -47,6 +47,71 @@ test('real HLS.js initializes through a source factory and plays local fMP4 HLS'
   await checkPlayback(page,{hls:true});
 });
 
+test('real Shaka exposes both silent DASH resolutions and lets the mounted menu switch actual decoded frames',async({page})=>{
+  test.setTimeout(60000);
+  await page.addScriptTag({url:'/node_modules/shaka-player/dist/shaka-player.compiled.js'});
+  await page.addStyleTag({url:'/src/styles.css'});
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createShakaProvider}=await import('/src/shaka.js');
+    const {mountVideoView}=await import('/src/view.js');
+    window.shaka.polyfill.installAll();
+    const video=document.querySelector('#media'),root=document.createElement('div');
+    root.id='silent-quality-view';root.style='width:640px;height:360px';root.append(video);document.body.replaceChildren(root);
+    video.muted=true;
+    const engine=new window.shaka.Player();await engine.attach(video);
+    engine.configure({streaming:{bufferingGoal:2,rebufferingGoal:1}});
+    const player=createVideoPlayer(createShakaProvider(video,engine));
+    await player.loadSource({kind:'shaka',src:'/.test-media/dash-silent-ladder/index.mpd'});
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0,settingsRefreshInterval:250});
+    const select=root.querySelector('[data-vp=quality]'),changes=[];
+    select.addEventListener('change',event=>changes.push({trusted:event.isTrusted,value:select.value}));
+    window.silentQuality={engine,player,view,video,changes,
+      async close(){view.destroy();player.destroy();await engine.destroy();root.remove()}
+    };
+  });
+  const root=page.locator('#silent-quality-view'),quality=root.getByRole('combobox',{name:'Quality'});
+  try{
+    await expect.poll(()=>page.evaluate(()=>window.silentQuality.video.readyState),{timeout:20000}).toBeGreaterThanOrEqual(2);
+    const sdk=await page.evaluate(()=>{
+      const {engine}=window.silentQuality;
+      return {audio:engine.getAudioTracks(),variants:engine.getVariantTracks().map(t=>[t.height,t.audioId,t.audioCodec,t.audioMimeType]).sort((a,b)=>a[0]-b[0])};
+    });
+    expect(sdk).toEqual({audio:[],variants:[[180,null,null,null],[270,null,null,null]]});
+    await root.getByRole('button',{name:'Settings'}).click();
+    await expect(quality.locator('option')).toHaveText(['Auto','180p · 0.25 Mbps','270p · 0.6 Mbps']);
+    const initial=await page.evaluate(()=>window.silentQuality.video.videoHeight);
+    expect([180,270]).toContain(initial);
+    const target=initial===270?180:270;
+    const targetIndex=target===180?1:2;
+    const choices=await page.evaluate(()=>window.silentQuality.player.getQualities());
+    await quality.focus();
+    await quality.press(targetIndex===1?'ArrowDown':'End');
+    await expect.poll(()=>page.evaluate(()=>window.silentQuality.engine.getVariantTracks().find(t=>t.active)?.height)).toBe(target);
+    await expect(quality).toHaveValue(choices[targetIndex].id);
+    await expect.poll(()=>page.evaluate(()=>window.silentQuality.engine.getConfiguration().abr.enabled)).toBe(false);
+    await page.evaluate(()=>window.silentQuality.player.play());
+    await expect.poll(()=>page.evaluate(()=>window.silentQuality.video.videoHeight),{timeout:15000}).toBe(target);
+    await page.evaluate(()=>window.silentQuality.player.pause());
+    // Switch back using the same stable menu choices. A selected rendition
+    // need not appear in the decoder until the old buffer has played out.
+    await quality.press(initial===180?'ArrowUp':'ArrowDown');
+    await expect.poll(()=>page.evaluate(()=>window.silentQuality.engine.getVariantTracks().find(t=>t.active)?.height)).toBe(initial);
+    await page.evaluate(async()=>{const {player}=window.silentQuality;await player.seek(8);await player.play()});
+    await expect.poll(()=>page.evaluate(()=>window.silentQuality.video.videoHeight),{timeout:15000}).toBe(initial);
+    await page.evaluate(()=>window.silentQuality.player.pause());
+    await quality.press('Home');
+    await expect.poll(()=>page.evaluate(()=>window.silentQuality.engine.getConfiguration().abr.enabled)).toBe(true);
+    await expect(quality).toHaveValue('auto');
+    expect(await page.evaluate(()=>window.silentQuality.changes)).toEqual([
+      {trusted:true,value:choices[targetIndex].id},{trusted:true,value:choices[initial===180?1:2].id},{trusted:true,value:'auto'}
+    ]);
+    const activeChoices=await page.evaluate(()=>window.silentQuality.player.getQualities());
+    expect(activeChoices.map(q=>q.id)).toEqual(choices.map(q=>q.id));
+    expect(activeChoices.filter(q=>q.active).map(q=>q.id)).toEqual(['auto']);
+  }finally{await page.evaluate(()=>window.silentQuality.close())}
+});
+
 test('real Shaka initializes through a source factory and plays local MPEG-DASH',async({page})=>{
   await page.addScriptTag({url:'/node_modules/shaka-player/dist/shaka-player.compiled.js'});
   await page.evaluate(()=>window.shaka.polyfill.installAll());

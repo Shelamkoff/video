@@ -56,7 +56,12 @@ const removeAutoAdvance = sourcePlayer.use(createAutoAdvancePlugin(autoList, { p
 removeAutoAdvance();
 autoList.destroy();
 
-import { createShakaProvider, type ShakaEngine } from '@shelamkoff/video/shaka';
+import { createShakaProvider, type ShakaEngine, type ShakaVariant } from '@shelamkoff/video/shaka';
+// Older structural adapters need not provide audio metadata; explicit null
+// identifies a video-only rendition while undefined remains unknown.
+const legacyVariant: ShakaVariant = {id: 1, active: true, height: 180, bandwidth: 250000, audioId: null};
+const silentVariant: ShakaVariant = {...legacyVariant, audioCodec: null, audioMimeType: null};
+const unknownAudioVariant: ShakaVariant = {...legacyVariant, audioCodec: undefined, audioMimeType: undefined};
 declare const shaka: ShakaEngine;
 const dashPlayer = createVideoPlayer(createShakaProvider(video, shaka));
 await dashPlayer.loadSource({kind:'shaka',src:'/manifest.mpd'});

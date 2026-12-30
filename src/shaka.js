@@ -40,8 +40,13 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
     return ids.get(key);
   }
 
+  // Shaka represents an explicitly video-only variant with null audio
+  // identity, codec and MIME type. Missing identity alone is ambiguous:
+  // a muxed HLS variant can have audio without a distinct audio id.
+  const videoOnly = track => track.audioId === null && track.audioCodec === null && track.audioMimeType === null;
+
   // A variant represents both audio and video. Limit quality choices to the
-  // selected audio stream so that quality switching never changes language.
+  // selected audio stream (or explicitly absent audio).
   function variants() {
     const tracks = engine.getVariantTracks();
     const active = tracks.find(track => track.active);
@@ -49,7 +54,7 @@ export function createShakaProvider(video, engine, { fullscreenTarget } = {}) {
     return tracks.filter(track => track.height > 0 && (
       track.audioId != null && active.audioId != null
         ? track.audioId === active.audioId
-        : track.id === active.id
+        : track.id === active.id || videoOnly(track) && videoOnly(active)
     ));
   }
   function textTracks() {

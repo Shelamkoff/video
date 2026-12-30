@@ -29,6 +29,15 @@ ffmpeg(['-f','lavfi','-i','color=c=green:size=160x90:rate=12','-t','4','-an','-c
 ffmpeg(['-i','.test-media/fixture.mp4','-c','copy','-f','hls','-hls_time','2','-hls_playlist_type','vod','-hls_segment_type','fmp4','.test-media/hls/index.m3u8']);
 ffmpeg(['-i','.test-media/fixture.mp4','-c','copy','-f','dash','-seg_duration','2','-use_template','1','-use_timeline','1','-adaptation_sets','id=0,streams=v id=1,streams=a','.test-media/dash/index.mpd']);
 
+// Silent DASH variants carry explicit absent-audio descriptors in Shaka.
+// Separate encodes give the native decoder genuine alternate dimensions.
+mkdirSync('.test-media/dash-silent-ladder',{recursive:true});
+ffmpeg(['-f','lavfi','-i','testsrc2=size=480x270:rate=24:duration=12','-filter_complex_threads','1',
+  '-filter_complex','[0:v]split=2[a][b];[a]scale=320:180[lo];[b]scale=480:270[hi]',
+  '-map','[lo]','-map','[hi]','-an','-c:v','libx264','-threads','1','-preset','ultrafast','-profile:v','baseline','-pix_fmt','yuv420p',
+  '-g','48','-keyint_min','48','-sc_threshold','0','-b:v:0','250k','-b:v:1','600k','-f','dash','-seg_duration','2',
+  '-adaptation_sets','id=0,streams=v','.test-media/dash-silent-ladder/index.mpd']);
+
 mkdirSync('.test-media/hls/low', {recursive:true});
 ffmpeg(['-i','.test-media/fixture.mp4','-vf','scale=320:180','-c:v','libx264','-preset','ultrafast','-profile:v','baseline','-pix_fmt','yuv420p','-g','48','-keyint_min','48','-sc_threshold','0','-threads','1','-c:a','copy','.test-media/hls/low/source.mp4']);
 ffmpeg(['-i','.test-media/hls/low/source.mp4','-c','copy','-f','hls','-hls_time','2','-hls_playlist_type','vod','-hls_segment_type','fmp4','.test-media/hls/low/index.m3u8']);

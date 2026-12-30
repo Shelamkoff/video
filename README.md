@@ -84,7 +84,7 @@ HLS quality selection supports `auto` and ids returned by `getQualities()`. Chan
 
 Attach an initialized [Shaka Player](https://shaka-project.github.io/shaka-player/docs/api/tutorial-basic-usage.html) to the same native video element, then wrap it with `createShakaProvider(video, engine, options?)` from `@shelamkoff/video/shaka`. Use `player.loadSource({ kind: 'shaka', src: '/stream.mpd' })` for DASH (Shaka also supports HLS). Configure license servers and authentication on the Shaka engine before loading protected streams using its [DRM configuration](https://shaka-project.github.io/shaka-player/docs/api/tutorial-drm-config.html). The adapter does not implement a DRM system or hold license credentials. Browser CDM, content and license-server compatibility still determine playback.
 
-Quality choices preserve the selected audio stream when its id is available; manual selection disables ABR, and `auto` re-enables it. Subtitles are controlled through Shaka, not native text tracks. The caller owns attachment, DRM/network configuration, recovery and engine destruction. The adapter does not destroy the engine.
+Quality choices preserve the selected audio stream when its id is available. Explicitly video-only variants (null audio id, codec and MIME type) can switch between their available resolutions; an unknown audio identity, including muxed variants with audio but no audio id, conservatively limits manual choices to the current variant. Manual selection disables ABR, and `auto` re-enables it. Subtitles are controlled through Shaka, not native text tracks. The caller owns attachment, DRM/network configuration, recovery and engine destruction. The adapter does not destroy the engine.
 
 ## Open a source by URL
 

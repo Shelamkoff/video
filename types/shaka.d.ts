@@ -1,13 +1,15 @@
 import type { VideoProvider } from './index.js';
 import type { NativeProviderOptions } from './native.js';
 
-/** Shaka variant subset. Variant selection preserves the active audio id. */
+/** Shaka variant subset. Variant selection preserves the active audio id or explicitly absent audio. */
 export interface ShakaVariant {
   readonly id: number;
   readonly active: boolean;
   readonly height: number | null;
   readonly bandwidth: number;
   readonly audioId: number | null;
+  readonly audioCodec?: string | null | undefined;
+  readonly audioMimeType?: string | null | undefined;
 }
 export interface ShakaTextTrack {
   readonly id: number;
