@@ -190,3 +190,18 @@ test('VMAP does not populate a request that resolves after cancellation',async()
   await rejected;
   assert.deepEqual(request,{linearAdSlotWidth:640});
 });
+
+test('millisecond-aligned percentages and opportunities preserve document order at clock ties',()=>{
+  const plan=compile([ad('7%'),ad('00:00:07.000'),ad('#1')],{duration:100,resolveOpportunity:()=>7});
+  assert.deepEqual(plan.breaks.map(x=>[x.index,x.position]),[[0,7],[1,7],[2,7]]);
+});
+
+test('equivalent VMAP offsets do not charge a terminal repeat against the expansion limit',()=>{
+  for(const offset of ['10%','#1','00:00:01.001']){
+    const entry=ad(offset,[],{repeatAfter:'00:00:01.001'});
+    const expected=Array.from({length:9},(_,i)=>(i+1)*1001/1000);
+    assert.deepEqual(compile([entry],{duration:10.01,resolveOpportunity:()=>1.001,maxBreaks:9}).schedule.map(x=>x.position),expected);
+  }
+  const exact=1.001+Number.EPSILON;
+  assert.equal(compile([ad('#1')],{resolveOpportunity:()=>exact}).breaks[0].position,exact);
+});

@@ -44,6 +44,12 @@ function milliseconds(value){
   if(!Number.isSafeInteger(millis))fail('VMAP time exceeds precise millisecond range');
   return millis;
 }
+// Only borrow the millisecond clock when it round-trips exactly. Host
+// coordinates between ticks must retain their original precision.
+function exactMillis(seconds){
+  const value=Math.round(seconds*1000);
+  return Number.isSafeInteger(value)&&value/1000===seconds?value:null;
+}
 function resolveOffset(value,duration,resolveOpportunity){
   if(value==='start')return {time:0,clockMillis:0};
   if(value==='end')return {time:'end',clockMillis:null};
@@ -53,6 +59,14 @@ function resolveOffset(value,duration,resolveOpportunity){
     if(percent===0)return {time:0,clockMillis:0};
     if(percent===100)return {time:'end',clockMillis:null};
     if(duration===undefined)unsupported('VMAP percentage requires known content duration');
+    const durationMillis=exactMillis(duration);
+    if(durationMillis!==null){
+      const product=durationMillis*percent;
+      if(Number.isSafeInteger(product)&&product%100===0){
+        const clockMillis=product/100;
+        return {time:clockMillis/1000,clockMillis};
+      }
+    }
     return {time:duration*(percent/100),clockMillis:null};
   }
   if(/^#[1-9]\d*$/.test(value)){
@@ -63,7 +77,7 @@ function resolveOffset(value,duration,resolveOpportunity){
     if(result==='pre')return {time:0,clockMillis:0};
     if(result==='post')return {time:'end',clockMillis:null};
     if(!Number.isFinite(result)||result<0)fail('Invalid resolved opportunity');
-    return {time:result,clockMillis:result===0?0:null};
+    return {time:result,clockMillis:exactMillis(result)};
   }
   const clockMillis=milliseconds(value);
   return {time:clockMillis/1000,clockMillis};
