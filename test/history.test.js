@@ -380,3 +380,35 @@ test('completed history ownership recheck preserves a clear invalidating that re
     assert.deepEqual(f.changes,[[null,'a']]);
   }finally{f.destroy()}
 });
+
+test('raw history restore checks a seek range gained through the host gate before seeking',async()=>{
+  for(const allowed of [false,true]){
+    const record={position:25,duration:100,completed:false,updatedAt:1},seeks=[];
+    let inspected=false,admitted=false,armed=false,rangeReads=0;
+    const provider={
+      getState:()=>({currentTime:0,duration:100,paused:true,ended:false,live:false}),
+      subscribe:()=>()=>{},play(){},pause(){},loadSource(){},seek:value=>seeks.push(value),
+      get getTimeline(){
+        if(armed)inspected=true;
+        return admitted?()=>{rangeReads++;return {buffered:[],seekable:allowed?[[0,100]]:[[60,100]]}}:undefined;
+      }
+    };
+    const storage={getItem:()=>JSON.stringify(record),setItem(){},removeItem(){}};
+    const player=createVideoPlayer(provider,{dynamicCapabilities:true});
+    const list=createVideoPlaylist(player,[{id:'a',source:{kind:'custom',src:'a'}}],{initialIndex:0});
+    const history=createVideoHistory(player,list,{key:'show',storage,blocked(){
+      if(armed&&inspected)admitted=true;
+      return false;
+    }});
+    const off=player.use(history.plugin);
+    try{
+      await flush();
+      armed=true;
+      assert.equal(await history.restore(),allowed?25:null);
+      assert.deepEqual(seeks,allowed?[25]:[]);
+      assert.equal(admitted,true);
+      assert.equal(rangeReads,1);
+      assert.deepEqual(history.get('a'),{itemId:'a',...record});
+    }finally{off();list.destroy();player.destroy()}
+  }
+});

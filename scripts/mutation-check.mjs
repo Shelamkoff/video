@@ -872,15 +872,15 @@ const mutants=[
   ],
   [
     "history seekable position validation",
-    "src/history.js",
-    "record.position>=start&&record.position<end",
+    "src/content-time.js",
+    "target>=start&&(target<end||allowEnd&&target===end&&target===raw.duration)",
     "true",
     "test/history.test.js"
   ],
   [
     "history late playback restoration guard",
     "src/history.js",
-    "||fresh.paused!==true",
+    "&&fresh.paused===true",
     "",
     "test/history.test.js"
   ],

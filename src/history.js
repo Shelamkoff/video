@@ -105,21 +105,11 @@ export function createVideoHistory(player,playlist,{
     if(binding.mapping!==undefined&&!valid())return null;
     const state=projectContentState(raw,binding.mapping);
     if(!valid()||!usable(state)||state.paused!==true||state.ended===true||record.position>=state.duration)return null;
-    if(binding.mapping!==undefined){
-      const target=await planContentSeek(player,binding.mapping,record.position,valid,
-        fresh=>usable(fresh)&&fresh.paused===true&&fresh.ended!==true&&record.position<fresh.duration,false,true);
-      if(target===null||!valid())return null;
-      return valid()?record.position:null;
-    }
-    if(player.capabilities.timeline){
-      const timeline=await player.getTimeline();
-      if(!valid()||!timeline.seekable.some(([start,end])=>record.position>=start&&record.position<end))return null;
-      const fresh=await player.getState();
-      if(!valid()||!usable(fresh)||fresh.paused!==true||fresh.ended===true||record.position>=fresh.duration)return null;
-    }
-    if(!valid())return null;
-    await player.seek(record.position);
-    return valid()?record.position:null;
+    // Raw and mapped restores use the same final state and range admission.
+    // The host gate may attach a timeline without replacing the source.
+    const target=await planContentSeek(player,binding.mapping,record.position,valid,
+      fresh=>usable(fresh)&&fresh.paused===true&&fresh.ended!==true&&record.position<fresh.duration,false,true);
+    return target!==null&&valid()?record.position:null;
   }
   function observe(){
     if(!active)return;
