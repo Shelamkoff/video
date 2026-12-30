@@ -624,6 +624,12 @@ export function mountVideoView(root, player, options) {
     showPreviewMedia(previewImage, region.width / region.height);
   }
 
+  function renderPreviewChapter(time) {
+    const chapter = chapters.at(time);
+    previewChapter.hidden = !chapter;
+    setText(previewChapter, chapter?.title ?? '');
+  }
+
   function showPreview(event) {
     if (!bounds || event.pointerType === 'touch') return;
     const box = seek.getBoundingClientRect();
@@ -634,9 +640,7 @@ export function mountVideoView(root, player, options) {
     previewFraction = fraction;
     preview.hidden = false;
     previewTime.textContent = formatTime(time);
-    const chapter = chapters.at(time);
-    previewChapter.hidden = !chapter;
-    previewChapter.textContent = chapter?.title ?? '';
+    renderPreviewChapter(time);
     preview.style.setProperty('--vp-preview-x', (fraction * 100) + '%');
     positionPreview(box);
     if (thumbnails) {
@@ -971,6 +975,14 @@ export function mountVideoView(root, player, options) {
       }, {language:chapterLanguage});
     }
     updateChapters();
+    // Metadata can replace the chapter index without changing the preview
+    // resource or moving the pointer. Keep the current hover caption owned
+    // by the new index; the decoded frame or image itself is still current.
+    if(requestedPreview!==null&&!preview.hidden){
+      renderPreviewChapter(requestedPreview);
+      positionPreview();
+      fitPreviewMedia();
+    }
   }
 
   function resetGesture() {

@@ -1375,3 +1375,91 @@ for(const mode of ['native','sync','deferred','adjusted','reject','stale','newer
     }finally{await page.evaluate(()=>{const f=window.rateAckFixture;f.view.destroy();f.player.destroy();f.release();f.root.remove()})}
   });
 }
+
+for(const mode of ['time','video','image']){
+  test('stationary preview follows replacement chapter metadata without reloading '+mode,async({page})=>{
+    await page.addStyleTag({url:'/src/styles.css'});
+    let imageRequests=0;
+    await page.route('**/chapter-hover.svg',route=>{
+      imageRequests++;
+      return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="green"/></svg>'});
+    });
+    await page.evaluate(async mode=>{
+      const {createVideoPlayer}=await import('/src/index.js');
+      const {createNativeProvider}=await import('/src/native.js');
+      const {mountVideoView}=await import('/src/view.js');
+      const {parseVideoThumbnails}=await import('/src/thumbnails.js');
+      const video=document.querySelector('video'),root=document.createElement('div');
+      root.id='chapter-hover-view';root.style.cssText='width:320px;height:340px';root.append(video);document.body.replaceChildren(root);
+      video.muted=true;video.preload='auto';
+      const player=createVideoPlayer(createNativeProvider(video));
+      await player.loadSource({kind:'native',src:'/.test-media/fixture.mp4'});
+      const previewSource=mode==='video'?'/.test-media/fixture.mp4':null;
+      const thumbnails=mode==='image'?parseVideoThumbnails('WEBVTT\n\n00:00.000 --> 00:12.000\nchapter-hover.svg',{baseURL:location.origin+'/browser/index.vtt'}):null;
+      const metadata={previewSource,thumbnails};
+      const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0,...metadata,chapters:[{start:0,title:'Old chapter'},{start:6,title:'Tail'}]});
+      const pointerEvents=[],mediaEvents=[];
+      root.querySelector('[data-vp=timeline]').addEventListener('pointermove',event=>pointerEvents.push(event.isTrusted));
+      window.chapterHover={root,video,player,view,metadata,pointerEvents,mediaEvents,
+        replace(chapters){view.setMetadata({title:'Changed title',...metadata,chapters})},
+        capture(){
+          const media=root.querySelector(mode==='video'?'[data-vp=preview-video]':'[data-vp=preview-img]');
+          this.media=media;this.mediaTime=mode==='video'?media.currentTime:null;this.mediaSrc=mode==='time'?null:media.currentSrc;
+          if(mode!=='time')for(const name of ['loadstart','seeking','seeked','load','error'])
+            media.addEventListener(name,event=>mediaEvents.push(event.type));
+        },
+        inspect(){
+          const media=root.querySelector(mode==='video'?'[data-vp=preview-video]':'[data-vp=preview-img]');
+          const preview=root.querySelector('[data-vp=preview]'),caption=root.querySelector('[data-vp=preview-chapter]');
+          return {previewVisible:!preview.hidden,chapter:caption.textContent,chapterVisible:!caption.hidden,
+            time:root.querySelector('[data-vp=preview-time]').textContent,
+            mediaSame:media===this.media,mediaTime:mode==='video'?media.currentTime:null,mediaSrc:mode==='time'?null:media.currentSrc,
+            capturedTime:this.mediaTime,capturedSrc:this.mediaSrc,mediaEvents:mediaEvents.slice(),pointerEvents:pointerEvents.slice(),
+            mainTime:video.currentTime,mainPaused:video.paused};
+        }
+      };
+    },mode);
+    const root=page.locator('#chapter-hover-view'),seek=root.getByRole('slider',{name:'Seek'});
+    const preview=root.locator('[data-vp=preview]'),caption=root.locator('[data-vp=preview-chapter]'),time=root.locator('[data-vp=preview-time]');
+    const media=root.locator(mode==='video'?'[data-vp=preview-video]':'[data-vp=preview-image]');
+    try{
+      await expect(seek).toBeEnabled({timeout:15000});
+      const box=await seek.boundingBox();
+      await page.mouse.move(box.x+box.width*.3,box.y+box.height/2);
+      await expect(preview).toBeVisible();
+      await expect(caption).toHaveText('Old chapter');
+      if(mode==='time')await expect(root.locator('[data-vp=preview-video]')).toHaveCount(0);
+      else await expect(media).toBeVisible({timeout:15000});
+      const timestamp=await time.textContent();
+      await page.evaluate(()=>window.chapterHover.capture());
+      const renamed='Current chapter with a longer replacement title';
+      await page.evaluate(title=>window.chapterHover.replace([{start:0,title},{start:6,title:'Tail'}]),renamed);
+      await expect(caption).toHaveText(renamed);
+      await expect(caption).toBeVisible();
+      await expect(preview).toBeVisible();
+      await expect(time).toHaveText(timestamp);
+      if(mode!=='time'){
+        await expect(media).toBeVisible();
+        const top=await media.evaluate(el=>el.getBoundingClientRect().top-el.closest('.vp-player').getBoundingClientRect().top);
+        expect(top).toBeGreaterThanOrEqual(-.5);
+      }
+      await page.evaluate(()=>window.chapterHover.replace([{start:6,title:'Only a later chapter'}]));
+      await expect(caption).toBeHidden();
+      await expect(caption).toHaveText('');
+      await expect(preview).toBeVisible();
+      await expect(time).toHaveText(timestamp);
+      if(mode!=='time')await expect(media).toBeVisible();
+      // No new pointer event, load or seek may be needed just to update
+      // the chapter text at the already requested preview position.
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const settled=await page.evaluate(()=>window.chapterHover.inspect());
+      expect(settled).toMatchObject({previewVisible:true,chapter:'',chapterVisible:false,time:timestamp,mediaSame:true,
+        mediaTime:settled.capturedTime,mediaSrc:settled.capturedSrc,mediaEvents:[],pointerEvents:[true],mainTime:0,mainPaused:true});
+      expect(imageRequests).toBe(mode==='image'?1:0);
+      if(mode!=='time'){
+        await page.evaluate(()=>window.chapterHover.view.setMetadata({previewSource:'/.test-media/fixture-bunny.mp4'}));
+        await expect(preview).toBeHidden();
+      }
+    }finally{await page.evaluate(()=>{const f=window.chapterHover;f.view.destroy();f.player.destroy();f.root.remove()})}
+  });
+}
