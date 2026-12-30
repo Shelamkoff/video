@@ -1173,3 +1173,41 @@ test('native picture-in-picture belongs to the video inside open and closed shad
     }
   }
 });
+
+test('native view toggles picture-in-picture from an open shadow root',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Native Picture-in-Picture qualification requires the supported Chromium API');
+  const available=await page.evaluate(()=>document.pictureInPictureEnabled===true&&typeof document.exitPictureInPicture==='function'&&typeof HTMLVideoElement.prototype.requestPictureInPicture==='function'&&'pictureInPictureElement' in ShadowRoot.prototype);
+  test.skip(!available,'This Chromium environment does not expose native shadow-tree Picture-in-Picture');
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const host=document.createElement('div');host.id='shadow-pip-view';document.body.prepend(host);
+    const shadow=host.attachShadow({mode:'open'}),style=document.createElement('style');
+    style.textContent=await (await fetch('/src/styles.css')).text();
+    const root=document.createElement('div'),video=document.createElement('video');
+    root.style.width='640px';root.style.height='360px';root.append(video);shadow.append(style,root);
+    video.muted=true;video.preload='auto';video.src='/.test-media/fixture.mp4';
+    const player=createVideoPlayer(createNativeProvider(video,{fullscreenTarget:root}));
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0});
+    window.shadowPiPView={host,root,player,view,shadow,video};
+  });
+  const host=page.locator('#shadow-pip-view'),control=host.locator('[data-vp=pip]');
+  try{
+    await expect.poll(()=>page.evaluate(()=>window.shadowPiPView.video.readyState),{timeout:15000}).toBeGreaterThanOrEqual(2);
+    await host.locator('[data-vp=settings]').click();
+    await expect(control).toBeEnabled();
+    await expect(control).toHaveAccessibleName('Picture in picture');
+    await control.click();
+    await expect.poll(()=>page.evaluate(()=>window.shadowPiPView.shadow.pictureInPictureElement===window.shadowPiPView.video)).toBe(true);
+    await expect(control).toHaveAccessibleName('Exit picture in picture');
+    await control.focus();
+    await control.press('Enter');
+    await expect.poll(()=>page.evaluate(()=>document.pictureInPictureElement)).toBeNull();
+    await expect(control).toHaveAccessibleName('Picture in picture');
+  }finally{await page.evaluate(async()=>{
+    const {host,player,view}=window.shadowPiPView;
+    try{if(document.pictureInPictureElement)await document.exitPictureInPicture()}
+    finally{view.destroy();player.destroy();host.remove()}
+  })}
+});

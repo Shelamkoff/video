@@ -390,3 +390,138 @@ test('settled focus review retires on reopening and teardown, without breaking c
     expect(destroyed).toEqual({before:0,pending:0,peak:1});
   }finally{await page.evaluate(()=>{const f=window.focusReviewFixture;f.view.destroy();f.player.destroy();f.root.remove()})}
 });
+
+async function mountSettingsTree(page,mode){
+  await page.evaluate(async mode=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const wrapper=document.createElement('div'),documentOutside=document.createElement('input');
+    documentOutside.id='settings-document-outside';wrapper.append(documentOutside);document.body.prepend(wrapper);
+    let tree=wrapper;
+    if(mode!=='light'){
+      const host=document.createElement('div');wrapper.append(host);
+      tree=host.attachShadow({mode:mode==='closed'?'closed':'open'});
+      if(mode==='nested'){
+        const nested=document.createElement('div');tree.append(nested);
+        tree=nested.attachShadow({mode:'closed'});
+      }
+      const style=document.createElement('style');style.textContent=await (await fetch('/src/styles.css')).text();
+      tree.append(style);
+    }
+    const root=document.createElement('div'),video=document.createElement('video'),outside=document.createElement('input');
+    root.style.cssText='width:640px;height:360px';root.append(video);tree.append(root,outside);
+    let state={paused:true,ended:false,currentTime:8,duration:30,playbackRate:1},pip=false;
+    const listeners=new Set(),commands=[],emit=()=>{for(const listener of listeners)listener()};
+    const player=createVideoPlayer({
+      getState:()=>state,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
+      play(){state={...state,paused:false};emit()},pause(){state={...state,paused:true};emit()},seek(t){state={...state,currentTime:t};emit()},
+      setPlaybackRate(rate){commands.push(['rate',rate]);state={...state,playbackRate:rate};emit()},
+      getDisplayState:()=>({fullscreen:null,pictureInPicture:pip}),
+      requestPictureInPicture(){commands.push(['pip',true]);pip=true;emit()},
+      exitPictureInPicture(){commands.push(['pip',false]);pip=false;emit()}
+    });
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:50,settingsRefreshInterval:60000});
+    const find=name=>root.querySelector('[data-vp='+name+']');
+    const elements={settings:find('settings'),menu:find('menu'),rate:find('rate'),pip:find('pip'),outside,documentOutside};
+    const trusted=[];
+    for(const [name,element] of Object.entries(elements)){
+      for(const type of ['pointerdown','click','keydown','focusin'])
+        element.addEventListener(type,event=>{if(event.isTrusted)trusted.push([name,type,event.key??null])});
+    }
+    window.settingsTree={root,wrapper,player,view,commands,trusted,elements,
+      playing(){state={...state,paused:false};emit()}};
+  },mode);
+}
+
+async function settingsTreeClick(page,name){
+  const point=await page.evaluate(name=>{
+    const element=window.settingsTree.elements[name];
+    element.scrollIntoView({block:'nearest'});
+    const box=element.getBoundingClientRect();
+    return {x:box.x+box.width/2,y:box.y+box.height/2};
+  },name);
+  await page.mouse.click(point.x,point.y);
+}
+
+async function settingsTreeState(page){
+  return page.evaluate(async()=>{
+    const {elements,root,player,commands,trusted}=window.settingsTree;
+    const focused=root.getRootNode().activeElement;
+    return {open:!elements.menu.hidden,expanded:elements.settings.getAttribute('aria-expanded'),observedRate:(await player.getState()).playbackRate,
+      ready:!elements.rate.disabled&&!elements.pip.disabled,pip:elements.pip.textContent,
+      focused:Object.keys(elements).find(name=>elements[name]===focused)??null,
+      documentOutsideFocused:document.activeElement===elements.documentOutside,
+      idle:root.querySelector('.vp-layer').classList.contains('vp-idle'),commands:commands.slice(),trusted:trusted.slice()};
+  });
+}
+
+async function unmountSettingsTree(page){
+  await page.evaluate(()=>{const {view,player,wrapper}=window.settingsTree;view.destroy();player.destroy();wrapper.remove()});
+}
+
+for(const mode of ['light','open','closed','nested']){
+  test('trusted settings pointer actions stay local to the '+mode+' tree',async({page})=>{
+    await mountSettingsTree(page,mode);
+    try{
+      await settingsTreeClick(page,'settings');
+      await expect.poll(async()=>{const {open,ready}=await settingsTreeState(page);return open&&ready}).toBe(true);
+      await settingsTreeClick(page,'pip');
+      await expect.poll(async()=>{const {open,commands,pip}=await settingsTreeState(page);return {open,commands,pip}}).toEqual({open:true,commands:[['pip',true]],pip:'Exit picture in picture'});
+      await settingsTreeClick(page,'pip');
+      await expect.poll(async()=>{const {open,commands,pip}=await settingsTreeState(page);return {open,commands,pip}}).toEqual({open:true,commands:[['pip',true],['pip',false]],pip:'Picture in picture'});
+      await settingsTreeClick(page,'settings');
+      await expect.poll(async()=>(await settingsTreeState(page)).open).toBe(false);
+
+      await settingsTreeClick(page,'settings');
+      await expect.poll(async()=>(await settingsTreeState(page)).ready).toBe(true);
+      await settingsTreeClick(page,'outside');
+      await expect.poll(async()=>{const {open,focused}=await settingsTreeState(page);return {open,focused}}).toEqual({open:false,focused:'outside'});
+
+      await settingsTreeClick(page,'settings');
+      await expect.poll(async()=>(await settingsTreeState(page)).ready).toBe(true);
+      await settingsTreeClick(page,'documentOutside');
+      await expect.poll(async()=>{const {open,documentOutsideFocused}=await settingsTreeState(page);return {open,documentOutsideFocused}}).toEqual({open:false,documentOutsideFocused:true});
+      const {trusted}=await settingsTreeState(page);
+      expect(trusted.filter(([name,type])=>name==='pip'&&type==='click')).toHaveLength(2);
+      expect(trusted).toContainEqual(['outside','pointerdown',null]);
+      expect(trusted).toContainEqual(['documentOutside','pointerdown',null]);
+    }finally{await unmountSettingsTree(page)}
+  });
+
+  test('trusted settings keyboard focus remains local to the '+mode+' tree',async({page})=>{
+    await mountSettingsTree(page,mode);
+    try{
+      await settingsTreeClick(page,'settings');
+      await expect.poll(async()=>{const {open,ready}=await settingsTreeState(page);return open&&ready}).toBe(true);
+      await page.evaluate(()=>window.settingsTree.elements.settings.focus());
+      await page.keyboard.press('Tab');
+      // Observe after the deferred focusout review, not merely before it.
+      await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));
+      expect(await settingsTreeState(page)).toMatchObject({open:true,expanded:'true',focused:'rate'});
+      await page.keyboard.press('ArrowDown');
+      await expect.poll(async()=>{const {open,focused,observedRate,commands}=await settingsTreeState(page);return {open,focused,observedRate,commands}}).toEqual({open:true,focused:'rate',observedRate:1.25,commands:[['rate',1.25]]});
+      await page.keyboard.press('Escape');
+      await expect.poll(async()=>{const {open,focused}=await settingsTreeState(page);return {open,focused}}).toEqual({open:false,focused:'settings'});
+
+      // Focus in the controls prevents auto-hide even when document-level
+      // activeElement is a shadow host.
+      await page.mouse.move(2,2);
+      await page.evaluate(()=>window.settingsTree.playing());
+      await page.waitForTimeout(125);
+      expect(await settingsTreeState(page)).toMatchObject({idle:false,focused:'settings'});
+      await page.evaluate(()=>window.settingsTree.elements.documentOutside.focus());
+      await expect.poll(async()=>{const {idle,documentOutsideFocused}=await settingsTreeState(page);return {idle,documentOutsideFocused}}).toEqual({idle:true,documentOutsideFocused:true});
+      await page.evaluate(()=>window.settingsTree.elements.settings.focus());
+      await expect.poll(async()=>(await settingsTreeState(page)).idle).toBe(false);
+      await page.keyboard.press('Enter');
+      await expect.poll(async()=>{const {open,ready}=await settingsTreeState(page);return open&&ready}).toBe(true);
+      await page.keyboard.press('Tab');
+      await page.evaluate(()=>window.settingsTree.elements.documentOutside.focus());
+      await expect.poll(async()=>{const {open,documentOutsideFocused}=await settingsTreeState(page);return {open,documentOutsideFocused}}).toEqual({open:false,documentOutsideFocused:true});
+      const {trusted}=await settingsTreeState(page);
+      expect(trusted).toContainEqual(['settings','keydown','Tab']);
+      expect(trusted).toContainEqual(['rate','keydown','ArrowDown']);
+      expect(trusted).toContainEqual(['rate','keydown','Escape']);
+    }finally{await unmountSettingsTree(page)}
+  });
+}

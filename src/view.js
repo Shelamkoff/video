@@ -80,6 +80,9 @@ export function mountVideoView(root, player, options) {
   if (!Number.isFinite(settingsRefreshInterval) || settingsRefreshInterval < 250 || settingsRefreshInterval > 60000) throw new RangeError('settingsRefreshInterval must be 250–60000 ms');
   const document = root.ownerDocument;
   const window = document.defaultView;
+  // Document-level focus is retargeted to a shadow host. The view owns
+  // controls in its current tree, including a closed shadow root.
+  const focusedElement = () => root.getRootNode().activeElement ?? null;
   const events = new window.AbortController();
   const originalControls = video.controls;
   const originalClass = root.classList.contains('vp-player');
@@ -259,9 +262,9 @@ export function mountVideoView(root, player, options) {
     if (!active) return;
     layer.classList.remove('vp-idle');
     clearHide();
-    if (hideDelay && state?.paused === false && !state.ended && !hovering && !scrubbing && menu.hidden && !layer.contains(document.activeElement) && status.hidden) {
+    if (hideDelay && state?.paused === false && !state.ended && !hovering && !scrubbing && menu.hidden && !layer.contains(focusedElement()) && status.hidden) {
       hideTimer = window.setTimeout(() => {
-        if (active && state?.paused === false && !layer.contains(document.activeElement) && menu.hidden && !hovering && !scrubbing) layer.classList.add('vp-idle');
+        if (active && state?.paused === false && !layer.contains(focusedElement()) && menu.hidden && !hovering && !scrubbing) layer.classList.add('vp-idle');
       }, hideDelay);
     }
   }
@@ -285,7 +288,7 @@ export function mountVideoView(root, player, options) {
     focusTimer = window.setTimeout(() => {
       focusTimer = undefined;
       if (!active) return;
-      const focused = document.activeElement;
+      const focused = focusedElement();
       if (revision !== null && revision === menuRevision && !menu.hidden && !menu.contains(focused) && focused !== settings) closeMenu();
       showControls();
     }, 0);
@@ -297,7 +300,7 @@ export function mountVideoView(root, player, options) {
     stopMenuRefresh();
     lastMenuChapter = null;
     chapterRequest = null;
-    const focused=menu.contains(document.activeElement);
+    const focused=menu.contains(focusedElement());
     menuEvents?.abort();
     menuEvents=null;
     menu.hidden = true;
@@ -311,8 +314,16 @@ export function mountVideoView(root, player, options) {
     menu.hidden=false;
     settings.setAttribute('aria-expanded','true');
     menuEvents=new window.AbortController();
+    // A document listener cannot recover the internal path of a closed
+    // shadow tree. Classify the gesture inside the view before it bubbles
+    // to the document, which still owns outside-click dismissal.
+    const inside=new WeakSet();
+    root.addEventListener('pointerdown',event=>{
+      const path=event.composedPath();
+      if(path.includes(menu)||path.includes(settings))inside.add(event);
+    },{capture:true,signal:menuEvents.signal});
     document.addEventListener('pointerdown',event=>{
-      if(!menu.contains(event.target)&&!settings.contains(event.target))closeMenu();
+      if(!inside.delete(event))closeMenu();
     },{signal:menuEvents.signal});
     showControls();
     void populateMenu(true);
@@ -324,7 +335,7 @@ export function mountVideoView(root, player, options) {
   }
 
   function setSelect(select, options, selected) {
-    const focused = document.activeElement === select;
+    const focused = focusedElement() === select;
     if (!selectOptionsMatch(select,options)) {
       select.replaceChildren(...options.map(([value, label]) => createOption(document, value, label)));
     }
@@ -332,7 +343,7 @@ export function mountVideoView(root, player, options) {
     if(select.value!==value)select.value=value;
     select.disabled=options.length===0||pendingSettings.has(select);
     select.removeAttribute('aria-busy');
-    if (focused && document.activeElement !== select&&!select.disabled) select.focus();
+    if (focused && focusedElement() !== select&&!select.disabled) select.focus();
   }
 
   function scheduleMenuRefresh() {
@@ -669,7 +680,7 @@ export function mountVideoView(root, player, options) {
     if(hideSettings&&!menu.hidden)closeMenu();
     // Keep an uncommitted focused selection when the choices have not changed.
     // Replacing the chapter index must still replace obsolete options.
-    if(!menu.hidden&&availableChapters.length&&(document.activeElement!==chapterSelect||
+    if(!menu.hidden&&availableChapters.length&&(focusedElement()!==chapterSelect||
       lastMenuChapter===null&&!selectOptionsMatch(chapterSelect,chapterOptions))){
       const selected=observedChapterValue();
       if(lastMenuChapter!==selected){
@@ -747,7 +758,7 @@ export function mountVideoView(root, player, options) {
     setAttribute(volume,'aria-valuetext',state.volume===null?'Unknown':Math.round(Number(volume.value)*100)+'%');
     setLabel(fullscreen, display?.fullscreen ? 'minimize' : 'fullscreen', display?.fullscreen ? 'Exit fullscreen' : 'Fullscreen');
     setText(pip,display?.pictureInPicture?'Exit picture in picture':'Picture in picture');
-    if (!menu.hidden && state.playbackRate !== null && document.activeElement !== rate&&!pendingSettings.has(rate)) rate.value = String(state.playbackRate);
+    if (!menu.hidden && state.playbackRate !== null && focusedElement() !== rate&&!pendingSettings.has(rate)) rate.value = String(state.playbackRate);
     if (changedPlayback) showControls();
   }
 
