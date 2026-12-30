@@ -205,3 +205,23 @@ test('equivalent VMAP offsets do not charge a terminal repeat against the expans
   const exact=1.001+Number.EPSILON;
   assert.equal(compile([ad('#1')],{resolveOpportunity:()=>exact}).breaks[0].position,exact);
 });
+
+test('fractional-duration percentage repeats exclude the exact terminal occurrence without erasing a representable earlier break',()=>{
+  const terminal=30.0625;
+  const before=30.062499999999996;
+  const after=30.062500000000004;
+  for(const [offset,repeat] of [['20%','00:00:04.810'],['60%','00:00:02.405']]){
+    const entry=ad(offset,[],{repeatAfter:repeat});
+    for(const duration of [before,terminal]){
+      const plan=compile([entry],{duration,maxBreaks:5});
+      assert.deepEqual(plan.breaks.map(value=>value.occurrence),[0,1,2,3,4],offset);
+      assert.ok(plan.schedule.every(value=>typeof value.position==='number'&&value.position<duration),offset);
+    }
+    const longer=compile([entry],{duration:after,maxBreaks:6});
+    assert.deepEqual(longer.breaks.map(value=>value.occurrence),[0,1,2,3,4,5],offset);
+    assert.ok(longer.schedule.at(-1).position<after,offset);
+    assert.throws(()=>compile([entry],{duration:after,maxBreaks:5}),RangeError);
+  }
+  const opportunity=compile([ad('#1',[],{repeatAfter:'00:00:00.001'})],{duration:terminal,maxBreaks:1,resolveOpportunity:()=>before});
+  assert.equal(opportunity.schedule[0].position,before);
+});

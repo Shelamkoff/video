@@ -50,6 +50,32 @@ function exactMillis(seconds){
   const value=Math.round(seconds*1000);
   return Number.isSafeInteger(value)&&value/1000===seconds?value:null;
 }
+// Number durations between millisecond ticks are exact binary fractions.
+// Determine the last repeat against the mathematical percentage remainder,
+// not a rounded sum of two seconds values. An integer bound also preserves
+// the expansion limit when the terminal occurrence is only one ulp away.
+function percentageRepeatLimit(duration,percent,repeatMillis){
+  const durationMillis=exactMillis(duration);
+  let numerator,denominator;
+  if(durationMillis!==null){
+    numerator=BigInt(durationMillis)*BigInt(100-percent);
+    denominator=100n;
+  }else{
+    const bits=new DataView(new ArrayBuffer(8));
+    bits.setFloat64(0,duration);
+    const raw=bits.getBigUint64(0);
+    const exponent=Number((raw>>52n)&0x7ffn);
+    const mantissa=(raw&((1n<<52n)-1n))+(exponent===0?0n:1n<<52n);
+    // duration * (100 - percent) * 10 is the remaining milliseconds.
+    numerator=mantissa*BigInt(100-percent)*10n;
+    denominator=1n;
+    const power=exponent===0?-1074:exponent-1075;
+    if(power>=0)numerator<<=BigInt(power);
+    else denominator<<=BigInt(-power);
+  }
+  // n * repeatMillis must be strictly less than the remaining fraction.
+  return (numerator-1n)/(denominator*BigInt(repeatMillis));
+}
 function resolveOffset(value,duration,resolveOpportunity){
   if(value==='start')return {time:0,clockMillis:0};
   if(value==='end')return {time:'end',clockMillis:null};
@@ -64,10 +90,10 @@ function resolveOffset(value,duration,resolveOpportunity){
       const product=durationMillis*percent;
       if(Number.isSafeInteger(product)&&product%100===0){
         const clockMillis=product/100;
-        return {time:clockMillis/1000,clockMillis};
+        return {time:clockMillis/1000,clockMillis,percent};
       }
     }
-    return {time:duration*(percent/100),clockMillis:null};
+    return {time:duration*(percent/100),clockMillis:null,percent};
   }
   if(/^#[1-9]\d*$/.test(value)){
     const index=Number(value.slice(1));
@@ -159,7 +185,7 @@ export function createVmapPlan(xml,{
     const breakType=text(node.getAttribute('breakType'),'breakType');
     if(breakType!=='linear')unsupported('Only linear VMAP ad breaks are scheduled by this controller');
     const timeOffset=text(node.getAttribute('timeOffset'),'timeOffset');
-    const {time,clockMillis}=resolveOffset(timeOffset,duration,resolveOpportunity);
+    const {time,clockMillis,percent}=resolveOffset(timeOffset,duration,resolveOpportunity);
     const rawRepeat=node.getAttribute('repeatAfter');
     const repeatMillis=rawRepeat===null?null:milliseconds(rawRepeat);
     const repeatAfter=repeatMillis===null?null:repeatMillis/1000;
@@ -177,7 +203,9 @@ export function createVmapPlan(xml,{
     append(entry,time,0);
     if(repeatAfter!==null){
       let previous=time;
+      const limit=percent===undefined?null:percentageRepeatLimit(duration,percent,repeatMillis);
       for(let n=1;;n++){
+        if(limit!==null&&BigInt(n)>limit)break;
         // Clock offsets and repeat intervals are specified in milliseconds.
         // Add these integers before conversion to seconds, avoiding a
         // rounded-down occurrence exactly at the content end.

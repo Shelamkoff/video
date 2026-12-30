@@ -1389,6 +1389,8 @@ const mutants=[
   ["VMAP preserves clock ties for aligned percentages","src/ads/vmap.js","if(Number.isSafeInteger(product)&&product%100===0){","if(false){","test/vmap.test.js"],
   ["VMAP retains exact opportunity timing when expanding repeats","src/ads/vmap.js","return {time:result,clockMillis:exactMillis(result)};","return {time:result,clockMillis:null};","test/vmap.test.js"],
   ["VMAP does not round off-clock host coordinates","src/ads/vmap.js","Number.isSafeInteger(value)&&value/1000===seconds?value:null","Number.isSafeInteger(value)?value:null","test/vmap.test.js"],
+  ["VMAP percentage repeats respect the exact remaining duration","src/ads/vmap.js","        if(limit!==null&&BigInt(n)>limit)break;\n","","test/vmap.test.js"],
+  ["VMAP percentage repeat terminal bound is strict","src/ads/vmap.js","(numerator-1n)/(denominator*BigInt(repeatMillis))","numerator/(denominator*BigInt(repeatMillis))","test/vmap.test.js"],
   ["VMAP repeats use exact clock milliseconds before conversion","src/ads/vmap.js","const next=Number.isSafeInteger(combined)?combined/1000:time+n*repeatAfter;","const next=time+n*repeatAfter;","test/vmap.test.js"],
   ["VMAP rejects repeated offsets that coincide with the previous occurrence","src/ads/vmap.js","if(next<=previous)fail('Unrepresentable repeated VMAP offset');","if(next<=time)fail('Unrepresentable repeated VMAP offset');","test/vmap.test.js"],
   ["VMAP stops after cancelled plan resolution","src/ads/vmap.js","    const plan=getPlan(context);\n    if(context.signal.aborted)throw context.signal.reason;","    const plan=getPlan(context);","test/vmap.test.js"],
