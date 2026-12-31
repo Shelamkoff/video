@@ -1495,12 +1495,15 @@ for(const mode of ['native','adjusted','rejected','deferred','external'])test(`v
     const draft=mode==='external'?.5:await page.evaluate(()=>window.volumeRelease.calls[0]);
     if(mode!=='external')expect(draft).toBeLessThan(.3);
     const confirmed=mode==='native'?draft:mode==='rejected'?.5:.4;
-    if(mode!=='deferred')await expect.poll(()=>page.evaluate(({value,calls})=>window.volumeRelease.reads.some(read=>read.calls===calls&&read.volume===value),{value:confirmed,calls:mode==='external'?0:1})).toBe(true);
+    // WebKit can expose the media element's volume as a single-precision
+    // sample. Keep the range, its label and the fill exact in every engine.
+    if(mode!=='deferred')await expect.poll(()=>page.evaluate(({value,calls})=>window.volumeRelease.reads.some(read=>
+      read.calls===calls&&(read.volume===value||read.volume===Math.fround(value))),{value:confirmed,calls:mode==='external'?0:1})).toBe(true);
     if(mode==='rejected')await expect(root.locator('[data-vp=status]')).toHaveText('Volume unavailable');
-    expect(await inspect()).toEqual({value:draft,text:Math.round(draft*100)+'%',fill:draft*100+'%',native:mode==='deferred'?.5:confirmed,active:true});
+    expect(await inspect()).toEqual({value:draft,text:Math.round(draft*100)+'%',fill:draft*100+'%',native:expect.closeTo(mode==='deferred'?.5:confirmed,7),active:true});
     await page.mouse.up();
     if(mode==='deferred')await page.evaluate(()=>window.volumeRelease.settle());
-    await expect.poll(inspect).toEqual({value:confirmed,text:Math.round(confirmed*100)+'%',fill:confirmed*100+'%',native:confirmed,active:false});
+    await expect.poll(inspect).toEqual({value:confirmed,text:Math.round(confirmed*100)+'%',fill:confirmed*100+'%',native:expect.closeTo(confirmed,7),active:false});
     const result=await page.evaluate(()=>({calls:window.volumeRelease.calls,events:window.volumeRelease.events,paused:window.volumeRelease.video.paused}));
     expect(result.calls).toEqual(mode==='external'?[]:[draft]);expect(result.paused).toBe(true);
     for(const type of mode==='external'?['pointerdown','pointerup']:['pointerdown','input','pointerup','change'])expect(result.events.some(event=>event.type===type&&event.trust)).toBe(true);
