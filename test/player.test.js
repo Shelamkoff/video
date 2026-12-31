@@ -36,3 +36,46 @@ test("independent subscriptions and idempotent disposal", () => (async(make)=>{c
 test("provider rejection is not reported as successful playback", () => (async(make)=>{const {provider}=fixture();const denied=new Error("Autoplay blocked");provider.play=()=>Promise.reject(denied);const p=make(provider);let actual;try{await p.play()}catch(e){actual=e}equal(actual,denied);equal((await p.getState()).paused,true);p.destroy()})(createVideoPlayer));
 
 test("cleanup attempts all subscriptions and provider disposal", () => (async(make)=>{const {provider}=fixture();let cleaned=0;provider.subscribe=()=>()=>{cleaned++;throw Error("unsubscribe")};provider.destroy=()=>{cleaned++};const p=make(provider);p.subscribe(()=>{});p.subscribe(()=>{});await rejects(()=>p.destroy(),AggregateError);equal(cleaned,3);p.destroy();equal(cleaned,3)})(createVideoPlayer));
+
+test('a subscriber thenable reports its original rejection without a second then lookup', async () => {
+  const {provider, update} = fixture();
+  const reported = [];
+  const player = createVideoPlayer(provider, {onListenerError: error => reported.push(error)});
+  const failure = new Error('subscriber failed');
+  let first = true;
+  player.subscribe(() => ({
+    get then() {
+      if (!first) throw new Error('already consumed');
+      first = false;
+      return (_, reject) => reject(failure);
+    }
+  }));
+  try {
+    update({currentTime: 5});
+    await new Promise(resolve => setImmediate(resolve));
+    equal(reported.length, 1);
+    equal(reported[0], failure);
+  } finally {
+    player.destroy();
+  }
+});
+
+test('a subscriber promise with an own then still reports the underlying rejection', async () => {
+  const {provider, update} = fixture();
+  const reported = [];
+  const player = createVideoPlayer(provider, {onListenerError: error => reported.push(error)});
+  const failure = new Error('subscriber failed');
+  player.subscribe(() => {
+    const result = Promise.reject(failure);
+    result.then = null;
+    return result;
+  });
+  try {
+    update({currentTime: 5});
+    await new Promise(resolve => setImmediate(resolve));
+    equal(reported.length, 1);
+    equal(reported[0], failure);
+  } finally {
+    player.destroy();
+  }
+});

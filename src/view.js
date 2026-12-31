@@ -1250,11 +1250,13 @@ export function mountVideoView(root, player, options) {
     listen(bottom, 'pointerenter', () => { hovering = true; showControls(); });
     listen(bottom, 'pointerleave', () => { hovering = false; showControls(); });
     listen(root, 'keydown', event => {
+      // The final IME key can still carry 229 after isComposing clears.
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); closeMenu(true); return; }
       // A root that is itself an open shadow host retargets a consumer
       // control's keydown to the root. The exposed path still identifies
       // the original focused surface, unlike a closed root's hidden path.
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target!==root || event.composedPath()[0]!==root) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target!==root || event.composedPath()[0]!==root) return;
       const c=player.capabilities;
       let action,preference;
       switch (event.key.toLowerCase()) {

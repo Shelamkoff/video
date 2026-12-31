@@ -45,6 +45,25 @@ test('hover previews the requested real frame without moving playback', async ({
   await expect(page.locator('.vp-preview')).toBeHidden();
 });
 
+test('IME and consumed keys leave the settings menu and playback to the active editor', async ({ page }) => {
+  const root = page.locator('#player');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const menu = page.getByRole('combobox', { name: 'Playback speed' });
+  for (const flags of [{ isComposing: true }, { keyCode: 229 }, { consumed: true }]) {
+    await menu.evaluate((node, flags) => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...flags });
+      if (flags.consumed) event.preventDefault();
+      node.dispatchEvent(event);
+    }, flags);
+    await expect(menu).toBeVisible();
+  }
+  await menu.press('Escape');
+  await expect(menu).toBeHidden();
+  await root.focus();
+  expect(await root.evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown',
+    { key: 'm', keyCode: 229, bubbles: true, cancelable: true })))).toBe(true);
+});
+
 test('navigation, playlist dialog, keyboard and fullscreen', async ({ page }) => {
   const root = page.locator('#player');
   const video = page.locator('#media');
