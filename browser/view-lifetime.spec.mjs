@@ -1464,7 +1464,7 @@ for(const mode of ['time','video','image']){
   });
 }
 
-test('volume keeps the draft until its pointer ends even without CSS activation',async({page})=>{
+for(const end of ['pointercancel','window blur','combined inputs'])test(`volume keeps the draft until its pointer ends even without CSS activation: ${end}`,async({page})=>{
   await page.evaluate(async()=>{
     const {createVideoPlayer}=await import('/src/index.js');
     const {createNativeProvider}=await import('/src/native.js');
@@ -1480,7 +1480,9 @@ test('volume keeps the draft until its pointer ends even without CSS activation'
   const root=page.locator('#volume-pointer'),volume=root.locator('[data-vp=volume]');
   try{
     await expect(volume).toHaveValue('0.5');
-    await volume.dispatchEvent('pointerdown',{pointerId:41,isPrimary:true,button:0});
+    await volume.dispatchEvent('pointerdown',{pointerId:41,pointerType:'touch',isPrimary:true,button:0});
+    // A mouse and a touch contact can both be primary on the same device.
+    if(end==='combined inputs')await volume.dispatchEvent('pointerdown',{pointerId:42,pointerType:'mouse',isPrimary:true,button:0});
     await page.evaluate(()=>{
       const {video}=window.volumePointerTest;
       video.volume=.4;
@@ -1488,9 +1490,12 @@ test('volume keeps the draft until its pointer ends even without CSS activation'
     });
     // The mute label proves the new media state has already rendered.
     await expect(root.locator('[data-vp=mute]')).toHaveAttribute('aria-label','Unmute');
-    await page.locator('body').dispatchEvent('pointerup',{pointerId:42});
+    await page.locator('body').dispatchEvent('pointerup',{pointerId:42,pointerType:'mouse',isPrimary:true});
+    // Allow any refresh scheduled by that release to reach the range.
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     expect(await volume.inputValue()).toBe('0.5');
-    await page.locator('body').dispatchEvent('pointercancel',{pointerId:41});
+    if(end==='window blur')await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    else await page.locator('body').dispatchEvent('pointercancel',{pointerId:41,pointerType:'touch',isPrimary:true});
     await expect(volume).toHaveValue('0.4');
     await expect(volume).toHaveAttribute('aria-valuetext','40%');
   }finally{await page.evaluate(()=>{const f=window.volumePointerTest;f.view.destroy();f.player.destroy()})}

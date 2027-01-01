@@ -164,7 +164,8 @@ export function mountVideoView(root, player, options) {
   let bounds = null;
   let scrubbing = false;
   let seekPointer = null, seekDraftEpoch = null;
-  let volumePointer = null, volumeNeedsReconcile = false;
+  const volumePointers = new Set();
+  let volumeNeedsReconcile = false;
   const pendingReads = new Map();
   const dirtyReads = new Set();
   let latestState = null, latestTimeline = null, latestDisplay = null;
@@ -768,7 +769,7 @@ export function mountVideoView(root, player, options) {
     setLabel(mute, state.muted || state.volume === 0 ? 'mute' : 'volume', state.muted ? 'Unmute' : 'Mute');
     mute.disabled=!c.mute||state.muted===null;
     volume.disabled=!c.volume||state.volume===null;
-    if (volumePointer !== null && !volume.disabled) {
+    if (volumePointers.size && !volume.disabled) {
       volumeNeedsReconcile = Number(volume.value) !== (state.volume ?? 1);
     } else {
       volume.value = String(state.volume ?? 1);
@@ -1160,13 +1161,14 @@ export function mountVideoView(root, player, options) {
       if(player.capabilities.volume&&state?.volume!=null)run(() => player.setVolume(Number(volume.value)),{preference:'volume'});
     });
     // WebKit can drop :active on a range while the pointer is still held.
-    // An outside release belongs to this draft only for the initiating pointer.
+    // Each pointer type can have a primary contact. Keep the draft until
+    // all presses that started on the slider end, including outside it.
     listen(volume,'pointerdown',event=>{
-      if(event.isPrimary&&event.button===0&&!volume.disabled)volumePointer=event.pointerId;
+      if(event.isPrimary&&event.button===0&&!volume.disabled)volumePointers.add(event.pointerId);
     });
     function releaseVolumePointer(event) {
-      if(volumePointer===null || (event.type!=='blur' && event.pointerId!==volumePointer))return;
-      volumePointer=null;
+      if(event.type==='blur')volumePointers.clear();
+      else if(!volumePointers.delete(event.pointerId)||volumePointers.size)return;
       if(!volumeNeedsReconcile)return;
       // A current observation received during a native range press leaves
       // the draft alone. Release must reconcile even without a change event
