@@ -1,5 +1,6 @@
 import { normalizeVideoSource, sessionSource } from './source.js';
 import { normalizePlaybackDiagnostics } from './diagnostics.js';
+import { observeListener } from './observer-result.js';
 
 export class UnsupportedOperationError extends Error {
   constructor(operation){super(`Provider does not support ${operation}()`);this.name="UnsupportedOperationError";this.operation=operation;}
@@ -114,17 +115,6 @@ function normalizeTimeline(timeline){
   return Object.freeze({buffered:normalizeRanges(timeline.buffered),seekable:normalizeRanges(timeline.seekable)});
 }
 
-function observeListener(result,onRejected){
-  if(result===null||(typeof result!=="object"&&typeof result!=="function"))return;
-  // Observe the native promise even if it belongs to another window or
-  // shadows then. Only custom thenables need promise resolution.
-  try{
-    Promise.prototype.then.call(result,()=>{},onRejected);
-  }catch{
-    void Promise.resolve(result).then(()=>{},onRejected);
-  }
-}
-
 function ensureSyncCleanup(result, name){
   if(result&&typeof result.then==="function"){
     // Consume a foreign rejection before reporting the unsupported contract.
@@ -198,7 +188,7 @@ export function createVideoPlayer(provider, {onListenerError=error=>console.erro
   // A subscriber is an observer, not part of a provider command transaction.
   const reportListenerError=error=>{
     try{
-      observeListener(onListenerError(error),()=>{});
+      observeListener(onListenerError(error));
     }catch{/* An error observer cannot own playback. */}
   };
   const invalidateState=()=>{

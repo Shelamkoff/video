@@ -1,4 +1,5 @@
 import {resolveContentCoordinates,projectContentState,planContentSeek} from './content-time.js';
+import {observeListener} from './observer-result.js';
 
 /**
  * Chapters cover [start, next start), with an optional earlier exclusive end.
@@ -65,13 +66,13 @@ export function observeNativeChapters(video, listener, {language, onError = erro
   const report=error=>{
     try{
       const result=onError(error);
-      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});
+      observeListener(result);
     }catch{/* An observer cannot block cleanup. */}
   };
   const notify=index=>{
     try{
       const result=listener(index);
-      if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);
+      observeListener(result,report);
     }catch(error){report(error)}
   };
   const list=video?.textTracks;
@@ -130,16 +131,23 @@ export function observeNativeChapters(video, listener, {language, onError = erro
             detach();
             // Track hooks can dispose the observer synchronously.
             if(!active)break;
-            selected=next;
             if(next){
-              next.addEventListener('cuechange',refresh);
-              if(active&&next.mode==='disabled'){
+              // A host can dispose the observer before it stores the listener.
+              // Only take ownership after registration has returned.
+              try{
+                next.addEventListener('cuechange',refresh);
+                if(active)selected=next;
+              }finally{
+                if(!selected)next.removeEventListener('cuechange',refresh);
+              }
+              const mode=active?next.mode:null;
+              if(active&&mode==='disabled'){
                 ownedMode={owners:1};
                 chapterModeLeases.set(next,ownedMode);
                 next.mode='hidden';
-              }else if(active){
+              }else if(active&&mode==='hidden'){
                 const lease=chapterModeLeases.get(next);
-                if(lease&&next.mode==='hidden'&&active&&chapterModeLeases.get(next)===lease){
+                if(lease){
                   lease.owners++;
                   ownedMode=lease;
                 }

@@ -1,5 +1,6 @@
 import { normalizeVideoSource } from './source.js';
 import { selectPlaylistRange } from './playlist-internal.js';
+import { observeListener } from './observer-result.js';
 
 export class PlaylistDestroyedError extends Error {
   constructor() {
@@ -69,7 +70,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
   function report(error) {
     try {
       const result = onListenerError(error);
-      if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
+      observeListener(result);
     } catch { /* Observers cannot invalidate a source transaction. */ }
   }
 
@@ -81,7 +82,7 @@ export function createVideoPlaylist(player, input, { initialIndex = null, repeat
       if (!listeners.has(listener)) continue;
       try {
         const result = listener(state);
-        if (result && typeof result.then === 'function') Promise.resolve(result).catch(report);
+        observeListener(result, report);
       } catch (error) { report(error); }
     }
   }

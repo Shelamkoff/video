@@ -1,4 +1,5 @@
 import {createErrorChannel} from '../error-channel.js';
+import {observeListener} from '../observer-result.js';
 
 function phaseOf(state) {
   if(state.ended===true)return 'ended';
@@ -37,13 +38,13 @@ export function createVideoAnalytics(player,{now=()=>performance.now(),maxGapMs=
   const report=error=>{
     try{
       const result=onError(error);
-      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});
+      observeListener(result);
     }catch{/* Observer errors do not own playback. */}
   };
   const publish=()=>{
     try{
       const result=onSnapshot(snapshot());
-      if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);
+      observeListener(result,report);
     }catch(error){report(error)}
   };
   function observe(state,time){

@@ -1,3 +1,5 @@
+import {observeListener} from './observer-result.js';
+
 /**
  * A borrowed HTMLMediaElement with browser-managed remote playback.
  * Availability monitoring exists only while at least one observer is subscribed.
@@ -12,7 +14,7 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
   const report=error=>{
     try{
       const result=onError(error);
-      if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});
+      observeListener(result);
     }catch{/* Observers cannot prevent cleanup. */}
   };
   const assertActive=()=>{if(destroyed)throw new Error('Remote playback has been destroyed')};
@@ -37,7 +39,7 @@ export function createRemotePlayback(video,{onError=error=>console.error(error)}
       if(!listeners.has(listener))continue;
       try{
         const result=listener(state);
-        if(result&&typeof result.then==='function')Promise.resolve(result).catch(report);
+        observeListener(result,report);
       }catch(error){report(error)}
     }
   }
@@ -189,7 +191,7 @@ export function createRemotePlaybackPlugin(video,slot,options) {
           if(active&&error?.name!=='NotAllowedError'&&error?.name!=='AbortError'){
             try{
               const result=(options?.onError??console.error)(error);
-              if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});
+              observeListener(result);
             }catch{/* UI callbacks do not own playback. */}
           }
         });

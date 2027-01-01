@@ -1,3 +1,5 @@
+import {observeListener} from '../observer-result.js';
+
 /**
  * Advance on a confirmed end transition. Reads from obsolete playlist
  * revisions are detached without waiting for the provider to settle.
@@ -20,7 +22,7 @@ export function createAutoAdvancePlugin(playlist, { play = true, onError = error
         if (active) {
           try {
             const result = onError(error);
-            if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
+            observeListener(result);
           } catch { /* Error observers do not own playback. */ }
         }
       };

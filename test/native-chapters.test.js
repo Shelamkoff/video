@@ -79,6 +79,48 @@ test('disposal during chapter track replacement cannot claim the new track',()=>
     assert.equal(list.count()+video.count()+first.count()+next.count(),0,phase);
   }
 });
+test('disposing while a replacement is registering cannot leave a late cue listener',()=>{
+  const first=track('en'),next=track('fr');
+  const list=Object.assign([first],boundary()),video={...boundary(),textTracks:list};
+  const off=observeNativeChapters(video,()=>{});
+  const add=next.addEventListener;
+  next.addEventListener=(...args)=>{off();add(...args)};
+  list.splice(0,1,next);list.emit('change');
+  assert.equal(next.mode,'disabled');
+  assert.equal(list.count()+video.count()+first.count()+next.count(),0);
+});
+
+test('disposal while reading a replacement mode cannot enable the track',()=>{
+  const first=track('en'),next=track('en');
+  const list=Object.assign([first],boundary()),video={...boundary(),textTracks:list};
+  const off=observeNativeChapters(video,()=>{},{language:'en'});
+  const writes=[];
+  Object.defineProperty(next,'mode',{
+    get(){off();return 'disabled'},
+    set(value){writes.push(value)}
+  });
+  list.splice(0,1,next);list.emit('change');
+  assert.deepEqual(writes,[]);
+  assert.equal(list.count()+video.count()+first.count()+next.count(),0);
+});
+
+test('queued media events cannot republish or enable a chapter track after disposal',()=>{
+  const list=Object.assign([],boundary()),video={...boundary(),textTracks:list};
+  const snapshots=[],queued=new Map();
+  const add=video.addEventListener;
+  video.addEventListener=(name,fn)=>{queued.set(name,fn);add(name,fn)};
+  const off=observeNativeChapters(video,index=>snapshots.push(index.at(0)?.title));
+  const next=track('en');
+  next.cues=[{startTime:0,endTime:5,text:'Intro'}];
+  list.push(next);list.emit('addtrack');
+  off();
+  queued.get('emptied')();
+  queued.get('loadedmetadata')();
+  assert.deepEqual(snapshots,[undefined,'Intro']);
+  assert.equal(next.mode,'disabled');
+  assert.equal(list.count()+video.count()+next.count(),0);
+});
+
 test('native chapter observer loads selected language, reacts to cue and track changes and restores owned mode',()=>{
   const en=track('en'),fr=track('fr'),captions=track('en','captions');
   const list=Object.assign([en,fr,captions],boundary());
