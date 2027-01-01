@@ -164,7 +164,7 @@ export function mountVideoView(root, player, options) {
   let bounds = null;
   let scrubbing = false;
   let seekPointer = null, seekDraftEpoch = null;
-  let volumeNeedsReconcile = false;
+  let volumePointer = null, volumeNeedsReconcile = false;
   const pendingReads = new Map();
   const dirtyReads = new Set();
   let latestState = null, latestTimeline = null, latestDisplay = null;
@@ -768,7 +768,7 @@ export function mountVideoView(root, player, options) {
     setLabel(mute, state.muted || state.volume === 0 ? 'mute' : 'volume', state.muted ? 'Unmute' : 'Mute');
     mute.disabled=!c.mute||state.muted===null;
     volume.disabled=!c.volume||state.volume===null;
-    if (volume.matches(':active')) {
+    if (volumePointer !== null && !volume.disabled) {
       volumeNeedsReconcile = Number(volume.value) !== (state.volume ?? 1);
     } else {
       volume.value = String(state.volume ?? 1);
@@ -1159,7 +1159,14 @@ export function mountVideoView(root, player, options) {
       setAttribute(volume,'aria-valuetext',Math.round(Number(volume.value)*100)+'%');
       if(player.capabilities.volume&&state?.volume!=null)run(() => player.setVolume(Number(volume.value)),{preference:'volume'});
     });
-    function reconcileVolumeGesture() {
+    // WebKit can drop :active on a range while the pointer is still held.
+    // An outside release belongs to this draft only for the initiating pointer.
+    listen(volume,'pointerdown',event=>{
+      if(event.isPrimary&&event.button===0&&!volume.disabled)volumePointer=event.pointerId;
+    });
+    function releaseVolumePointer(event) {
+      if(volumePointer===null || (event.type!=='blur' && event.pointerId!==volumePointer))return;
+      volumePointer=null;
       if(!volumeNeedsReconcile)return;
       // A current observation received during a native range press leaves
       // the draft alone. Release must reconcile even without a change event
@@ -1167,7 +1174,8 @@ export function mountVideoView(root, player, options) {
       volumeNeedsReconcile=false;
       requestRefresh();
     }
-    for(const event of ['pointerup','pointercancel','change','blur'])listen(volume,event,reconcileVolumeGesture);
+    for(const type of ['pointerup','pointercancel'])window.addEventListener(type,releaseVolumePointer,{capture:true,signal:events.signal});
+    listen(window,'blur',releaseVolumePointer);
     listen(fullscreen, 'click', () => {if(canToggleFullscreen(player.capabilities))run(toggleFullscreen)});
     listen(settings, 'click', () => {
       if (!menu.hidden) closeMenu();

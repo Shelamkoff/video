@@ -1464,6 +1464,38 @@ for(const mode of ['time','video','image']){
   });
 }
 
+test('volume keeps the draft until its pointer ends even without CSS activation',async({page})=>{
+  await page.evaluate(async()=>{
+    const {createVideoPlayer}=await import('/src/index.js');
+    const {createNativeProvider}=await import('/src/native.js');
+    const {mountVideoView}=await import('/src/view.js');
+    const root=document.body.appendChild(document.createElement('div'));
+    root.id='volume-pointer';
+    const video=root.appendChild(document.createElement('video'));
+    video.volume=.5;
+    const player=createVideoPlayer(createNativeProvider(video));
+    const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0});
+    window.volumePointerTest={video,player,view};
+  });
+  const root=page.locator('#volume-pointer'),volume=root.locator('[data-vp=volume]');
+  try{
+    await expect(volume).toHaveValue('0.5');
+    await volume.dispatchEvent('pointerdown',{pointerId:41,isPrimary:true,button:0});
+    await page.evaluate(()=>{
+      const {video}=window.volumePointerTest;
+      video.volume=.4;
+      video.muted=true;
+    });
+    // The mute label proves the new media state has already rendered.
+    await expect(root.locator('[data-vp=mute]')).toHaveAttribute('aria-label','Unmute');
+    await page.locator('body').dispatchEvent('pointerup',{pointerId:42});
+    expect(await volume.inputValue()).toBe('0.5');
+    await page.locator('body').dispatchEvent('pointercancel',{pointerId:41});
+    await expect(volume).toHaveValue('0.4');
+    await expect(volume).toHaveAttribute('aria-valuetext','40%');
+  }finally{await page.evaluate(()=>{const f=window.volumePointerTest;f.view.destroy();f.player.destroy()})}
+});
+
 for(const mode of ['native','adjusted','rejected','deferred','external'])test(`volume drag reconciles the observed value on release: ${mode}`,async({page})=>{
   await page.addStyleTag({url:'/src/styles.css'});
   await page.evaluate(async mode=>{
@@ -1481,9 +1513,19 @@ for(const mode of ['native','adjusted','rejected','deferred','external'])test(`v
       return native.setVolume(mode==='adjusted'?.4:value);
     }});
     const view=mountVideoView(root,player,{video,autoChapters:false,hideDelay:0}),range=root.querySelector('[data-vp=volume]');
-    for(const type of ['pointerdown','pointerup','input','change'])range.addEventListener(type,event=>events.push({type,trust:event.isTrusted}));
+    for(const type of ['pointerdown','pointerup','pointercancel','input','change']){
+      range.addEventListener(type,event=>events.push({type,trust:event.isTrusted,id:event.pointerId}));
+    }
     video.addEventListener('volumechange',event=>events.push({type:'volumechange',trust:event.isTrusted}));
-    window.volumeRelease={player,view,video,range,calls,reads,events,settle:()=>settle(),inspect:()=>({value:Number(range.value),text:range.getAttribute('aria-valuetext'),fill:range.style.getPropertyValue('--vp-volume-fill'),native:video.volume,active:range.matches(':active')})};
+    // Measure the trusted gesture independently of the range's CSS state.
+    function inspect(){
+      const down=events.find(event=>event.trust&&event.type==='pointerdown');
+      const held=!!down&&!events.some(event=>event.trust&&event.id===down.id&&
+        (event.type==='pointerup'||event.type==='pointercancel'));
+      return {value:Number(range.value),text:range.getAttribute('aria-valuetext'),
+        fill:range.style.getPropertyValue('--vp-volume-fill'),native:video.volume,held};
+    }
+    window.volumeRelease={player,view,video,range,calls,reads,events,settle:()=>settle(),inspect};
   },mode);
   const root=page.locator('#volume-release'),range=root.getByRole('slider',{name:'Volume'}),inspect=()=>page.evaluate(()=>window.volumeRelease.inspect());
   try{
@@ -1500,10 +1542,10 @@ for(const mode of ['native','adjusted','rejected','deferred','external'])test(`v
     if(mode!=='deferred')await expect.poll(()=>page.evaluate(({value,calls})=>window.volumeRelease.reads.some(read=>
       read.calls===calls&&(read.volume===value||read.volume===Math.fround(value))),{value:confirmed,calls:mode==='external'?0:1})).toBe(true);
     if(mode==='rejected')await expect(root.locator('[data-vp=status]')).toHaveText('Volume unavailable');
-    expect(await inspect()).toEqual({value:draft,text:Math.round(draft*100)+'%',fill:draft*100+'%',native:expect.closeTo(mode==='deferred'?.5:confirmed,7),active:true});
+    expect(await inspect()).toEqual({value:draft,text:Math.round(draft*100)+'%',fill:draft*100+'%',native:expect.closeTo(mode==='deferred'?.5:confirmed,7),held:true});
     await page.mouse.up();
     if(mode==='deferred')await page.evaluate(()=>window.volumeRelease.settle());
-    await expect.poll(inspect).toEqual({value:confirmed,text:Math.round(confirmed*100)+'%',fill:confirmed*100+'%',native:expect.closeTo(confirmed,7),active:false});
+    await expect.poll(inspect).toEqual({value:confirmed,text:Math.round(confirmed*100)+'%',fill:confirmed*100+'%',native:expect.closeTo(confirmed,7),held:false});
     const result=await page.evaluate(()=>({calls:window.volumeRelease.calls,events:window.volumeRelease.events,paused:window.volumeRelease.video.paused}));
     expect(result.calls).toEqual(mode==='external'?[]:[draft]);expect(result.paused).toBe(true);
     for(const type of mode==='external'?['pointerdown','pointerup']:['pointerdown','input','pointerup','change'])expect(result.events.some(event=>event.type===type&&event.trust)).toBe(true);
